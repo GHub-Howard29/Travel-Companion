@@ -241,6 +241,67 @@ try {
     assert.ok(second[0].weather);
   }
 
+  // Terminal ineligible without any prior weather is cached and suppresses the same target.
+  {
+    const tripId = "TRIP-DEDUP-INELIGIBLE-NO-WEATHER";
+    const harness = createHarness({ respond: (call) => ({
+      data: { results: call.body.items.map((item) => ({
+        request_id: item.card_id,
+        place_id: item.place_id,
+        forecast_date: item.forecast_date,
+        status: "ineligible",
+        refresh_stopped: true,
+        arrival_time: item.arrival_time,
+        departure_time: item.departure_time,
+      })) },
+      error: null,
+    }) });
+    const first = await weather.requestTripWeather(harness.supabase, tripId, "2026-12-01", { "1": [card("STOP-NO-WEATHER")] });
+    weather.storeWeatherForecastResults(tripId, first);
+    const cached = weather.loadWeatherForecastCache(tripId)["STOP-NO-WEATHER"];
+    assert.equal(cached.status, "ineligible");
+    assert.equal(cached.refresh_stopped, true);
+    assert.equal(cached.weather, undefined);
+    const second = await weather.requestTripWeather(harness.supabase, tripId, "2026-12-01", { "1": [card("STOP-NO-WEATHER")] });
+    assert.equal(harness.calls.length, 1, "terminal ineligible without weather must suppress the same target");
+    assert.equal(second[0].status, "ineligible");
+
+    const changedPlace = weather.requestTripWeather(harness.supabase, tripId, "2026-12-01", { "1": [card("STOP-NO-WEATHER", "PLACE-CHANGED")] });
+    const changedTime = weather.requestTripWeather(harness.supabase, tripId, "2026-12-01", { "1": [card("STOP-NO-WEATHER", "PLACE-A", "10:00", "12:00")] });
+    await Promise.all([changedPlace, changedTime]);
+    assert.equal(harness.calls.length, 3, "place/time changes must invalidate terminal suppression");
+  }
+
+  // Long-range results are cached briefly, then become eligible for a new request.
+  {
+    const tripId = "TRIP-DEDUP-LONG-RANGE";
+    const harness = createHarness({ respond: (call) => ({
+      data: { results: call.body.items.map((item) => ({
+        request_id: item.card_id,
+        place_id: item.place_id,
+        forecast_date: item.forecast_date,
+        status: "long_range",
+        arrival_time: item.arrival_time,
+        departure_time: item.departure_time,
+        message: "尚未開放天氣預報",
+      })) },
+      error: null,
+    }) });
+    const first = await weather.requestTripWeather(harness.supabase, tripId, "2026-12-01", { "1": [card("LONG-A")] });
+    const stored = weather.storeWeatherForecastResults(tripId, first)["LONG-A"];
+    assert.equal(stored.status, "long_range");
+    assert.ok(Date.parse(stored.retry_after) > Date.now());
+    const second = await weather.requestTripWeather(harness.supabase, tripId, "2026-12-01", { "1": [card("LONG-A")] });
+    assert.equal(harness.calls.length, 1, "long-range target must not refetch before retry_after");
+    assert.equal(second[0].status, "long_range");
+
+    const expired = { ...stored, retry_after: new Date(Date.now() - 1000).toISOString() };
+    weather.storeWeatherForecastResults(tripId, [expired]);
+    const third = await weather.requestTripWeather(harness.supabase, tripId, "2026-12-01", { "1": [card("LONG-A")] });
+    assert.equal(harness.calls.length, 2, "long-range target must refetch after retry_after");
+    assert.equal(third[0].status, "long_range");
+  }
+
   // 24h/48h cache boundaries, including terminal ineligible cache, remain unchanged.
   {
     const tripId = "TRIP-DEDUP-7";

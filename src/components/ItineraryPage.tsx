@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   DndContext,
@@ -145,6 +145,7 @@ interface ItineraryPageProps {
   isOnline: boolean;
   onActiveDayChange: (day: number) => void;
   onSaveTripDetail: (trip: TripDetail) => Promise<{ localSaved: boolean; cloudSynced: boolean }>;
+  onWaitForPendingSaves: () => Promise<void>;
   otherInfoFolders: Folder[];
   onOpenOtherInfoFolder: (folderId: string) => void;
   onManageModeChange?: (isManaging: boolean) => void;
@@ -448,6 +449,7 @@ export const ItineraryPage = ({
   isOnline,
   onActiveDayChange,
   onSaveTripDetail,
+  onWaitForPendingSaves,
   otherInfoFolders,
   onOpenOtherInfoFolder,
   onManageModeChange,
@@ -845,6 +847,12 @@ export const ItineraryPage = ({
     onSaveTripDetailRef.current = onSaveTripDetail;
   }, [onSaveTripDetail]);
 
+  const weatherTargetSignature = useMemo(() => Object.entries(trip.content.daysData).flatMap(([dayKey, cards]) => {
+    const forecastDate = getItineraryDayDate(trip.departureDate, Number(dayKey));
+    return forecastDate ? cards.filter((card) => card.showWeather === true && card.id && card.place?.placeId)
+      .map((card) => [card.id, card.place!.placeId, forecastDate, card.time ?? "", card.departureTime ?? card.time ?? ""].join("|")) : [];
+  }).sort().join(";"), [trip.content.daysData, trip.departureDate]);
+
   useEffect(() => {
     const daysData = weatherDaysDataRef.current;
     const enabledCards = Object.entries(daysData).flatMap(([dayKey, cards]) => {
@@ -940,7 +948,7 @@ export const ItineraryPage = ({
         }])));
       });
     return () => { cancelled = true; };
-  }, [hasEditPermission, isOnline, supabase, trip.content.daysData, trip.departureDate, trip.id]);
+  }, [hasEditPermission, isOnline, supabase, trip.departureDate, trip.id, weatherTargetSignature]);
 
   const currentDayEvents = trip.content.daysData[String(activeDay)] || [];
 
@@ -1032,20 +1040,26 @@ export const ItineraryPage = ({
   }, [releaseEditingLease]);
 
   useEffect(() => () => {
-    void releaseEditingLease();
-  }, [releaseEditingLease]);
+    void (async () => {
+      await onWaitForPendingSaves();
+      await releaseEditingLease();
+    })();
+  }, [onWaitForPendingSaves, releaseEditingLease]);
 
   useEffect(() => () => {
-    const managedTripId = managedLeaseTripIdRef.current;
-    const leaseApi = managedLeaseApiRef.current;
-    if (managedLeaseHeartbeatRef.current !== null) window.clearInterval(managedLeaseHeartbeatRef.current);
-    managedLeaseHeartbeatRef.current = null;
-    managedLeaseTripIdRef.current = null;
-    managedLeaseApiRef.current?.setManagedItineraryTripLease(trip.id, false);
-    if (managedTripId === trip.id && leaseApi) {
-      void leaseApi.releaseItineraryCardEditLease(supabase, trip.id, "__trip__");
-    }
-  }, [supabase, trip.id]);
+    void (async () => {
+      await onWaitForPendingSaves();
+      const managedTripId = managedLeaseTripIdRef.current;
+      const leaseApi = managedLeaseApiRef.current;
+      if (managedLeaseHeartbeatRef.current !== null) window.clearInterval(managedLeaseHeartbeatRef.current);
+      managedLeaseHeartbeatRef.current = null;
+      managedLeaseTripIdRef.current = null;
+      managedLeaseApiRef.current?.setManagedItineraryTripLease(trip.id, false);
+      if (managedTripId === trip.id && leaseApi) {
+        await leaseApi.releaseItineraryCardEditLease(supabase, trip.id, "__trip__");
+      }
+    })();
+  }, [onWaitForPendingSaves, supabase, trip.id]);
 
   const resetForm = async () => {
     await releaseEditingLease();
@@ -1356,6 +1370,7 @@ export const ItineraryPage = ({
   };
 
   const cleanupManagementSession = async (requireLeaseRelease: boolean): Promise<boolean> => {
+    await onWaitForPendingSaves();
     const cardLeaseReleased = await releaseEditingLease();
     if (requireLeaseRelease && !cardLeaseReleased) return false;
     releaseFocusedControl();
