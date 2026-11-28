@@ -464,7 +464,8 @@ assert.match(itinerary, /claimingCardId === event\.id/);
 assert.match(itinerary, /取得編輯權…/);
 assert.match(itinerary, /重新確認/);
 assert.match(itinerary, /resetForm = async \(\) => \{\s*await releaseEditingLease\(\)/);
-assert.match(itinerary, /useEffect\(\(\) => \(\) => \{\s*void releaseEditingLease\(\)/);
+assert.match(itinerary, /useEffect\(\(\) => \(\) => \{\s*void \(async \(\) => \{\s*await onWaitForPendingSaves\(\);\s*await releaseEditingLease\(\);/);
+assert.match(itinerary, /await onWaitForPendingSaves\(\);\s*const managedTripId = managedLeaseTripIdRef\.current;[\s\S]*await leaseApi\.releaseItineraryCardEditLease\(supabase, trip\.id, "__trip__"\)/);
 assert.doesNotMatch(itinerary, /setInterval\([^\n]*listItineraryCardEditLeases/);
 
 assert.match(existingOtherInfoStorage, /travel_companion_other_info_sync/);

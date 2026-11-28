@@ -1784,6 +1784,7 @@ function ConfiguredApp({
                   });
                 }}
                 onManageModeChange={handleSharedDataManageModeChange}
+                onWaitForPendingSaves={waitForPendingItinerarySaves}
                 onRegisterIdentityLeave={registerItineraryIdentityLeave}
               />
             )}
