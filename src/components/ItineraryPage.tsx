@@ -107,6 +107,7 @@ import {
 import { ITINERARY_COVER_BUCKET } from "../constants/appConstants";
 import { ITINERARY_COVER_CACHE_NAME } from "../services/itineraryCoverOfflineCache";
 import { getWeatherDescription, getWeatherReminders, getWeatherTimezoneLabel, getWeathernewsForecastUrl, isLongRangeForecast, loadWeatherForecastCache, requestTripWeather, storeWeatherForecastResults, type WeatherForecastItem } from "../services/weatherForecastService";
+import { disableWeatherForMatchingTargets } from "../services/itinerarySync";
 import { getItineraryCoverPaths } from "../utils/itineraryCoverPhoto";
 import { RichTextColorEditor } from "./RichTextColorEditor";
 import { RichTextDisplay } from "./RichTextDisplay";
@@ -144,7 +145,11 @@ interface ItineraryPageProps {
   isHistoricalTripReadOnly: boolean;
   isOnline: boolean;
   onActiveDayChange: (day: number) => void;
-  onSaveTripDetail: (trip: TripDetail) => Promise<{ localSaved: boolean; cloudSynced: boolean }>;
+  onSaveTripDetail: (
+    trip: TripDetail,
+    editBaseDaysData?: Record<string, ItineraryItem[]>,
+    saveOptions?: { mutateLatestTrip?: (latestTrip: TripDetail) => Record<string, ItineraryItem[]> | null },
+  ) => Promise<{ localSaved: boolean; cloudSynced: boolean }>;
   onWaitForPendingSaves: () => Promise<void>;
   otherInfoFolders: Folder[];
   onOpenOtherInfoFolder: (folderId: string) => void;
@@ -904,36 +909,26 @@ export const ItineraryPage = ({
         if (!hasEditPermission || !navigator.onLine) return;
 
         // Only disable cards after the server confirms ineligibility and no usable weather remains.
-        const cardIdsToDisable = new Set(results.flatMap((result) => {
+        const targetsToDisable = new Map(results.flatMap((result) => {
           const cached = storedResults[result.request_id];
           if (result.status !== "ineligible" || (cached?.weather && cached?.fetched_at)) return [];
-          return [result.request_id];
+          return [[result.request_id, result]];
         }));
-        if (cardIdsToDisable.size === 0) return;
-
-        const latestTrip = weatherTripRef.current;
-        const latestDaysData = latestTrip.content.daysData;
-        let changed = false;
-        const nextDaysData = Object.fromEntries(Object.entries(latestDaysData).map(([dayKey, cards]) => [
-          dayKey,
-          cards.map((card) => {
-            if (!card.id || !cardIdsToDisable.has(card.id) || card.showWeather !== true ||
-              !card.place?.placeId || !results.some((result) => result.request_id === card.id &&
-                result.place_id === card.place?.placeId && result.forecast_date === getItineraryDayDate(latestTrip.departureDate, Number(dayKey)) &&
-                result.arrival_time === (card.time ?? "") &&
-                result.departure_time === (card.departureTime ?? card.time ?? ""))) {
-              return card;
-            }
-            changed = true;
-            return { ...card, showWeather: false };
-          }),
-        ]));
-        if (!changed) return;
+        if (targetsToDisable.size === 0) return;
 
         try {
-          await onSaveTripDetailRef.current({
-            ...latestTrip,
-            content: { ...latestTrip.content, daysData: nextDaysData },
+          await onSaveTripDetailRef.current(weatherTripRef.current, undefined, {
+            mutateLatestTrip: (latestTrip) => disableWeatherForMatchingTargets(
+              latestTrip,
+              Array.from(targetsToDisable.values()).map((target) => ({
+                cardId: target.request_id,
+                placeId: target.place_id,
+                forecastDate: target.forecast_date,
+                arrivalTime: target.arrival_time,
+                departureTime: target.departure_time,
+              })),
+              (departureDate, dayKey) => getItineraryDayDate(departureDate, Number(dayKey)),
+            ),
           });
         } catch (error) {
           console.warn("已過期且無可用天氣的卡片未能安全取消顯示；行程資料保持不變。", error);
@@ -1604,7 +1599,7 @@ export const ItineraryPage = ({
             [String(activeDay)]: savedItems,
           },
         },
-      });
+      }, stableDaysData);
       resetOrder();
       setShowOrderSaved(true);
     } catch (error) {
@@ -1764,7 +1759,7 @@ export const ItineraryPage = ({
       await onSaveTripDetail({
         ...trip,
         content: { ...trip.content, daysData: nextDaysData },
-      });
+      }, stableDaysData);
       setAutoRouteError(routeFailures > 0
         ? `行程已複製，但有 ${routeFailures} 段路線自動查詢失敗；可在交通工具頁面重試。`
         : null);
@@ -1950,7 +1945,7 @@ export const ItineraryPage = ({
             })),
           },
         },
-      });
+      }, stableDaysData);
       if (!saveResult.localSaved) {
         throw new Error("本機行程資料未成功保存，預覽仍保留，請重試或取消。");
       }
@@ -2281,7 +2276,7 @@ export const ItineraryPage = ({
           },
         },
       };
-      await onSaveTripDetail(nextTrip);
+      await onSaveTripDetail(nextTrip, stableDaysData);
       setCoverTargetIndex(null);
       setCommonsCandidates([]);
       setSelectedCommonsPhoto(null);
@@ -2318,7 +2313,7 @@ export const ItineraryPage = ({
       },
     };
     try {
-      await onSaveTripDetail(nextTrip);
+      await onSaveTripDetail(nextTrip, stableDaysData);
     } catch (error) {
       setAutoRouteError(error instanceof Error ? `移除照片失敗：${error.message}` : "移除照片失敗，行程尚未變更。");
     }
@@ -2440,7 +2435,7 @@ export const ItineraryPage = ({
         ...trip.content,
         daysData: { ...stableDaysData, [dayKey]: nextEvents },
       },
-    });
+    }, stableDaysData);
     setActiveTravelSegment(null);
   };
 
@@ -2590,7 +2585,7 @@ export const ItineraryPage = ({
             [dayKey]: savedEvents,
           },
         },
-      });
+      }, stableDaysData);
       resetForm();
     } catch (error) {
       setItemSaveError(
@@ -2629,7 +2624,7 @@ export const ItineraryPage = ({
             ),
           },
       },
-    });
+    }, stableDaysData);
     resetForm();
   };
 
