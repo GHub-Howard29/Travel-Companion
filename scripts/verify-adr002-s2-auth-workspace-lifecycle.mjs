@@ -46,10 +46,17 @@ assert.match(app, /if \(logoutInProgressRef\.current \|\| !canEditTripMaster\) r
 assert.match(app, /previousWorkspaceUserIdRef\.current === userId/);
 
 assert.match(itinerary, /const cleanupManagementSession = async \(requireLeaseRelease: boolean\)/);
+const managementCleanupStart = itinerary.indexOf("const cleanupManagementSession = async");
+const managementCleanupEnd = itinerary.indexOf("const prepareIdentityLeaveRef", managementCleanupStart);
+const managementCleanup = itinerary.slice(managementCleanupStart, managementCleanupEnd);
+assert.ok(managementCleanup.indexOf("await onWaitForPendingSaves()") < managementCleanup.indexOf("await releaseEditingLease()"));
+assert.ok(managementCleanup.indexOf("await onWaitForPendingSaves()") < managementCleanup.indexOf("await releaseManagedTripLease()"));
 assert.match(itinerary, /await cleanupManagementSession\(true\)/);
 assert.match(itinerary, /await cleanupManagementSession\(false\)/);
 assert.match(itinerary, /onRegisterIdentityLeave\?\.\(handler\)/);
-assert.match(itinerary, /await releaseManagedTripLease\(\)/);
+assert.match(itinerary, /await onWaitForPendingSaves\(\);[\s\S]*await releaseEditingLease\(\);/);
+assert.match(itinerary, /await onWaitForPendingSaves\(\);[\s\S]*await leaseApi\.releaseItineraryCardEditLease\(supabase, trip\.id, "__trip__"\);/);
+assert.match(app, /onWaitForPendingSaves=\{waitForPendingItinerarySaves\}/);
 assert.match(expenseBook, /!expenseBookTripId/);
 
 console.log("PASS ADR-002 S2 auth/workspace lifecycle static regression checks");

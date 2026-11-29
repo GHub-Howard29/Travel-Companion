@@ -1573,6 +1573,7 @@ function ConfiguredApp({
       releaseDate={currentReleaseDate}
       releaseNotes={currentReleaseNotes}
       isMandatoryRelease={IS_MANDATORY_RELEASE}
+      canUseDiagnostics={role === ROLE.SUPER_ADMIN}
       onClose={() => setIsVersionInfoOpen(false)}
     />
     <UsageSummaryModal
@@ -1771,19 +1772,20 @@ function ConfiguredApp({
                   setRequestedOtherInfoFolderId(folderId);
                   setCurrentScreen(screen.id);
                 }}
-                onSaveTripDetail={(trip) => {
+                onSaveTripDetail={(trip, editBaseDaysData, saveOptions) => {
                   if (logoutInProgressRef.current) {
                     return Promise.resolve({ localSaved: false, cloudSynced: false });
                   }
                   return saveItineraryWithRevisionNotice(trip, {
                     canEdit: canEditTripMaster,
                     checkForRemoteTripChange,
-                    save: saveItineraryTripDetail,
+                    save: (nextTrip) => saveItineraryTripDetail(nextTrip, editBaseDaysData, saveOptions),
                     showVersionConflict: showTripVersionConflict,
                     isVersionConflict: (error) => error instanceof TripVersionConflictError,
                   });
                 }}
                 onManageModeChange={handleSharedDataManageModeChange}
+                onWaitForPendingSaves={waitForPendingItinerarySaves}
                 onRegisterIdentityLeave={registerItineraryIdentityLeave}
               />
             )}

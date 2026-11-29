@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -24,6 +25,10 @@ const productionEnvironment = resolveProductionEnvironment({
 
 process.env.VITE_SUPABASE_URL = productionEnvironment.VITE_SUPABASE_URL;
 process.env.VITE_SUPABASE_ANON_KEY = productionEnvironment.VITE_SUPABASE_ANON_KEY;
+process.env.VITE_GIT_COMMIT = execFileSync("git", ["rev-parse", "HEAD"], {
+  cwd: projectRoot,
+  encoding: "utf8",
+}).trim();
 
 console.log(
   `正式建置環境已鎖定：${productionEnvironment.VITE_SUPABASE_URL}（未讀取 .env.local）`,

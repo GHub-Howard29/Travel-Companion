@@ -60,7 +60,7 @@ assert.match(workspace, /Promise<\{ localSaved: boolean; cloudSynced: boolean \}
 assert.match(workspace, /return \{ localSaved: true, cloudSynced: false \}/);
 assert.match(workspace, /error instanceof TripVersionConflictError/);
 assert.match(app, /saveItineraryWithRevisionNotice\(trip, \{/);
-assert.match(app, /save: saveItineraryTripDetail/);
+assert.match(app, /save: \(nextTrip\) => saveItineraryTripDetail\(nextTrip, editBaseDaysData, saveOptions\)/);
 assert.match(saveGate, /await dependencies\.checkForRemoteTripChange\(\)/);
 assert.doesNotMatch(saveGate, /if \(await dependencies\.checkForRemoteTripChange\(\)\)/);
 assert.match(saveGate, /return await dependencies\.save\(trip\)/);

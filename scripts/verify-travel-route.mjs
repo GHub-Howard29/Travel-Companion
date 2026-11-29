@@ -134,11 +134,11 @@ const routePanelEnd = itineraryPageSource.indexOf("const saveTravelEstimate = as
 assert.ok(routePanelStart >= 0 && routePanelEnd > routePanelStart, "Route panel query flow must exist");
 const routePanelFlow = itineraryPageSource.slice(routePanelStart, routePanelEnd);
 assert.match(routePanelFlow, /const requestGeneration = \+\+routeRequestGenerationRef\.current/);
-assert.match(routePanelFlow, /if \(requestGeneration !== routeRequestGenerationRef\.current\) return/);
+assert.match(routePanelFlow, /if \(requestGeneration !== routeRequestGenerationRef\.current\) \{\s*recordRouteDiagnosticEvent\("route_query_response_ignored"/);
 assert.match(routePanelFlow, /if \(requestGeneration === routeRequestGenerationRef\.current\) \{\s*setIsRouteLoading\(false\)/);
-assert.match(itineraryPageSource, /routeRequestGenerationRef\.current \+= 1;[\s\S]{0,180}setIsRouteLoading\(false\);[\s\S]{0,180}setActiveTravelSegment\(\{ origin, destination/,
+assert.match(itineraryPageSource, /routeRequestGenerationRef\.current \+= 1;[\s\S]{0,500}setIsRouteLoading\(false\);[\s\S]{0,180}setActiveTravelSegment\(\{ origin, destination/,
   "Opening another route segment must invalidate prior requests and reset panel loading");
-assert.match(itineraryPageSource, /onClick=\{\(\) => \{\s*routeRequestGenerationRef\.current \+= 1;\s*setIsRouteLoading\(false\);\s*setActiveTravelSegment\(null\)/,
+assert.match(itineraryPageSource, /onClick=\{\(\) => \{[\s\S]{0,500}routeRequestGenerationRef\.current \+= 1;[\s\S]{0,500}setIsRouteLoading\(false\);[\s\S]{0,180}setActiveTravelSegment\(null\)/,
   "Closing the route panel must invalidate in-flight requests");
 const previewRenderStart = itineraryPageSource.indexOf('<div className="mt-4 flex min-h-16 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold text-slate-700" aria-live="polite">');
 const previewRenderEnd = itineraryPageSource.indexOf("{previewEstimate?.transitDaytimeFallback", previewRenderStart);

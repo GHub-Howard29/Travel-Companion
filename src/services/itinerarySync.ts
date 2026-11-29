@@ -1,4 +1,5 @@
-import type { ItineraryItem } from "../types";
+import type { ItineraryItem, TripDetail } from "../types";
+import { getRouteDiagnosticCardRef, recordRouteDiagnosticEvent } from "../utils/temporaryRouteDiagnostics.ts";
 import type {
   ItineraryConflict,
   ItineraryResolutionChoice,
@@ -21,6 +22,39 @@ export type PendingItineraryReconciliationResult =
   | { status: "already-synced"; state: ItinerarySyncState }
   | { status: "pending"; state: ItinerarySyncState }
   | { status: "conflict"; state: ItinerarySyncState };
+
+export type WeatherIneligibleTarget = {
+  cardId: string;
+  placeId: string;
+  forecastDate: string;
+  arrivalTime?: string;
+  departureTime?: string;
+};
+
+export const disableWeatherForMatchingTargets = (
+  latestTrip: TripDetail,
+  targets: WeatherIneligibleTarget[],
+  getForecastDate: (departureDate: string, dayKey: string) => string | null,
+): Record<string, ItineraryItem[]> | null => {
+  if (targets.length === 0) return null;
+  const targetsByCardId = new Map(targets.map((target) => [target.cardId, target]));
+  let changed = false;
+  const nextDaysData = Object.fromEntries(Object.entries(latestTrip.content.daysData).map(([dayKey, cards]) => [
+    dayKey,
+    cards.map((card) => {
+      const target = card.id ? targetsByCardId.get(card.id) : undefined;
+      if (!target || card.showWeather !== true || card.place?.placeId !== target.placeId ||
+        getForecastDate(latestTrip.departureDate, dayKey) !== target.forecastDate ||
+        (target.arrivalTime ?? "") !== (card.time ?? "") ||
+        (target.departureTime ?? target.arrivalTime ?? "") !== (card.departureTime ?? card.time ?? "")) {
+        return card;
+      }
+      changed = true;
+      return { ...card, showWeather: false };
+    }),
+  ]));
+  return changed ? nextDaysData : null;
+};
 
 type LocatedCard = {
   dayKey: string;
@@ -158,6 +192,20 @@ const mergeCardFields = (
 
   // 路線估算依賴相鄰卡片與地點／交通偏好；有依賴資料改動時不能保留舊估算。
   if (hasDependencyChange) {
+    if (result.travelToNext) {
+      const dependencyFieldsChanged = ["place", "location", "travelModeToNext", "includeInTravelCalculation"]
+        .filter((field) =>
+          !sameValue(baseCard[field as keyof ItineraryItem], localCard[field as keyof ItineraryItem]) ||
+          !sameValue(baseCard[field as keyof ItineraryItem], cloudCard[field as keyof ItineraryItem]),
+        );
+      recordRouteDiagnosticEvent("travel_estimate_invalidated_by_sync_merge", {
+        source: "itinerary-sync-merge",
+        cardRef: getRouteDiagnosticCardRef(baseCard.id),
+        reason: "dependency_change",
+        dependencyFieldsChanged,
+        hasTravelEstimate: true,
+      });
+    }
     delete result.travelToNext;
   }
 
@@ -523,6 +571,17 @@ export const isStaleQueuedItinerarySave = (
 ): boolean =>
   latestState?.status === "pending" &&
   !sameItineraryDaysData(latestState.pendingDaysData, queuedDaysData);
+
+/**
+ * Pending autosync work is valid only while the exact Pending revision it
+ * captured is still the active source. A newer Pending or a settled state
+ * invalidates the queued autosync, even when its daysData is byte-for-byte equal.
+ */
+export const isStalePendingAutosyncRevision = (
+  latestState: ItinerarySyncState | null,
+  sourceRevision: string,
+): boolean =>
+  latestState?.status !== "pending" || latestState.revision !== sourceRevision;
 
 export const createPendingItinerarySyncState = (
   tripId: string,

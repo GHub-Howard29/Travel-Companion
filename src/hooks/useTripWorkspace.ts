@@ -73,8 +73,10 @@ import {
   saveItineraryResolutionChoice,
   applyItineraryResolutionChoices,
   sameItineraryDaysData,
+  mergeItineraryDaysData,
   shouldSkipDuplicateItinerarySave,
   isStaleQueuedItinerarySave,
+  isStalePendingAutosyncRevision,
 } from "../services/itinerarySync";
 import {
   readItinerarySyncState,
@@ -89,6 +91,11 @@ import {
 interface UseTripWorkspaceOptions {
   supabase: SupabaseClient;
 }
+
+type ItinerarySaveOptions = {
+  sourcePendingRevision?: string;
+  mutateLatestTrip?: (latestTrip: TripDetail) => Record<string, ItineraryItem[]> | null;
+};
 
 interface TripWorkspaceReconciliationResult {
   completed: boolean;
@@ -1018,13 +1025,16 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
   );
 
   const saveItineraryTripDetail = useCallback(
-    (nextTrip: TripDetail, editBaseDaysData?: Record<string, ItineraryItem[]>): Promise<{ localSaved: boolean; cloudSynced: boolean }> => {
+    (nextTrip: TripDetail, editBaseDaysData?: Record<string, ItineraryItem[]>, saveOptions?: ItinerarySaveOptions): Promise<{ localSaved: boolean; cloudSynced: boolean }> => {
       const existingSave = itinerarySavePromisesRef.current.get(nextTrip.id);
       const save = (async (): Promise<{ localSaved: boolean; cloudSynced: boolean }> => {
         if (existingSave) {
           await existingSave;
           const latestState = readItinerarySyncState(nextTrip.id);
-          if (isStaleQueuedItinerarySave(latestState, nextTrip.content.daysData)) {
+          if (saveOptions?.sourcePendingRevision && isStalePendingAutosyncRevision(latestState, saveOptions.sourcePendingRevision)) {
+            return { localSaved: true, cloudSynced: latestState?.status === "synced" };
+          }
+          if (!editBaseDaysData && isStaleQueuedItinerarySave(latestState, nextTrip.content.daysData)) {
             return { localSaved: true, cloudSynced: false };
           }
         }
@@ -1046,21 +1056,48 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
 
         const currentState = readItinerarySyncState(tripId);
         if (currentState?.recoveryError) throw new Error(currentState.lastError ?? "Pending recovery error；原始資料已保護。");
-        if (shouldSkipDuplicateItinerarySave(currentState, nextTrip.content.daysData, Boolean(existingSave))) {
-          return { localSaved: currentState?.status === "pending", cloudSynced: currentState?.status === "synced" };
+        if (saveOptions?.sourcePendingRevision && isStalePendingAutosyncRevision(currentState, saveOptions.sourcePendingRevision)) {
+          return { localSaved: true, cloudSynced: currentState?.status === "synced" };
         }
         if (currentState?.status === "conflict") {
           throw new Error("這趟行程仍有尚未處理的卡片衝突；請先完成衝突處理，再繼續修改。");
         }
 
+        const latestLocalDaysData = currentState?.status === "pending"
+          ? currentState.pendingDaysData
+          : storedRecord.detail.content.daysData;
+        let saveDaysData = nextTrip.content.daysData;
+        if (saveOptions?.mutateLatestTrip) {
+          const latestLocalTrip: TripDetail = {
+            ...storedRecord.detail,
+            content: { ...storedRecord.detail.content, daysData: latestLocalDaysData },
+          };
+          const mutatedDaysData = saveOptions.mutateLatestTrip(latestLocalTrip);
+          if (!mutatedDaysData) {
+            return { localSaved: true, cloudSynced: currentState?.status === "synced" };
+          }
+          saveDaysData = mutatedDaysData;
+        } else if (editBaseDaysData && !sameItineraryDaysData(editBaseDaysData, latestLocalDaysData)) {
+          const rebased = mergeItineraryDaysData(editBaseDaysData, saveDaysData, latestLocalDaysData);
+          if (rebased.status === "conflict") {
+            const conflictDetails = rebased.conflicts
+              .map((conflict) => `${conflict.cardId ?? `Day ${conflict.dayKey ?? "?"}`}: ${conflict.fields.join("、")}`)
+              .join("；");
+            throw new Error(`本次修改與較新的本機行程資料發生衝突（${conflictDetails}）；較新資料已保留，請重新確認後再保存。`);
+          }
+          saveDaysData = rebased.daysData;
+        }
+        if (shouldSkipDuplicateItinerarySave(currentState, saveDaysData, Boolean(existingSave))) {
+          return { localSaved: currentState?.status === "pending", cloudSynced: currentState?.status === "synced" };
+        }
         const baseDaysData = currentState?.status === "pending"
           ? currentState.baseDaysData
-          : editBaseDaysData ?? storedRecord.detail.content.daysData;
+          : storedRecord.detail.content.daysData;
         const pendingState = createPendingItinerarySyncState(
           tripId,
           currentState?.baseCloudUpdatedAt ?? storedRecord.cloudUpdatedAt ?? storedRecord.updatedAt,
           baseDaysData,
-          nextTrip.content.daysData,
+          saveDaysData,
           currentState,
         );
         const localRecord = createTripRecordFromDetail(
@@ -1069,7 +1106,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
             ...storedRecord.detail,
             content: {
               ...storedRecord.detail.content,
-              daysData: nextTrip.content.daysData,
+              daysData: saveDaysData,
             },
           },
           currentTripEditorEmails,
@@ -1143,10 +1180,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
             throw new Error("卡片資料已再次修改，請重新同步最新版本。");
           }
           const reconciliation = reconcilePendingItinerarySyncState(
-            {
-              ...currentPending,
-              baseDaysData: editBaseDaysData ?? currentPending.baseDaysData,
-            },
+            currentPending,
             cloudRecord.detail.content.daysData,
             cloudRecord.updatedAt,
             cloudVersion.version,
@@ -1480,7 +1514,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
       },
     };
 
-    void saveItineraryTripDetail(pendingTrip).catch((error) => {
+    void saveItineraryTripDetail(pendingTrip, undefined, { sourcePendingRevision: syncState.revision }).catch((error) => {
       console.warn("每日行程卡片待同步資料仍保留於本機；自動同步未完成。", error);
     });
   }, [

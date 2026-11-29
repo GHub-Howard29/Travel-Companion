@@ -24,6 +24,8 @@ export interface WeatherForecastItem {
   message?: string;
   /** Prevent further requests after destination-local arrival eligibility has expired. */
   refresh_stopped?: boolean;
+  /** Retry a temporarily unavailable long-range forecast after this timestamp. */
+  retry_after?: string;
   /** Arrival time associated with this card's cached result. */
   arrival_time?: string;
   /** Departure time snapshot used to invalidate cached summaries after time edits. */
@@ -189,8 +191,11 @@ export const loadWeatherForecastCache = (tripId: string): Record<string, Weather
     const now = Date.now();
     return Object.fromEntries(Object.entries(parsed.items).flatMap(([cardId, item]): [string, WeatherForecastItem][] => {
       const ageMs = item.fetched_at ? now - Date.parse(item.fetched_at) : Number.POSITIVE_INFINITY;
-      // Keep terminal eligibility even after weather values age out, so reopening the itinerary
-      // never repeats a request for the same date/place/arrival time.
+      // Keep terminal eligibility and short-lived long-range responses in cache so reopening
+      // the itinerary does not immediately repeat an identical request.
+      if (item.status === "long_range" && item.retry_after && Date.parse(item.retry_after) > now) {
+        return [[cardId, item]];
+      }
       if (item.refresh_stopped) {
         if (item.weather && item.fetched_at && ageMs < 48 * 3600000) return [[cardId, {
           ...item,
@@ -224,13 +229,15 @@ export const storeWeatherForecastResults = (
   const merged = { ...existing };
   for (const result of results) {
     if (result.weather && result.fetched_at) merged[result.request_id] = result;
-    else if (result.status === "ineligible" && merged[result.request_id]?.forecast_date === result.forecast_date &&
-      merged[result.request_id]?.weather && merged[result.request_id]?.fetched_at) merged[result.request_id] = {
-      ...merged[result.request_id],
+    else if (result.status === "ineligible") merged[result.request_id] = {
+      ...result,
       refresh_stopped: true,
-      arrival_time: result.arrival_time ?? merged[result.request_id].arrival_time,
-      departure_time: result.departure_time ?? merged[result.request_id].departure_time,
-      message: "預報已超過有效期限，目前顯示的是歷史資料",
+      arrival_time: result.arrival_time,
+      departure_time: result.departure_time,
+    };
+    else if (result.status === "long_range") merged[result.request_id] = {
+      ...result,
+      retry_after: result.retry_after ?? new Date(Date.now() + 6 * 3600000).toISOString(),
     };
     else if ((result.status === "unavailable" || result.status === "waiting") &&
       merged[result.request_id]?.forecast_date === result.forecast_date) merged[result.request_id] = {
@@ -406,11 +413,13 @@ const requestWeatherTargets = async (
   const cached = loadWeatherForecastCache(tripId);
   const stoppedItems = items.filter((item) => {
     const previous = cached[item.card_id];
-    const stopMatches = previous?.refresh_stopped === true && previous.forecast_date === item.forecast_date &&
-      previous.place_id === item.place_id && previous.arrival_time === item.arrival_time &&
+    const targetMatches = previous?.forecast_date === item.forecast_date && previous.place_id === item.place_id &&
+      previous.arrival_time === item.arrival_time &&
       (previous.departure_time ?? previous.arrival_time ?? "") === item.departure_time;
-    const cacheAgeMs = previous?.fetched_at ? Date.now() - Date.parse(previous.fetched_at) : Number.POSITIVE_INFINITY;
-    return Boolean(stopMatches && previous?.weather && previous.fetched_at && cacheAgeMs < 48 * 3600000);
+    if (!targetMatches) return false;
+    if (previous?.refresh_stopped === true) return true;
+    return previous?.status === "long_range" && Boolean(previous.retry_after) &&
+      Date.parse(previous.retry_after!) > Date.now();
   });
   const stoppedIds = new Set(stoppedItems.map((item) => item.card_id));
   const activeItems = items.filter((item) => !stoppedIds.has(item.card_id));

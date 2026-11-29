@@ -1,0 +1,27 @@
+---
+description: "Route Travel-Companion development and verification tasks to the optional engineering Skills by task context; retain AGENTS.md and ADR precedence."
+alwaysApply: false
+---
+
+# Travel-Companion Engineering Skill Routing
+
+Apply only when the active Project is `Travel-Companion`.
+
+For bug investigation, implementation, test/build failure analysis, multi-step engineering planning, or completion verification, use `skill_search` to search and load only the applicable Skill(s) from the `travel-companion-engineering` Toolbox.
+
+Routing:
+- Bug, regression, unexpected behavior, failed test/build, runtime anomaly, or root-cause investigation → `systematic-debugging`.
+- Authorized behavior change or bug fix with a meaningful automated test seam → `test-driven-development`.
+- Before claiming fixed, passing, built, deployed, or complete → `verification-before-completion`.
+- Approved multi-step work across files/components or multiple acceptance checks → `writing-plans`.
+
+Do not load all Skills by default. A small one-file fix does not require a plan. Do not use these Skills for ordinary project startup/status or unrelated document work.
+
+Precedence and boundaries:
+1. Root `AGENTS.md`, applicable project Rules, and Accepted ADRs remain authoritative.
+2. The decision index `docs/decisions/README.md` and relevant accepted decisions/specs must be read before applicable engineering work.
+3. Continue using `travel-companion-evidence-efficient` for the bounded, low-token repository evidence workflow when its trigger conditions apply.
+4. Existing OpenChatX Code Reviewer/Subagent capabilities remain the collaboration mechanism; no duplicate agents/reviews.
+5. Never import Superpowers' mandatory Git Worktree, new branch, merge/PR, auto-commit, ledger, or automatic Subagent requirements.
+6. Skill loading, investigation, a plan, or test completion never grants permission for code changes beyond scope, database writes, Git operations, deployment, or ADR changes.
+7. Do not discard existing code solely to enforce test-first ritual. When TDD cannot be safely or meaningfully applied, state the reason and use suitable verification.

@@ -7,6 +7,11 @@ import type {
   TripDetail,
 } from "../types";
 import { getItineraryTimeValue } from "./itineraryTime.ts";
+import {
+  getRouteDiagnosticCardRef,
+  getRouteDiagnosticPlaceRef,
+  recordRouteDiagnosticEvent,
+} from "./temporaryRouteDiagnostics.ts";
 
 export type TravelTimeWarning =
   | { type: "conflict" }
@@ -92,7 +97,7 @@ export const getTravelSegmentsNeedingEstimate = (
         destination &&
         hasDistinctConfirmedPlaces(origin, destination) &&
         !isFlightConnection(origin, destination) &&
-        !getSavedTravelEstimate(origin, destination),
+        !getSavedTravelEstimate(origin, destination, "estimate-eligibility"),
     );
   });
 };
@@ -108,30 +113,72 @@ export const getAdjacentTravelOriginIndexesNeedingEstimate = (
 export const getSavedTravelEstimate = (
   origin: ItineraryItem,
   destination: ItineraryItem,
+  source = "unspecified",
 ): SavedTravelEstimate | null => {
-  if (
-    !isConfirmedPlace(origin.place) ||
-    !isConfirmedPlace(destination.place) ||
-    isFlightConnection(origin, destination)
-  ) {
-    return null;
-  }
-
+  const originPlaceConfirmed = isConfirmedPlace(origin.place);
+  const destinationPlaceConfirmed = isConfirmedPlace(destination.place);
+  const flightConnection = isFlightConnection(origin, destination);
   const estimate = origin.travelToNext;
-  if (!estimate) return null;
-  const expiresAt = new Date(estimate.expiresAt).getTime();
-  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return null;
-  if (
-    estimate.mode === "transit" &&
-    estimate.departureTimeBasis !== (origin.departureTime || origin.time)
-  ) {
-    return null;
-  }
+  const now = Date.now();
+  const expiresAt = estimate ? new Date(estimate.expiresAt).getTime() : Number.NaN;
+  const expiryValid = Number.isFinite(expiresAt);
+  const expired = expiryValid && expiresAt <= now;
+  const departureTimeBasisMatches = Boolean(
+    !estimate || estimate.mode !== "transit" ||
+    estimate.departureTimeBasis === (origin.departureTime || origin.time)
+  );
+  const originKeyMatches = Boolean(
+    estimate && originPlaceConfirmed && estimate.originKey === getPlaceKey(origin.place!),
+  );
+  const destinationKeyMatches = Boolean(
+    estimate && destinationPlaceConfirmed && estimate.destinationKey === getPlaceKey(destination.place!),
+  );
 
-  return estimate.originKey === getPlaceKey(origin.place) &&
-    estimate.destinationKey === getPlaceKey(destination.place)
-    ? estimate
-    : null;
+  let reason: string | null = null;
+  if (!originPlaceConfirmed) reason = "origin_place_unconfirmed";
+  else if (!destinationPlaceConfirmed) reason = "destination_place_unconfirmed";
+  else if (flightConnection) reason = "flight_connection";
+  else if (!estimate) reason = "missing_estimate";
+  else if (!expiryValid) reason = "invalid_expiry";
+  else if (expired) reason = "expired";
+  else if (!departureTimeBasisMatches) reason = "transit_time_basis_mismatch";
+  else if (!originKeyMatches) reason = "origin_key_mismatch";
+  else if (!destinationKeyMatches) reason = "destination_key_mismatch";
+
+  const isValid = reason === null && Boolean(estimate);
+  const originCardRef = getRouteDiagnosticCardRef(origin.id);
+  const destinationCardRef = getRouteDiagnosticCardRef(destination.id);
+  recordRouteDiagnosticEvent(
+    "saved_estimate_validation",
+    {
+      source,
+      reason: reason ?? "valid",
+      originCardRef,
+      destinationCardRef,
+      originPlaceRef: getRouteDiagnosticPlaceRef(origin.place?.placeId),
+      destinationPlaceRef: getRouteDiagnosticPlaceRef(destination.place?.placeId),
+      estimateOriginPlaceRef: typeof estimate?.originKey === "string" && estimate.originKey.startsWith("place:")
+        ? getRouteDiagnosticPlaceRef(estimate.originKey.slice(6))
+        : null,
+      estimateDestinationPlaceRef: typeof estimate?.destinationKey === "string" && estimate.destinationKey.startsWith("place:")
+        ? getRouteDiagnosticPlaceRef(estimate.destinationKey.slice(6))
+        : null,
+      mode: estimate?.mode ?? null,
+      hasEstimate: Boolean(estimate),
+      originPlaceConfirmed,
+      destinationPlaceConfirmed,
+      flightConnection,
+      expiryValid,
+      expired,
+      expiresInMs: expiryValid ? expiresAt - now : null,
+      departureTimeBasisMatches,
+      originKeyMatches,
+      destinationKeyMatches,
+    },
+    { dedupeKey: `saved-estimate:${origin.id ?? "unknown"}:${destination.id ?? "unknown"}:${source}` },
+  );
+
+  return isValid && estimate ? estimate : null;
 };
 
 export const getTravelTimeWarning = (
@@ -191,6 +238,7 @@ export const getTransitVehicleLabel = (
 export const removeExpiredTravelEstimates = (
   content: TripDetail["content"],
   now = Date.now(),
+  source = "unspecified",
 ): TripDetail["content"] => {
   let changed = false;
   const declaredDays = new Set(Array.isArray(content.days) ? content.days.map(String) : []);
@@ -202,15 +250,29 @@ export const removeExpiredTravelEstimates = (
         items.map((item) => {
           if (!item.travelToNext) return item;
           const preferredMode = getPreferredTravelMode(item);
-          const itemWithPreference = item.travelModeToNext === preferredMode
-            ? item
-            : (() => {
-                changed = true;
-                return { ...item, travelModeToNext: preferredMode };
-              })();
+          const preferredModeChanged = item.travelModeToNext !== preferredMode;
+          const itemWithPreference = preferredModeChanged
+            ? { ...item, travelModeToNext: preferredMode }
+            : item;
+          if (preferredModeChanged) {
+            changed = true;
+            recordRouteDiagnosticEvent("travel_mode_preference_normalized", {
+              source,
+              cardRef: getRouteDiagnosticCardRef(item.id),
+              mode: preferredMode,
+              preferredModeChanged: true,
+            });
+          }
           const expiresAt = new Date(item.travelToNext.expiresAt).getTime();
           if (Number.isFinite(expiresAt) && expiresAt > now) return itemWithPreference;
           changed = true;
+          recordRouteDiagnosticEvent("travel_estimate_removed", {
+            source,
+            cardRef: getRouteDiagnosticCardRef(item.id),
+            reason: Number.isFinite(expiresAt) ? "expired" : "invalid_expiry",
+            mode: item.travelToNext.mode,
+            expiresInMs: Number.isFinite(expiresAt) ? expiresAt - now : null,
+          });
           const nextItem = { ...itemWithPreference };
           delete nextItem.travelToNext;
           return nextItem;

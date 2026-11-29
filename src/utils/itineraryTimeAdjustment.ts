@@ -1,4 +1,5 @@
 import type { ItineraryItem, SavedTravelEstimate } from "../types";
+import { getRouteDiagnosticCardRef, recordRouteDiagnosticEvent } from "./temporaryRouteDiagnostics.ts";
 import {
   getItineraryTimeValue,
   normalizeItineraryTime,
@@ -66,6 +67,12 @@ export const materializeTimeAdjustmentEstimates = (
       travelModeToNext: segment.estimate.mode,
       travelToNext: segment.estimate,
     };
+    recordRouteDiagnosticEvent("travel_estimate_materialized_by_time_adjustment", {
+      source: "time-adjustment-materialize",
+      cardRef: getRouteDiagnosticCardRef(origin.id),
+      mode: segment.estimate.mode,
+      resultPresent: true,
+    });
   }
 
   return items;
