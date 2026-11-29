@@ -19,7 +19,7 @@
 
 ## 發布後待修與待驗
 
-- [ ] **V3.11.11 DEBUG 診斷：卡片間路段資訊閃跳**：V3.11.11 DEBUG 候選版已加入 Super Admin 手動診斷入口、本機 IndexedDB 事件記錄及 JSON 手動匯出；正式部署後待使用者實機重現並將 JSON 附加給 OpenChatX Home Agent。Agent 確認根因、完成最小修正及回歸驗證後，必須依 [ADR-002 階段紀錄](decisions/active/ADR-002-2026-11-30-route-flicker-diagnostics.md) 完整移除診斷入口、utility、所有埋點、專項 verifier 及 build metadata，另行發布清理版本。此項僅追查路段資訊閃跳，不涵蓋連線風暴。
+- [ ] **V3.11.11 DEBUG 診斷：卡片間路段資訊閃跳**：V3.11.11 DEBUG 已部署正式 PWA，包含 Super Admin 手動診斷入口、本機 IndexedDB 事件記錄及 JSON 手動匯出；待使用者實機重現並將 JSON 附加給 OpenChatX Home Agent。Agent 確認根因、完成最小修正及回歸驗證後，必須依 [ADR-002 階段紀錄](decisions/active/ADR-002-2026-11-30-route-flicker-diagnostics.md) 完整移除診斷入口、utility、所有埋點、專項 verifier 及 build metadata，另行發布清理版本。此項僅追查路段資訊閃跳，不涵蓋連線風暴。
 - [ ] **V3.11.10：Checklist hydration 正式流量效益觀察（發布後待辦）**：已修正 `loadChecklistCopySources` 每輪 effect 共用一次完整雲端 Trip snapshot；正式觀察後比較 full-list GET 與 participant-map RPC 請求量，確認不再出現 effect 內 N×N full-list hydration。source-level regression 及 build PASS 不等同正式流量量測；單次 hydration 仍保留逐 Trip participant-map RPC。
 - [ ] **V3.11.8：正式 Route POST 呼叫來源歸因（部署後待辦，不阻擋發布）**：Route reservation migration 與 `travel-route` Edge Function 正式部署後，以正式請求觀察證據釐清每次 `travel-route` POST 的發起 page／client、request body 關聯、caller（手動交通模式、複製卡片自動估算、時間調整預覽）及 panel lifecycle；不得僅由 Gateway POST 數量推定來源。沿用既有安全診斷邊界，不記錄 Trip 原始內容、provider 原始 body、Secrets 或敏感資料。結果回寫 ADR-002 V3.11.7 investigation 與決策索引。
 - [ ] **V3.11.10 部署後驗收：自駕須知原生卡片 CRUD**：原生 `special-info-self-guided` 資料仍存在（正式 DB 唯讀核對為 5 筆 active）；顯示修正及原生卡片 CRUD 權限邊界修正已隨 V3.11.10 正式部署。自動化契約／完整 build PASS；本機唯讀 UI 已確認原生卡片有新增、編輯、刪除控制，交通映射卡片在自駕頁唯讀。仍待使用專用測試 Trip 實際新增／編輯／刪除、保存後 reload／跨裝置讀回與實機 UI；不得以控制項顯示或公開 smoke 代替 CRUD 驗收。未操作正式資料或 DB restore／undelete／搬移。依 [ADR-004](decisions/active/ADR-004-other-info-mirrored-view-order.md) 既定來源權限邊界執行。

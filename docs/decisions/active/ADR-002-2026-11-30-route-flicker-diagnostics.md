@@ -1,6 +1,6 @@
 # ADR-002 階段紀錄：V3.11.11 路段資訊閃跳診斷埋點
 
-**狀態：** Implementation／Release in progress
+**狀態：** Deployed／Awaiting field trace
 **核准日期：** 2026-11-30
 **目標版本：** V3.11.11（DEBUG）
 **範圍：** 僅卡片間路段資訊閃跳；不涵蓋連線風暴或其他 BUG。
@@ -67,14 +67,18 @@
 
 ## 6. 驗證與發布
 
-- 靜態診斷契約 verifier：PASS（待完整 build 再驗）。
-- verify:itinerary-travel：PASS。
-- verify:itinerary-time：PASS。
-- verify:v370-time-adjustment：PASS。
-- verify:travel-route：PASS。
-- tsc -p tsconfig.app.json --noEmit：PASS（本階段最新程式變更後需再跑完整 build）。
-- 尚待：完整 npm run build、tsconfig.node、docs links、PWA update handoff、Git develop/main release flow、GitHub Pages deploy、公開 smoke。
-- Android PWA 真實操作與診斷匯出仍待使用者在部署後執行；未取得 JSON 前不得宣稱根因已確認。
+- 靜態診斷契約 verifier：PASS。
+- verify:itinerary-travel、verify:itinerary-time、verify:v370-time-adjustment、verify:travel-route：PASS。
+- tsconfig.app 與 tsconfig.node TypeScript：PASS。
+- 全專案 ESLint：PASS。
+- 完整 npm run build：PASS；Vite 8.3.8、2,265 modules、51 precache entries／6,916.15 KiB。
+- PWA update handoff、browser-security、weather bundle regression：PASS（完整 build pipeline）。
+- 文件連結：166 份 Markdown／405 個本地目標 PASS。
+- develop 已推送；main 已合併 develop 並推送；annotated tag v3.11.11 已推送。
+- Release commit：78d70616068747cae22e384668c5e5bd4b924554；GitHub Pages gh-pages commit：d061a1a56804ac69248be7cc5c913fa690b13301；Pages API status：built。
+- 公開 cache-busting smoke：app-version.json 3.11.11／2026-11-30／minimumSupportedVersion 3.9.27／forceUpdate false／releaseNotes 僅「此為 DEBUG 版本。」；首頁、manifest、Service Worker、App chunk、ItineraryPage chunk 均 HTTP 200；正式 JS bundle 含 release commit SHA。
+- 無新增 Supabase migration、無正式 DB 修改、無 Edge Function／Secrets／Cron 部署。
+- Android PWA 真實操作與診斷匯出仍待使用者執行；未取得 JSON 前不得宣稱根因已確認。
 
 ## 7. 完成追查後的完整移除清單
 
@@ -92,6 +96,6 @@
 
 ## 8. 未完成項目與唯一下一步
 
-1. 完成全套 build／驗證及正式發布 V3.11.11 DEBUG。
-2. 使用者在正式 PWA 開始追蹤並重現路段資訊閃跳，停止並匯出 JSON。
-3. Agent 依 JSON 確認根因與最小修正；修正及回歸通過後，執行第 7 節完整移除。
+1. 使用者在正式 Android PWA 開啟版本資訊 → BUG 診斷，按「開始追蹤」並照常操作直到路段資訊閃跳。
+2. 按「停止並匯出」，將 travel-companion-route-debug-*.json 附加給 OpenChatX Home Agent；Agent 依 trace／timestamp 還原第一個異常事件並確認根因。
+3. 根因修正與回歸通過後，執行第 7 節完整移除清單並發布清理版本。
