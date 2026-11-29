@@ -4,6 +4,7 @@ import type {
   TransitVehicle,
   TravelMode,
 } from "../types";
+import { createRouteDiagnosticTraceId, recordRouteDiagnosticEvent } from "../utils/temporaryRouteDiagnostics.ts";
 
 interface FunctionErrorBody {
   error?: string;
@@ -212,8 +213,45 @@ export const getRouteEstimate = async (
     tripDepartureDate: string;
     activeDay: number;
   },
-): Promise<RouteEstimateResult> =>
-  invokeTravelRoute<RouteEstimateResult>(supabase, {
-    action: "routeEstimate",
-    ...input,
-  });
+  diagnostics?: { traceId?: string | null; source?: string },
+): Promise<RouteEstimateResult> => {
+  const traceId = diagnostics?.traceId ?? createRouteDiagnosticTraceId();
+  const startedAt = Date.now();
+  const source = diagnostics?.source ?? "unspecified";
+  recordRouteDiagnosticEvent("route_edge_request_started", {
+    source,
+    mode: input.mode,
+    requestStatus: "started",
+  }, { traceId });
+
+  try {
+    const result = await invokeTravelRoute<RouteEstimateResult>(supabase, {
+      action: "routeEstimate",
+      ...input,
+    });
+    recordRouteDiagnosticEvent("route_edge_response_received", {
+      source,
+      mode: input.mode,
+      requestStatus: "success",
+      cached: result.cached,
+      durationMs: Date.now() - startedAt,
+      transitDaytimeFallback: Boolean(result.transitDaytimeFallback),
+    }, { traceId });
+    return result;
+  } catch (error) {
+    const context =
+      typeof error === "object" && error !== null && "context" in error
+        ? (error as { context?: unknown }).context
+        : null;
+    const httpStatus = context instanceof Response ? context.status : null;
+    recordRouteDiagnosticEvent("route_edge_request_failed", {
+      source,
+      mode: input.mode,
+      requestStatus: "failed",
+      httpStatus,
+      errorCode: httpStatus ? `HTTP_${httpStatus}` : "FUNCTION_INVOKE_ERROR",
+      durationMs: Date.now() - startedAt,
+    }, { traceId });
+    throw error;
+  }
+};

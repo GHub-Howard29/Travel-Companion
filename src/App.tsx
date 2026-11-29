@@ -1573,6 +1573,7 @@ function ConfiguredApp({
       releaseDate={currentReleaseDate}
       releaseNotes={currentReleaseNotes}
       isMandatoryRelease={IS_MANDATORY_RELEASE}
+      canUseDiagnostics={role === ROLE.SUPER_ADMIN}
       onClose={() => setIsVersionInfoOpen(false)}
     />
     <UsageSummaryModal

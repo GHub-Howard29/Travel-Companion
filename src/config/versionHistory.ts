@@ -14,6 +14,14 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.10",
+    date: "2026-11-28",
+    isMandatoryRelease: false,
+    notes: [
+      "修正 Checklist 複製來源載入重複下載完整旅程清單的問題，降低多旅程情境的重複雲端讀取。",
+    ],
+  },
+  {
     version: "3.11.9",
     date: "2026-11-27",
     isMandatoryRelease: false,

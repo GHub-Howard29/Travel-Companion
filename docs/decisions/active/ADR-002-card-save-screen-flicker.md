@@ -234,7 +234,18 @@
 ### 下一步與保留未知
 
 1. 本次程式修正及本機驗證已完成；天氣／地圖快取分支不再追加測試。
-2. 正式事件的 page／client ID、實際 request body 與後續 hydration 時序仍未知；Gateway log 缺少必要欄位，現有證據無法定位正式事件的實際發送 context。除非取得新的可用證據及明確授權，不新增 instrumentation、不查詢正式資料表、不部署。
+2. 正式連線風暴事件的 page／client ID、實際 request body 與後續 hydration 時序仍未知；Gateway log 缺少必要欄位，現有證據無法定位正式事件的實際發送 context。連線風暴仍依既定 CDP Network collector + PostgreSQL sampler 方向追查，不得把本次路段閃跳診斷埋點套用至連線風暴，也不因此授權查詢正式資料表。**例外範圍：**使用者於 2026-11-30 明確核准針對「卡片間路段資訊閃跳」加入 V3.11.11 正式 PWA 本機診斷埋點並部署；其規格、入口／出口及清理條件見下方新增階段紀錄。
 3. 詳細修正內容、回歸條件、天氣／地圖邊界結論及驗證結果見 `ADR-002-V3.11.7-regression-investigation.md`。
 
-**本輪狀態：** 已在既有 ADR-001／ADR-002 契約內修正 Lease reuse、temporary Claim 順序及 conditional release，未擴大 Accepted 決策。修正後雙 Chrome Context 四項隔離回歸、本機 Pending／Recovery／S3 integration／TypeScript／ESLint／完整 build 均 PASS。天氣／地圖快取邊界已以原始碼證據確認並結案，不需額外整合測試。正式事件的實際發送 page／client、request body 與 hydration 時序仍未定位；這是正式事件歸因缺口，不影響本次修正及本機驗證結案。
+**本輪狀態：** 已在既有 ADR-001／ADR-002 契約內修正 Lease reuse、temporary Claim 順序及 conditional release，未擴大 Accepted 決策。修正後雙 Chrome Context 四項隔離回歸、本機 Pending／Recovery／S3 integration／TypeScript／ESLint／完整 build 均 PASS。天氣／地圖快取邊界已以原始碼證據確認並結案，不需額外整合測試。正式連線風暴事件的實際發送 page／client、request body 與 hydration 時序仍未定位；這是正式事件歸因缺口，不影響本次修正及本機驗證結案。
+
+### 2026-11-30：路段資訊閃跳暫時性診斷埋點（Accepted）
+
+- Product Owner 核准在正式 PWA V3.11.11 DEBUG 版本加入暫時性診斷埋點；目標僅限卡片間路段資訊閃跳，不涵蓋連線風暴、天氣請求風暴或其他 BUG。
+- 入口：側邊欄版本資訊 → Super Admin 專用「BUG 診斷」區塊。使用者手動開始追蹤、照常操作重現、停止並匯出 JSON；可重新匯出及清除本機紀錄。
+- 出口：JSON 診斷包由使用者手動附加給 OpenChatX Home Agent。Agent 依 session／trace／事件時間順序還原資料失效、UI 狀態轉換與 Route Edge Request，不自動上傳或呼叫雲端儲存。
+- 儲存：IndexedDB 本機事件紀錄，單一 session 上限 10,000 筆；localStorage 僅保存 active session pointer／計數。PWA reload 後可續記。事件 payload 使用白名單，card／place ID 只以 session 內別名輸出；不得記錄行程名稱、地點原文、座標、Email、Token、完整 request／response body。
+- 埋點範圍：`getSavedTravelEstimate()` 有效性判斷、`removeExpiredTravelEstimates()` 清除、`mergeCardFields()` 同步合併、`invalidateChangedTravelDestinations()` 排序失效、ItineraryPage 路段面板／loading／preview state、`queryTravelMode()` generation 與 stale response、`travel-route` Edge Function request／cache 結果。
+- 不修改正式資料庫、migration、RPC、Secrets 或 Edge Function；診斷事件不發送 Supabase，不增加正式 DB 連線。診斷關閉時不改變既有業務流程。
+- 完成根因追查、最小修正及回歸驗證後，必須移除診斷入口、utility、所有埋點、build commit metadata（若僅供此診斷使用）及專項 verifier，並確認 IndexedDB 本機紀錄已由使用者匯出／清除；清理版本另行發布，不得把暫時性埋點永久留在正式產品。
+- 實作與發布追蹤唯一階段文件：[`ADR-002-2026-11-30-route-flicker-diagnostics.md`](ADR-002-2026-11-30-route-flicker-diagnostics.md)。

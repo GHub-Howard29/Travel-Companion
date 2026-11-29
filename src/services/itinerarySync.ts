@@ -1,4 +1,5 @@
 import type { ItineraryItem, TripDetail } from "../types";
+import { getRouteDiagnosticCardRef, recordRouteDiagnosticEvent } from "../utils/temporaryRouteDiagnostics.ts";
 import type {
   ItineraryConflict,
   ItineraryResolutionChoice,
@@ -191,6 +192,20 @@ const mergeCardFields = (
 
   // 路線估算依賴相鄰卡片與地點／交通偏好；有依賴資料改動時不能保留舊估算。
   if (hasDependencyChange) {
+    if (result.travelToNext) {
+      const dependencyFieldsChanged = ["place", "location", "travelModeToNext", "includeInTravelCalculation"]
+        .filter((field) =>
+          !sameValue(baseCard[field as keyof ItineraryItem], localCard[field as keyof ItineraryItem]) ||
+          !sameValue(baseCard[field as keyof ItineraryItem], cloudCard[field as keyof ItineraryItem]),
+        );
+      recordRouteDiagnosticEvent("travel_estimate_invalidated_by_sync_merge", {
+        source: "itinerary-sync-merge",
+        cardRef: getRouteDiagnosticCardRef(baseCard.id),
+        reason: "dependency_change",
+        dependencyFieldsChanged,
+        hasTravelEstimate: true,
+      });
+    }
     delete result.travelToNext;
   }
 

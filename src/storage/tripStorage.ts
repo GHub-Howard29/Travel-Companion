@@ -74,7 +74,7 @@ export const sanitizeStoredTripRecord = (
 ): StoredTripRecord => {
   if (!record.detail.content?.daysData) return record;
   const content = sanitizeItineraryCoverPhotos(
-    removeExpiredTravelEstimates(record.detail.content),
+    removeExpiredTravelEstimates(record.detail.content, Date.now(), "trip-storage-read"),
   );
   return content === record.detail.content
     ? record

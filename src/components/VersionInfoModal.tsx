@@ -4,10 +4,16 @@
  * 顯示目前 App 版本、發布日期、更新內容與版本歷史。
  * 只負責呈現資訊，不處理 Service Worker 更新流程。
  */
-import { useState } from "react";
-import { ArrowLeft, History, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, Bug, Download, History, Play, Square, Trash2, X } from "lucide-react";
 
 import { VERSION_HISTORY } from "../config/versionHistory";
+import {
+  clearRouteDiagnosticsData,
+  getRouteDiagnosticsStatus,
+  startRouteDiagnosticsSession,
+  stopAndExportRouteDiagnostics,
+} from "../utils/temporaryRouteDiagnostics";
 
 type VersionInfoModalProps = {
   isOpen: boolean;
@@ -15,7 +21,17 @@ type VersionInfoModalProps = {
   releaseDate: string;
   releaseNotes: string[];
   isMandatoryRelease: boolean;
+  canUseDiagnostics: boolean;
   onClose: () => void;
+};
+
+type DiagnosticsStatus = {
+  available: boolean;
+  active: boolean;
+  sessionId: string | null;
+  startedAt: string | null;
+  eventCount: number;
+  truncated: boolean;
 };
 
 export function VersionInfoModal({
@@ -24,9 +40,71 @@ export function VersionInfoModal({
   releaseDate,
   releaseNotes,
   isMandatoryRelease,
+  canUseDiagnostics,
   onClose,
 }: VersionInfoModalProps) {
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [diagnosticsStatus, setDiagnosticsStatus] = useState<DiagnosticsStatus | null>(null);
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
+  const [diagnosticsMessage, setDiagnosticsMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !canUseDiagnostics) return;
+    let isCurrent = true;
+    void getRouteDiagnosticsStatus().then((status) => {
+      if (isCurrent) setDiagnosticsStatus(status);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [canUseDiagnostics, isOpen]);
+
+  const refreshDiagnosticsStatus = async () => {
+    const status = await getRouteDiagnosticsStatus();
+    setDiagnosticsStatus(status);
+  };
+
+  const handleStartDiagnostics = async () => {
+    setDiagnosticsBusy(true);
+    setDiagnosticsMessage(null);
+    try {
+      await startRouteDiagnosticsSession();
+      await refreshDiagnosticsStatus();
+      setDiagnosticsMessage("已開始本機追蹤。請返回行程畫面重現問題。");
+    } catch (error) {
+      setDiagnosticsMessage(error instanceof Error ? error.message : "無法啟動診斷。");
+    } finally {
+      setDiagnosticsBusy(false);
+    }
+  };
+
+  const handleStopAndExportDiagnostics = async () => {
+    setDiagnosticsBusy(true);
+    setDiagnosticsMessage(null);
+    try {
+      const result = await stopAndExportRouteDiagnostics();
+      await refreshDiagnosticsStatus();
+      setDiagnosticsMessage(`已匯出 ${result.eventCount} 筆事件：${result.fileName}`);
+    } catch (error) {
+      setDiagnosticsMessage(error instanceof Error ? error.message : "無法匯出診斷紀錄。");
+    } finally {
+      setDiagnosticsBusy(false);
+    }
+  };
+
+  const handleClearDiagnostics = async () => {
+    setDiagnosticsBusy(true);
+    setDiagnosticsMessage(null);
+    try {
+      await clearRouteDiagnosticsData();
+      await refreshDiagnosticsStatus();
+      setDiagnosticsMessage("本機診斷紀錄已清除。");
+    } catch (error) {
+      setDiagnosticsMessage(error instanceof Error ? error.message : "無法清除診斷紀錄。");
+    } finally {
+      setDiagnosticsBusy(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -110,6 +188,69 @@ export function VersionInfoModal({
                   ))}
                 </ul>
               </section>
+              {canUseDiagnostics && (
+                <section className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                  <div className="flex items-center gap-2">
+                    <Bug size={16} className="text-amber-700" />
+                    <h3 className="text-sm font-bold text-amber-900">BUG 診斷</h3>
+                  </div>
+                  <p className="mt-2 text-xs leading-relaxed text-amber-900/80">
+                    診斷資料只儲存在此裝置，不會上傳。開始後照常重現問題，再停止並匯出 JSON 交給 Agent。
+                  </p>
+                  {diagnosticsStatus && (
+                    <p className="mt-2 text-xs text-slate-600">
+                      {diagnosticsStatus.active ? "追蹤中" : diagnosticsStatus.sessionId ? "已有可匯出的紀錄" : "尚未開始"}
+                      {diagnosticsStatus.sessionId && ` · ${diagnosticsStatus.eventCount.toLocaleString()} 筆事件`}
+                      {diagnosticsStatus.truncated && " · 已達記錄上限"}
+                    </p>
+                  )}
+                  {!diagnosticsStatus ? (
+                    <p className="mt-3 text-xs text-slate-500">正在檢查本機診斷儲存…</p>
+                  ) : !diagnosticsStatus.available ? (
+                    <p className="mt-3 text-xs text-rose-700">此瀏覽器無法使用本機診斷儲存。</p>
+                  ) : diagnosticsStatus.active ? (
+                    <button
+                      type="button"
+                      disabled={diagnosticsBusy}
+                      onClick={() => void handleStopAndExportDiagnostics()}
+                      className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+                    >
+                      <Square size={15} /> 停止並匯出
+                    </button>
+                  ) : diagnosticsStatus.sessionId ? (
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        type="button"
+                        disabled={diagnosticsBusy}
+                        onClick={() => void handleStopAndExportDiagnostics()}
+                        className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                      >
+                        <Download size={14} /> 重新匯出
+                      </button>
+                      <button
+                        type="button"
+                        disabled={diagnosticsBusy}
+                        onClick={() => void handleClearDiagnostics()}
+                        className="flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 disabled:opacity-50"
+                      >
+                        <Trash2 size={14} /> 清除本機診斷資料
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={diagnosticsBusy}
+                      onClick={() => void handleStartDiagnostics()}
+                      className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+                    >
+                      <Play size={15} /> 開始追蹤
+                    </button>
+                  )}
+                  {diagnosticsMessage && (
+                    <p className="mt-2 break-all text-xs text-slate-700" role="status">{diagnosticsMessage}</p>
+                  )}
+                </section>
+              )}
             </>
           )}
 

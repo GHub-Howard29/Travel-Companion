@@ -1,4 +1,5 @@
 import type { ItineraryItem, TripDetail } from "../types";
+import { getRouteDiagnosticCardRef, recordRouteDiagnosticEvent } from "./temporaryRouteDiagnostics.ts";
 import { getItineraryTimeValue } from "./itineraryTime.ts";
 import {
   getTravelNodeIndexes,
@@ -64,11 +65,32 @@ export const invalidateChangedTravelDestinations = (
   const nextDestinationById = buildDestinationMap(after);
 
   return after.map((item) => {
-    if (!isIncludedInTravelCalculation(item)) return withoutStaleTravelEstimate(item);
+    if (!isIncludedInTravelCalculation(item)) {
+      if (item.travelToNext) {
+        recordRouteDiagnosticEvent("travel_estimate_invalidated_by_order", {
+          source: "itinerary-order",
+          cardRef: getRouteDiagnosticCardRef(item.id),
+          reason: "excluded_from_travel_calculation",
+          hasTravelEstimate: true,
+        });
+      }
+      return withoutStaleTravelEstimate(item);
+    }
     if (!item.id || !previousDestinationById.has(item.id)) return item;
-    return previousDestinationById.get(item.id) === nextDestinationById.get(item.id)
-      ? item
-      : withoutStaleTravelEstimate(item);
+    const previousDestinationId = previousDestinationById.get(item.id) ?? null;
+    const nextDestinationId = nextDestinationById.get(item.id) ?? null;
+    if (previousDestinationId === nextDestinationId) return item;
+    if (item.travelToNext) {
+      recordRouteDiagnosticEvent("travel_estimate_invalidated_by_order", {
+        source: "itinerary-order",
+        cardRef: getRouteDiagnosticCardRef(item.id),
+        reason: "destination_node_changed",
+        previousDestinationRef: getRouteDiagnosticCardRef(previousDestinationId),
+        nextDestinationRef: getRouteDiagnosticCardRef(nextDestinationId),
+        hasTravelEstimate: true,
+      });
+    }
+    return withoutStaleTravelEstimate(item);
   });
 };
 

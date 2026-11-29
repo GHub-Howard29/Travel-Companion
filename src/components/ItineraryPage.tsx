@@ -108,6 +108,11 @@ import { ITINERARY_COVER_BUCKET } from "../constants/appConstants";
 import { ITINERARY_COVER_CACHE_NAME } from "../services/itineraryCoverOfflineCache";
 import { getWeatherDescription, getWeatherReminders, getWeatherTimezoneLabel, getWeathernewsForecastUrl, isLongRangeForecast, loadWeatherForecastCache, requestTripWeather, storeWeatherForecastResults, type WeatherForecastItem } from "../services/weatherForecastService";
 import { disableWeatherForMatchingTargets } from "../services/itinerarySync";
+import {
+  createRouteDiagnosticTraceId,
+  getRouteDiagnosticCardRef,
+  recordRouteDiagnosticEvent,
+} from "../utils/temporaryRouteDiagnostics";
 import { getItineraryCoverPaths } from "../utils/itineraryCoverPhoto";
 import { RichTextColorEditor } from "./RichTextColorEditor";
 import { RichTextDisplay } from "./RichTextDisplay";
@@ -709,7 +714,28 @@ export const ItineraryPage = ({
   const [previewEstimate, setPreviewEstimate] = useState<SavedTravelEstimate | null>(null);
   const [isRouteLoading, setIsRouteLoading] = useState(false);
   const routeRequestGenerationRef = useRef(0);
+  const activeRouteTraceRef = useRef<string | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    recordRouteDiagnosticEvent("route_panel_state_changed", {
+      source: "itinerary-page-state",
+      isRouteLoading,
+      previewEstimatePresent: Boolean(previewEstimate),
+      previewMode: previewEstimate?.mode ?? null,
+      routeErrorPresent: Boolean(routeError),
+      activeSegmentPresent: Boolean(activeTravelSegment),
+      mode: selectedTravelMode,
+      generation: routeRequestGenerationRef.current,
+    }, { traceId: activeRouteTraceRef.current });
+  }, [activeTravelSegment, isRouteLoading, previewEstimate, routeError, selectedTravelMode]);
+
+  useEffect(() => {
+    recordRouteDiagnosticEvent("itinerary_page_mounted", { source: "itinerary-page" });
+    return () => {
+      recordRouteDiagnosticEvent("itinerary_page_unmounted", { source: "itinerary-page" });
+    };
+  }, []);
   const [isItemSaving, setIsItemSaving] = useState(false);
   const [itemSaveError, setItemSaveError] = useState<string | null>(null);
   const [autoRouteError, setAutoRouteError] = useState<string | null>(null);
@@ -1746,7 +1772,7 @@ export const ItineraryPage = ({
           const destination = nextItems[destinationIndex];
           const mode = getPreferredTravelMode(origin);
           try {
-            const estimate = await requestTravelEstimate(origin, destination, mode, dayNumber);
+            const estimate = await requestTravelEstimate(origin, destination, mode, dayNumber, { source: "copy-cards-auto-route" });
             nextItems = nextItems.map((item, index) => index === originIndex
               ? { ...item, travelModeToNext: mode, travelToNext: estimate }
               : item);
@@ -1829,7 +1855,7 @@ export const ItineraryPage = ({
       const destination = remainingEvents[destinationIndex];
       return (
         getPreferredTravelMode(origin) === "transit" &&
-        !getSavedTravelEstimate(origin, destination)
+        !getSavedTravelEstimate(origin, destination, "time-adjustment-precheck")
       );
     });
     if (
@@ -1846,13 +1872,15 @@ export const ItineraryPage = ({
         arrivalTime,
         departureTime,
         async (_originIndex, origin, destination) => {
-          const cached = getSavedTravelEstimate(origin, destination);
+          const cached = getSavedTravelEstimate(origin, destination, "time-adjustment-cache");
           if (cached) return cached;
           if (!isOnline) return null;
           return requestTravelEstimate(
             origin,
             destination,
             getPreferredTravelMode(origin),
+            activeDay,
+            { source: "time-adjustment" },
           );
         },
       );
@@ -2325,6 +2353,12 @@ export const ItineraryPage = ({
     try {
       const place = getConfirmedPlace(candidate);
       const confirmedLocation = placeQuery.trim() || placeInputDraft.trim();
+      recordRouteDiagnosticEvent("draft_travel_estimate_cleared", {
+        source: "place-confirmation",
+        cardRef: getRouteDiagnosticCardRef(draft.id),
+        reason: "place_confirmed",
+        hasTravelEstimate: Boolean(draft.travelToNext),
+      });
       updateDraft({
         location: confirmedLocation,
         place,
@@ -2347,8 +2381,17 @@ export const ItineraryPage = ({
     originIndex: number,
     destinationIndex: number,
   ) => {
-    const savedEstimate = getSavedTravelEstimate(origin, destination);
+    const savedEstimate = getSavedTravelEstimate(origin, destination, "travel-panel-open");
     routeRequestGenerationRef.current += 1;
+    activeRouteTraceRef.current = null;
+    recordRouteDiagnosticEvent("route_panel_opened", {
+      source: "card-action",
+      originCardRef: getRouteDiagnosticCardRef(origin.id),
+      destinationCardRef: getRouteDiagnosticCardRef(destination.id),
+      hasEstimate: Boolean(savedEstimate),
+      mode: getPreferredTravelMode(origin),
+      generation: routeRequestGenerationRef.current,
+    });
     setIsRouteLoading(false);
     setActiveTravelSegment({ origin, destination, originIndex, destinationIndex });
     setSelectedTravelMode(getPreferredTravelMode(origin));
@@ -2361,7 +2404,10 @@ export const ItineraryPage = ({
     destination: ItineraryItem,
     mode: TravelMode,
     dayNumber = activeDay,
+    diagnostics?: { traceId?: string | null; source?: string },
   ): Promise<SavedTravelEstimate> => {
+    const traceId = diagnostics?.traceId ?? createRouteDiagnosticTraceId();
+    const source = diagnostics?.source ?? "itinerary-auto";
     const result = await getRouteEstimate(supabase, {
       tripId: trip.id,
       origin: origin.place!,
@@ -2370,9 +2416,9 @@ export const ItineraryPage = ({
       departureTime: origin.departureTime || origin.time,
       tripDepartureDate: trip.departureDate,
       activeDay: dayNumber,
-    });
+    }, { traceId, source });
 
-    return {
+    const estimate: SavedTravelEstimate = {
       mode,
       durationSeconds: result.durationSeconds,
       distanceMeters: result.distanceMeters,
@@ -2385,32 +2431,96 @@ export const ItineraryPage = ({
       transitDaytimeFallback: result.transitDaytimeFallback,
       transitVehicle: result.transitVehicle,
     };
+    recordRouteDiagnosticEvent("travel_estimate_created", {
+      source,
+      originCardRef: getRouteDiagnosticCardRef(origin.id),
+      destinationCardRef: getRouteDiagnosticCardRef(destination.id),
+      mode,
+      resultPresent: true,
+    }, { traceId });
+    return estimate;
   };
 
   const queryTravelMode = async (mode: TravelMode) => {
     const requestGeneration = ++routeRequestGenerationRef.current;
+    const traceId = createRouteDiagnosticTraceId();
+    activeRouteTraceRef.current = traceId;
     setSelectedTravelMode(mode);
     setRouteError(null);
     if (!activeTravelSegment ||
       !isConfirmedPlace(activeTravelSegment.origin.place) ||
-      !isConfirmedPlace(activeTravelSegment.destination.place)) return;
+      !isConfirmedPlace(activeTravelSegment.destination.place)) {
+      recordRouteDiagnosticEvent("route_query_skipped", {
+        source: "travel-panel",
+        reason: !activeTravelSegment ? "missing_active_segment" : "unconfirmed_endpoint",
+        generation: requestGeneration,
+        mode,
+      }, { traceId });
+      return;
+    }
 
     const segment = activeTravelSegment;
+    recordRouteDiagnosticEvent("route_query_started", {
+      source: "travel-panel",
+      originCardRef: getRouteDiagnosticCardRef(segment.origin.id),
+      destinationCardRef: getRouteDiagnosticCardRef(segment.destination.id),
+      generation: requestGeneration,
+      mode,
+    }, { traceId });
     setIsRouteLoading(true);
     try {
       const estimate = await requestTravelEstimate(
         segment.origin,
         segment.destination,
         mode,
+        activeDay,
+        { traceId, source: "travel-panel" },
       );
-      if (requestGeneration !== routeRequestGenerationRef.current) return;
+      if (requestGeneration !== routeRequestGenerationRef.current) {
+        recordRouteDiagnosticEvent("route_query_response_ignored", {
+          source: "travel-panel",
+          reason: "stale_generation_success",
+          generation: requestGeneration,
+          mode,
+          resultPresent: true,
+        }, { traceId });
+        return;
+      }
       setPreviewEstimate(estimate);
+      recordRouteDiagnosticEvent("route_query_succeeded", {
+        source: "travel-panel",
+        generation: requestGeneration,
+        mode,
+        resultPresent: true,
+      }, { traceId });
     } catch (error) {
-      if (requestGeneration !== routeRequestGenerationRef.current) return;
+      if (requestGeneration !== routeRequestGenerationRef.current) {
+        recordRouteDiagnosticEvent("route_query_response_ignored", {
+          source: "travel-panel",
+          reason: "stale_generation_failure",
+          generation: requestGeneration,
+          mode,
+          resultPresent: false,
+        }, { traceId });
+        return;
+      }
       setRouteError(error instanceof Error ? error.message : "路線查詢暫時無法使用。");
+      recordRouteDiagnosticEvent("route_query_failed", {
+        source: "travel-panel",
+        generation: requestGeneration,
+        mode,
+        requestStatus: "failed",
+        errorCode: "ROUTE_QUERY_FAILED",
+      }, { traceId });
     } finally {
       if (requestGeneration === routeRequestGenerationRef.current) {
         setIsRouteLoading(false);
+        recordRouteDiagnosticEvent("route_query_finished", {
+          source: "travel-panel",
+          generation: requestGeneration,
+          mode,
+          requestStatus: "finished",
+        }, { traceId });
       }
     }
   };
@@ -2420,6 +2530,16 @@ export const ItineraryPage = ({
     const dayKey = String(activeDay);
     const stableDaysData = ensureItineraryDaysDataIds(trip.content.daysData);
     const currentEvents = stableDaysData[dayKey] ?? [];
+    const origin = activeTravelSegment.origin;
+    const destination = activeTravelSegment.destination;
+    const traceId = activeRouteTraceRef.current;
+    recordRouteDiagnosticEvent("travel_estimate_persist_requested", {
+      source: "manual-save",
+      originCardRef: getRouteDiagnosticCardRef(origin.id),
+      destinationCardRef: getRouteDiagnosticCardRef(destination.id),
+      mode: previewEstimate.mode,
+      resultPresent: true,
+    }, { traceId });
     const nextEvents = currentEvents.map((event, index) =>
       index === activeTravelSegment.originIndex
         ? {
@@ -2436,6 +2556,13 @@ export const ItineraryPage = ({
         daysData: { ...stableDaysData, [dayKey]: nextEvents },
       },
     }, stableDaysData);
+    recordRouteDiagnosticEvent("travel_estimate_persist_succeeded", {
+      source: "manual-save",
+      originCardRef: getRouteDiagnosticCardRef(origin.id),
+      destinationCardRef: getRouteDiagnosticCardRef(destination.id),
+      mode: previewEstimate.mode,
+      resultPresent: true,
+    }, { traceId });
     setActiveTravelSegment(null);
   };
 
@@ -2562,7 +2689,7 @@ export const ItineraryPage = ({
         const mode = getPreferredTravelMode(origin);
 
         try {
-          const estimate = await requestTravelEstimate(origin, destination, mode);
+          const estimate = await requestTravelEstimate(origin, destination, mode, activeDay, { source: "card-save-auto-route" });
           savedEvents = savedEvents.map((event, index) =>
             index === originIndex
               ? { ...event, travelModeToNext: mode, travelToNext: estimate }
@@ -3421,7 +3548,7 @@ export const ItineraryPage = ({
                 !isFlightConnection(event, nextTravelEvent),
             );
             const estimate = nextTravelEvent
-              ? getSavedTravelEstimate(event, nextTravelEvent)
+              ? getSavedTravelEstimate(event, nextTravelEvent, "itinerary-card-render")
               : null;
             const preferredMode = getPreferredTravelMode(event);
             const hasSavedTravelPreference = Boolean(event.travelModeToNext || event.travelToNext);
@@ -4191,6 +4318,12 @@ export const ItineraryPage = ({
                 type="button"
                 onClick={() => {
                   routeRequestGenerationRef.current += 1;
+                  recordRouteDiagnosticEvent("route_panel_closed", {
+                    source: "close-button",
+                    generation: routeRequestGenerationRef.current,
+                    isRouteLoading,
+                    previewEstimatePresent: Boolean(previewEstimate),
+                  }, { traceId: activeRouteTraceRef.current });
                   setIsRouteLoading(false);
                   setActiveTravelSegment(null);
                 }}

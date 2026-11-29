@@ -45,7 +45,7 @@ const toCloudTripInsert = (record: StoredTripRecord) => ({
   currency_config: record.meta.currencyConfig,
   sidebar_config: record.detail.sidebarConfig,
   content: {
-    ...Object.fromEntries(Object.entries(sanitizeItineraryCoverPhotos(removeExpiredTravelEstimates(record.detail.content)))
+    ...Object.fromEntries(Object.entries(sanitizeItineraryCoverPhotos(removeExpiredTravelEstimates(record.detail.content, Date.now(), "trip-cloud-serialize")))
       .filter(([key]) => key !== "participantEmailMap" && key !== "otherInfoItems")),
     mode: record.meta.mode ?? "guided",
     ...(record.meta.participantEmailMap !== undefined || record.detail.content.participantEmailMap !== undefined
@@ -222,7 +222,7 @@ const toTripRecord = (row: CloudTripRow): StoredTripRecord | null => {
     isPublic: row.is_public,
     sidebarConfig: row.sidebar_config,
     content: {
-      ...sanitizeItineraryCoverPhotos(removeExpiredTravelEstimates(row.content)),
+      ...sanitizeItineraryCoverPhotos(removeExpiredTravelEstimates(row.content, Date.now(), "trip-cloud-deserialize")),
       mode,
       participantEmailMap,
     },

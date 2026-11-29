@@ -51,7 +51,7 @@ Rule 檔案：
 請只新增本次指定的 travel-companion-skill-router Skill，不要安裝或更新其他 Skill。
 
 來源：
-<portable-export>\travel-companion-engineering\skills\travel-companion-skill-router
+D:\Project\Travel-Companion\docs\openchatx-portable-export\travel-companion-engineering\skills\travel-companion-skill-router
 
 目標 Toolbox：
 travel-companion-engineering
@@ -105,7 +105,7 @@ Skill 名稱：<skill-name>
 請只同步本次指定的 Travel-Companion Engineering Skill Routing Rule，使用指定來源檔案新增或覆蓋同名項目；不要處理其他 Rule。
 
 來源檔：
-<portable-export>\travel-companion-engineering-skill-routing.mdc
+D:\Project\Travel-Companion\docs\openchatx-portable-export\travel-companion-engineering-skill-routing.mdc
 
 目標 Rules Toolbox：
 請先由本機 toolbox_list 確認實際 ID，通常為 rules。
