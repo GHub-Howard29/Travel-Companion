@@ -1,7 +1,7 @@
 # BUG039：頁面重新掛載後 Weather fresh cache 仍重複呼叫 Edge Function
 
 **發現日期：** 2026-11-30
-**狀態：** 前端最小修正已完成；持續性 regression 與完整 production build PASS；正式環境請求層效益尚未驗證，暫不結案
+**狀態：** 前端最小修正、持續性 regression 與本機 APP → Edge → DB integration acceptance 均 PASS；已隨 V3.11.14 部署，`weather-forecast` Edge Function ACTIVE v17；正式 Android PWA 請求層效益尚無新樣本，暫不結案
 **關聯：** [ADR-002](decisions/active/ADR-002-card-save-screen-flicker.md)（母項架構邊界）；[ADR-002 新事件調查](decisions/active/ADR-002-V3.11.7-regression-investigation.md)；[2026-11-29 Weather cache 修正紀錄](decisions/active/ADR-002-2026-11-29-weather-cache-fix.md)
 **本次明確邊界（2026-11-30）：** 沿用既有前端 LocalStorage 快取／Weather service 與後端天氣快取、Lease、Cron；不新增快取索引表、不另建快取管理系統／DB Cron，不改後端 schema、RPC、Edge eligibility 或既有 provider refresh policy。修正只針對現有前端快取讀取與 Edge invoke 判斷未銜接的缺口。
 **唯一進度主檔：** 本文件。BUG039 的重現證據、實作步驟、測試結果與結案狀態只在本文件維護；ADR-002 僅提供索引連結，不複製進度。
@@ -344,3 +344,14 @@ BUG039 不需要新增索引表，也不需要建立第二套快取管理系統�
 2. 本次觀察到的 Edge retry／remount 請求可由「兩張卡片沒有成功 LocalStorage 天氣資料且 Lease 持續 busy」解釋；不是四張成功快取卡片重新呼叫 Edge，也不是 Provider 重複刷新。
 3. 本機 DEV 的 StrictMode 雙重 mount 已由 in-flight Promise 去重；不可把 DEV StrictMode 行為當成正式 PWA 的雙重執行證據。
 4. BUG039 原定的快取／invoke 因果鏈及本機整合驗收已補齊。若正式 Android PWA 仍觀察到已成功快取的卡片重複 invoke，下一個必要證據是該實機同一操作的前端 correlation events 與 Edge logs；目前沒有新的正式 PWA 關聯樣本，因此不擴大調查、不推定正式環境根因，也不修改程式。
+
+## 16. V3.11.14 正式部署後狀態（2026-11-30）
+
+**結論：BUG039 前端快取修正與 Edge correlation diagnostics 已隨 V3.11.14 正式部署；本節只記錄部署事實，不把公開 smoke 當成正式請求量／費用效益驗收。**
+
+- Release source commit：`77923ec9a808b640ae2e99963e3abc504f5439ad`；annotated tag `v3.11.14`（tag object `41da0b0773d8b1564d17bb22afd3c5603f022c19`）。
+- Supabase `weather-forecast` Edge Function 已部署 ACTIVE v17；沒有新增 migration、正式 DB 寫入、Secrets 或 Cron 變更。
+- GitHub Pages workflow run `46458704890` conclusion=success，artifact commit `dbb8d0328d51fab5d1ab11b419ed765d3ebc5c53`。
+- 公開 metadata 為 `3.11.14`／`2026-11-30`／minimumSupportedVersion=`3.9.27`／forceUpdate=`false`；首頁、實際引用 JS／CSS／iOS helper、manifest、Service Worker 均 HTTP 200。Production Chrome 158 確認 Service Worker active／controller 均 activated，waiting／installing 為 null。
+- **正式請求層效益尚未驗證：**目前沒有新的正式 Android PWA 成功快取重複 invoke 樣本，因此不宣稱正式 Trips read、provider request 或費用已量化下降。若再觀察到同一問題，僅擷取該操作的前端 correlation events 與 Edge logs，沿既定因果鏈核對 Edge invoke、Trips read、後端 cache／Lease 與 Open-Meteo dispatch；沒有新樣本不擴大調查。
+- 本機 APP → Edge → DB integration acceptance 與自動化測試仍是既有 PASS 證據；不可與正式環境實機觀察混為一談。

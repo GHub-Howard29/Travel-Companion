@@ -1,10 +1,10 @@
 # ADR-005-S5：診斷匯出與管理者入口實作 — 階段紀錄
 
 - **所屬 ADR：** [ADR-005：PWA 接管執行過程記錄及後續改善判定](ADR-005-pwa-handoff-execution-trace-and-improvement-gate.md)
-- **狀態：** S5 程式實作、專責自動化驗證及桌面 Chrome Service Worker integration 均 PASS；Android standalone 實機驗收待部署後執行。
+- **狀態：** S5 程式實作、專責自動化驗證、桌面 Chrome integration 及 V3.11.14 production smoke 均 PASS；Android standalone 實機驗收仍待使用者執行，S5 尚未整體 EXIT PASS。
 - **日期：** 2026-11-30
 - **範圍：** 完成 S4 核准的 A+B、版本資訊固定匯出入口，以及 BUG039／PWA 診斷共用管理者權限。
-- **唯一 Next Step：** 取得部署授權並部署後，完成 Android standalone 更新接管與重啟後診斷連續性實機驗收；本階段未 commit、push 或部署。
+- **唯一 Next Step：** 使用者於 Android standalone 實機完成更新接管、重啟後診斷連續性及登入 Super Admin 後的版本資訊匯出入口驗收；若有異常，保留匯出資料與實機步驟。
 
 ## 實作結果
 
@@ -53,17 +53,26 @@
 3. 瀏覽器實際註冊本機 PWA Service Worker，registration scope 為本機 preview path，active state 為 `activated`。
 4. 此次瀏覽器驗證共確認 2 筆 bundle confirmation events。
 
+### V3.11.14 正式部署與公開 smoke（2026-11-30）
+
+- Release source commit：`77923ec9a808b640ae2e99963e3abc504f5439ad`；annotated tag：`v3.11.14`，tag object `41da0b0773d8b1564d17bb22afd3c5603f022c19`。
+- develop／main 已 fast-forward 並同步發布後文件定稿 commit；tag 保留指向 source release commit。GitHub Pages workflow run `46458704890` conclusion=success，`gh-pages` artifact commit `dbb8d0328d51fab5d1ab11b419ed765d3ebc5c53`。
+- Supabase `weather-forecast` Edge Function 已部署 ACTIVE v17；沒有新增 migration、正式 DB 寫入、Secrets 或 Cron 變更。
+- 公開 cache-busting smoke 確認 metadata `3.11.14`／`2026-11-30`／minimumSupportedVersion=`3.9.27`／forceUpdate=`false`；首頁、實際引用 `ios-standalone.js`、`assets/index-zKfFvHp4.js`、`assets/index-BbZ6PX_Q.css`、manifest、`sw.js` 均 HTTP 200。
+- Production Chrome 158.0.8127.88 重新載入後，Service Worker scope 為正式 PWA 路徑，active=`activated`、waiting／installing=null、controller=`activated` 且與 active worker 相同。
+- 公開 smoke 未使用登入 Session；因此 Super Admin 入口真實登入顯示／剪貼簿操作仍待使用者驗收。正式 weather request 效益也沒有新合資格實機樣本，不宣稱已量化下降。
+
 ### BUG039 保護邊界
 
 - `src/utils/temporaryRouteDiagnostics.ts` 未修改。
 - `src/services/weatherForecastService.ts` 未修改。
 - `supabase/functions/weather-forecast/index.ts` 未修改。
-- BUG039 專屬測試與追蹤文件未修改。
-- `git diff --quiet HEAD` 對上述保護檔案檢查通過。
+- BUG039 專屬測試未修改；文件 117 僅於發布收尾新增 §16 部署狀態，既有 §1–15 調查與驗收證據保留。
+- S5 程式實作檢查時，BUG039 recorder／weather service／Edge Function 及專屬測試均通過 `git diff --quiet HEAD` 保護檢查；發布收尾只更新文件 117 的部署狀態，未修改 BUG039 記錄引擎與測試。
 
 ## 未完成／限制
 
 - Android standalone 實機驗收尚未執行；桌面 Chrome integration 不可替代 Android standalone。
-- 尚未部署，因此實機版本資訊入口顯示與剪貼簿操作需在部署後確認。
-- 本次未 commit、push、merge、release 或部署；正式 Supabase 僅執行唯讀的 super_admin 筆數查詢，沒有資料修改。
+- 已部署 V3.11.14；但公開 Chrome smoke 未使用登入 Session，因此版本資訊內 Super Admin 匯出入口顯示與剪貼簿操作仍待使用者實機確認。
+- V3.11.14 已 commit／push、develop／main fast-forward、tag、Edge Function 與 GitHub Pages 部署完成；沒有執行 DB migration 或正式資料寫入。
 - **S5 尚未整體 EXIT PASS**，待 Android standalone 實機證據補齊後再判定。

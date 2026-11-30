@@ -6,9 +6,9 @@
 >
 > 最後整理：2026-11-30
 
-## 未修正
+## 尚未結案／待正式驗證
 
-### BUG039：頁面重新掛載後 Weather fresh cache 仍重複呼叫 Edge Function
+### BUG039：程式修正已隨 V3.11.14 部署；正式請求層效益待觀察
 
 - 發現日期：2026-11-30。
 - 問題：ItineraryPage unmount/remount 後，即使相同 Weather target 已有一般 fresh localStorage cache，Weather Effect 仍再次呼叫 Supabase Edge Function `weather-forecast`。
@@ -19,8 +19,8 @@
 - Route 排除：同輪 remount trace 未出現 `route_edge_request_started`；已保存路線估算由本機 `getSavedTravelEstimate()` 驗證，未發現 remount 自動呼叫 Route Edge 的證據。
 - 架構邊界（2026-11-30）：沿用既有 LocalStorage、Weather service、後端 Daily／Interval cache、Lease 與 Cron；不新增索引表、第二套快取管理或 DB Cron，不改後端 schema／RPC、Edge eligibility 或 provider refresh policy。
 - 修正結果：成功且目標相符的 LocalStorage 快取在 6 小時重用窗口內直接重用；waiting／unavailable 保留舊天氣並設 `refresh_retry_required`；目標變更或超出重用窗口重新進入 Edge 判斷。既有 Daily／Interval cache、Lease、provider refresh policy 與資料契約不變。
-- 後續步驟：V3.11.14 部署後，若正式 Android PWA 仍觀察到成功快取重複 invoke，使用同一操作的前端 correlation events 與 Edge logs 核對前端 Edge invoke、Edge 後端 cache／Lease 及 Open-Meteo provider dispatch；沒有新異常樣本時不擴大調查。
-- 狀態：**程式修正、持續性 regression、本機 APP → Edge → DB integration acceptance 均 PASS；納入 V3.11.14 發布候選。正式 Android PWA 請求層效益尚待部署後新樣本觀察，不作為程式修正未完成的描述。**完整證據與剩餘觀察條件見《[117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄](117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)》。
+- 後續步驟：V3.11.14 已部署。若正式 Android PWA 仍觀察到成功快取重複 invoke，使用同一操作的前端 correlation events 與 Edge logs 核對前端 Edge invoke、Edge 後端 cache／Lease 及 Open-Meteo provider dispatch；目前沒有新異常樣本時不擴大調查。
+- 狀態：**程式修正、持續性 regression、本機 APP → Edge → DB integration acceptance 均 PASS；已隨 V3.11.14 正式部署，`weather-forecast` Edge Function ACTIVE v17。正式 Android PWA 請求層效益尚無新合資格樣本，未宣稱正式流量／費用已量化下降。**完整證據與剩餘觀察條件見《[117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄](117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)》。
 
 ## 已修正但尚未發布
 
