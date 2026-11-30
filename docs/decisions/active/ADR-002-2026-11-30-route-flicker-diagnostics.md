@@ -1,8 +1,8 @@
 # ADR-002 階段紀錄：V3.11.11 路段資訊閃跳診斷與 V3.11.12 修正
 
-**狀態：** V3.11.11 診斷已部署並取得 trace；根因修正已完成 TDD，納入 V3.11.12 DEBUG 發布候選
+**狀態：** V3.11.11 診斷已部署並取得 trace；V3.11.12 DEBUG 修正已於 2026-11-30 正式發布 GitHub Pages
 **核准日期：** 2026-11-30
-**目標版本：** V3.11.11（DEBUG 診斷來源）／V3.11.12（DEBUG 修正候選）
+**目標版本：** V3.11.11（DEBUG 診斷來源）／V3.11.12（DEBUG 修正已發布）
 **範圍：** 僅卡片間路段資訊閃跳；不涵蓋連線風暴或其他 BUG。
 
 ## 1. 使用者定案
@@ -130,10 +130,12 @@
 - Regression：`node scripts/verify-v31012-itinerary-sync.mjs`、`node --experimental-strip-types --no-warnings scripts/verify-itinerary-travel.mjs`、`... verify-itinerary-order.mjs`、`... verify-v370-time-adjustment.mjs`、`... verify-travel-route.mjs`、`... test-p0-pending-autosync-idempotency.mjs` 全數 PASS。
 - TypeScript：`tsc -p tsconfig.app.json --noEmit` 與 `tsc -p tsconfig.node.json --noEmit` PASS。
 - ESLint：`eslint src/services/itinerarySync.ts scripts/verify-v31012-itinerary-sync.mjs --max-warnings 0` PASS。
-- 完整 `npm run build`：exit 0；Vite 8.0.16，1,944 modules transformed；PWA generateSW 64 entries／6,873.98 KiB；browser-security 與 weather-forecast-bundle postbuild verifier PASS。
-- Build 使用 production build 設定鎖定正式 Supabase project URL（未讀取 `.env.local`）；本次未執行 migration、Edge Function、正式 DB 寫入或部署。
-- 本次程式與回歸修改已完成本機驗證；未新增 UI 實機驗收。V3.11.12 DEBUG 候選保留所有 V3.11.11 診斷碼與入口，未移除診斷資料功能。
-- V3.11.12 候選範圍不含 Supabase migration、正式 DB 寫入、Edge Function／Secrets／Cron 部署；正式部署僅涉及 GitHub Pages。
+- 完整 `npm run build`（V3.11.12）：exit 0；Vite 8.0.16，1,944 modules transformed；PWA generateSW 64 entries／6,874.17 KiB；browser-security 與 weather-forecast-bundle postbuild verifier PASS。
+- TypeScript app/node、全專案 ESLint、完整 regression、release-history、docs links（166 份 Markdown／407 個本地目標）及 `git diff --check` PASS。
+- Git release source commit `00315c494678d839b6849dbcb8c7419fe5bfba2c`；annotated tag `v3.11.12`，tag object `0f9e3df4eb70ecfcbb969ea88b86d2fc728ec24d`；develop／main 均已推送。GitHub Pages artifact commit `265536e8d1ad260538ac03809f9813862845fa2b`。
+- 公開 cache-busting smoke（`https://ghub-howard29.github.io/Travel-Companion/`）：`app-version.json` 回傳 3.11.12／2026-11-30／minimumSupportedVersion=3.9.27／forceUpdate=false／DEBUG note；首頁、實際引用 bootstrap JS／CSS、ItineraryPage chunk、manifest、Service Worker HTTP 200。
+- Build 使用 production build 設定鎖定正式 Supabase project URL（未讀取 `.env.local`）；本版未執行 migration、Edge Function、正式 DB 寫入、Secrets 或 Cron 變更。正式部署僅涉及 GitHub Pages。
+- V3.11.12 DEBUG 保留所有 V3.11.11 診斷碼與入口，未移除本機診斷資料功能；公開 smoke 與 helper regression 不等同 Android 實機端到端驗收。
 
 ## 9. 未完成項目與下一步
 
