@@ -102,6 +102,31 @@ export const getTravelSegmentsNeedingEstimate = (
   });
 };
 
+export const getTravelSegmentsAfterDeletion = (
+  before: ItineraryItem[],
+  after: ItineraryItem[],
+  deletedIndex: number,
+): TravelSegmentIndexPair[] => {
+  const previousNodeIndexes = getTravelNodeIndexes(before);
+  const deletedNodePosition = previousNodeIndexes.indexOf(deletedIndex);
+  if (
+    deletedNodePosition <= 0 ||
+    deletedNodePosition >= previousNodeIndexes.length - 1
+  ) {
+    return [];
+  }
+
+  const previousOrigin = before[previousNodeIndexes[deletedNodePosition - 1]];
+  if (!previousOrigin?.id) return [];
+
+  const newOriginIndex = after.findIndex((item) => item.id === previousOrigin.id);
+  if (newOriginIndex < 0) return [];
+
+  return getTravelSegmentsNeedingEstimate(after, newOriginIndex).filter(
+    ({ originIndex }) => originIndex === newOriginIndex,
+  );
+};
+
 export const getAdjacentTravelOriginIndexesNeedingEstimate = (
   items: ItineraryItem[],
   changedIndex: number,

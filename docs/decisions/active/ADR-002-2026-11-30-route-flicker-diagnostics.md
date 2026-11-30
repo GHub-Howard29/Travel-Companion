@@ -1,8 +1,8 @@
 # ADR-002 階段紀錄：V3.11.11 路段資訊閃跳診斷與 V3.11.12 修正
 
-**狀態：** V3.11.11 診斷已部署並取得 trace；V3.11.12 DEBUG 修正已於 2026-11-30 正式發布 GitHub Pages
+**狀態：** V3.11.11 診斷已部署並取得 trace；V3.11.12 DEBUG 修正已發布；V3.11.13 刪除中間卡片後自動估算修正已納入候選，尚待部署後 Android PWA 驗收。
 **核准日期：** 2026-11-30
-**目標版本：** V3.11.11（DEBUG 診斷來源）／V3.11.12（DEBUG 修正已發布）
+**目標版本：** V3.11.11（DEBUG 診斷來源）／V3.11.12（rebase merge 修正已發布）／V3.11.13（刪除中間卡片自動估算修正候選）
 **範圍：** 僅卡片間路段資訊閃跳；不涵蓋連線風暴或其他 BUG。
 
 ## 1. 使用者定案
@@ -135,12 +135,14 @@
 - Git release source commit `00315c494678d839b6849dbcb8c7419fe5bfba2c`；annotated tag `v3.11.12`，tag object `0f9e3df4eb70ecfcbb969ea88b86d2fc728ec24d`；develop／main 均已推送。GitHub Pages artifact commit `265536e8d1ad260538ac03809f9813862845fa2b`。
 - 公開 cache-busting smoke（`https://ghub-howard29.github.io/Travel-Companion/`）：`app-version.json` 回傳 3.11.12／2026-11-30／minimumSupportedVersion=3.9.27／forceUpdate=false／DEBUG note；首頁、實際引用 bootstrap JS／CSS、ItineraryPage chunk、manifest、Service Worker HTTP 200。
 - Build 使用 production build 設定鎖定正式 Supabase project URL（未讀取 `.env.local`）；本版未執行 migration、Edge Function、正式 DB 寫入、Secrets 或 Cron 變更。正式部署僅涉及 GitHub Pages。
-- V3.11.12 DEBUG 保留所有 V3.11.11 診斷碼與入口，未移除本機診斷資料功能；公開 smoke 與 helper regression 不等同 Android 實機端到端驗收。
+- V3.11.12 DEBUG 保留所有 V3.11.11 診斷碼與入口，未移除本機診斷資料功能；公開 smoke 與 helper regression 不等同 Android 實機端到端驗收。V3.11.13 PATCH 候選沿用此診斷能力，新增刪除中間卡片後自動估算新相鄰路段修正；目前僅本機驗證通過，發布後仍須補 Android PWA 刪除與持久化實機驗收。
 
 ## 9. 未完成項目與下一步
 
-1. 以 Android PWA 新增卡片、編輯卡片各重演一次：確認預設 drive 路徑在保存後顯示，重載後仍保留。helper-level merge regression 已通過，但不取代完整 React／UI／持久化驗收。
-2. 保留 V3.11.11／V3.11.12 DEBUG 診斷入口，待使用者完成追蹤並交付所需 JSON 後，才依第 7 節完整移除診斷碼並另行發布清理版本。
+1. **新增卡片自動路徑：Android PWA／trace PASS（2026-11-30）。** 三段 `card-save-auto-route` 均成功建立 drive estimate；使用者確認有效地點卡片保存後，路徑即時出現且不需手動選擇交通工具。
+2. **刪除中間卡片後的新相鄰路段自動估算：本機修正與自動化驗證 PASS（2026-11-30）；尚待部署後 Android PWA 驗收。** 刪除 B 後只重新估算新形成的 A→C，成功結果與刪除後卡片資料一起保存；TDD、相關 regression、ESLint 及完整 build 均 PASS。尚未 commit／push／deploy。
+3. **編輯既有卡片地點後的相鄰路段重算與重載持久化：仍待驗。** 此情境與刪除卡片不同，不以本次刪除結果代替；待刪除修正部署並完成實機驗收後再執行。
+4. 保留 V3.11.11／V3.11.12 DEBUG 診斷入口。待刪除／編輯情境驗收完成、追蹤資料已留存且確認不再需要診斷後，才依第 7 節完整移除診斷碼並另行發布清理版本。
 
 ## 10. 2026-11-30 Android PWA V3.11.12 更新接管失敗
 
@@ -178,3 +180,108 @@
 - 自動 handoff：15 秒 timeout；一次手動恢復：30 秒 worker-ready timeout；使用者畫面仍提示 3.11.12 可更新。
 - **下一步（唯讀調查／測試設計）：** 盤點目前測試是否能建立 Workbox message channel 與 Service Worker state transition 的動態測試。若現有資料仍不足，下一個 DEBUG 證據應記錄 message post 目標 Worker state/scriptURL、Worker 端 message handler 收到事件、`skipWaiting()` Promise 成功／拒絕，以及第一次 timeout 後至第二次 update-start 的 waiting／installing／active 變化。這些是診斷建議，尚未修改程式或獲得新增埋點授權。
 - 本輪未修改程式、設定、Service Worker 或部署；未執行 Git commit／push。
+
+## 11. 2026-11-30 Android PWA V3.11.12 第二輪路段驗證回報
+
+### 輸入證據與使用者實測回報
+
+- 使用者交付 `travel-companion-route-debug-2026-11-30T04-16-33-530Z.json`。
+- Session：`d6c27883-be3d-4e8d-926d-e75fda2a4238`；V3.11.12；release commit `00315c494678d839b6849dbcb8c7419fe5bfba2c`；Android standalone；313 events；`truncated=false`。
+- Session 時間：UTC 04:16:33–04:18:46（台灣時間 12:16:33–12:18:46）。
+- 使用者確認：目前已不再出現「規劃中 → 規劃完成 → 規劃中」重複更新資訊。
+- 使用者確認：第一張卡片已有有效地點時，第二張卡片設定有效地點並儲存後，兩張卡片之間的路徑會及時自動規劃並顯示，不必手動選擇交通工具。
+
+### JSON 事件證據
+
+- 全 session 313 events：`saved_estimate_validation` 299、`draft_travel_estimate_cleared` 3、Route Edge request／response 各 3、`travel_estimate_created` 3、session start／stop 各 1。
+- 三次 Route Edge 請求來源均為 `card-save-auto-route`，模式均為 `drive`，全部成功：
+  - UTC 04:16:54.829 開始 Card 1 → Card 2；04:16:55.601 成功，772 ms；04:16:55.602 建立 estimate。
+  - UTC 04:17:16.028 開始 Card 2 → Card 3；04:17:16.622 成功，595 ms；04:17:16.623 建立 estimate。
+  - UTC 04:17:47.187 開始 Card 4 → Card 1；04:17:47.655 成功，468 ms；同時建立 estimate。
+- 三筆均非 cache hit（`cached=false`），沒有 Route Edge 失敗或同一路段重複 request。
+- 299 次 estimate validation 中，296 次為 `valid`；3 次 `missing_estimate` 均發生在新路段自動估算啟動前的 eligibility check，後續該三段均有 estimate 建立，render validation 轉為 `valid`。沒有 expired、origin／destination key mismatch、sync merge invalidation 或 travel estimate removal。
+- 294 次 `itinerary-card-render` validation 顯示 React render 期間會重複執行唯讀有效性檢查；此數量本身不代表畫面閃跳，也不能據此認定為根因。
+- 本 session 沒有輸出 `route_panel_state_changed` 或頁面 mount／unmount 事件，因此 JSON 無法獨立重建每次畫面狀態轉換。畫面不再重複更新的結論依使用者實機觀察記錄，不冒充為 JSON 已直接量測的結果。
+
+### 本輪判斷
+
+- **PASS（本次 session 範圍）：** 新增／保存有效地點卡片後，自動 drive route 已成功觸發並建立 estimate；不需要手動選擇交通工具。三段均有事件證據。
+- **使用者實機回報 PASS：** 重複「規劃中／完成」更新現象目前不再出現。
+- **尚未完成：** 本次 JSON 與回報尚未涵蓋既有卡片修改地點後，相鄰兩段路徑是否自動重算，以及重載後持久化是否維持。
+- 不再把「重複 render validation」當成現行畫面故障；不為此單獨安排修正或新增埋點。
+
+### 下一步驗證內容（Android standalone PWA，唯讀觀察）
+
+**目的：** 補足「既有卡片編輯地點 → 前後路段自動重算 → 保存後重載仍存在」的 UI／持久化驗收；不重跑本輪已通過的新增卡片自動規劃案例。
+
+1. 使用 V3.11.12 Android standalone PWA，選擇至少有三張連續有效地點卡片 A → B → C，且 A→B、B→C 原本都有路徑估算的測試行程。
+2. 開始一個新的 BUG 診斷 session；記錄版本、session 起訖及操作情境。
+3. 編輯中間卡片 B，將地點改為另一個有效且不同的地點，確認地點後儲存。
+4. 保存後直接觀察 A→B、B→C：兩段均應自動重新規劃並顯示預設 drive 估算；不應要求手動開啟交通方式面板或選擇交通工具；畫面不應反覆切換「規劃中／完成」。
+5. 關閉並重新開啟 PWA（或重新載入行程），確認 A→B、B→C 兩段估算仍顯示，且對應新的 B 地點；不得出現舊端點估算被沿用。
+6. 停止並匯出 JSON，交付本機診斷資料。核對兩段各自有 `card-save-auto-route` request／success／`travel_estimate_created`，後續 validation 為 `valid`；重載後仍有效，且沒有 sync merge invalidation／estimate removal。
+
+**PASS 條件：** B 保存後兩段路徑均自動更新；全程不需手動選交通工具；沒有重複規劃狀態；重載後兩段估算仍存在且端點與新地點相符。
+
+**FAIL／需保留證據的情況：** 任一相鄰路段未自動規劃、仍需手動選模式、畫面再次重複更新、重載後估算消失／回復舊地點／端點不符，或診斷事件顯示 estimate 建立後又被 merge／其他流程移除。
+
+**安全邊界：** 本步只操作測試行程與 Android PWA UI，僅匯出本機診斷 JSON；不修改程式、不清除診斷資料、不操作正式 DB、不部署。此項完成前保留 DEBUG 診斷入口。
+
+## 12. 2026-11-30 Android PWA 刪除中間卡片後未自動估算 A→C
+
+### 使用者實機回報
+
+- 使用者實際刪除中間卡片 B，原本相鄰結構 A→B→C 改為 A→C。
+- 刪除後 A→C 沒有自動估算路徑。
+- 退出並重新啟動 PWA 後，A→C 仍沒有估算。
+- 本次尚未收到此刪除操作專屬的 JSON session；以上 UI 結果為使用者回報，程式因果路徑則由下列唯讀原始碼核對。
+
+### 已確認的程式因果鏈
+
+1. `src/components/ItineraryPage.tsx:2731-2755` 的 `deleteItem(index)`：
+   - 先取得目前卡片陣列。
+   - 刪除指定卡片後呼叫 `invalidateChangedTravelDestinations(currentEvents, filteredEvents)`。
+   - 接著只呼叫 `onSaveTripDetail(...)` 保存新陣列。
+   - 此刪除流程沒有呼叫 `getTravelSegmentsNeedingEstimate()`，也沒有呼叫 `requestTravelEstimate()`。
+2. `src/utils/itineraryOrder.ts:48-94` 的 `invalidateChangedTravelDestinations()` 只比較刪除前後各交通節點的目的地 ID；A 原本指向 B，刪除後改指向 C，因此會清除 A 的舊 `travelToNext`。此 helper 只負責使舊估算失效，不會建立新估算。
+3. `src/utils/itineraryTravel.ts:81-103` 的 `getTravelSegmentsNeedingEstimate()` 能找出 A→C 這類缺少估算的相鄰路段，但刪除流程沒有呼叫它。現有新增卡片保存流程在 `ItineraryPage.tsx:2678-2696` 會呼叫該 helper 並執行 `requestTravelEstimate()`；刪除流程沒有對應步驟。
+4. `getSavedTravelEstimate()` 是有效性判斷／診斷 helper，不會在缺少估算時主動發出 Route request。頁面 render validation 也不會補算。
+5. 因此，刪除後 A→C 的舊估算被正確清除，但沒有任何後續自動估算觸發；PWA reload 只會重新讀取這個「已無估算」的狀態，並不會自動修復。
+
+### 現有測試缺口
+
+- `scripts/verify-itinerary-order.mjs:65-84` 驗證排序造成目的地改變時會清除舊路徑。
+- 同一測試檔 116-147 行驗證插入卡片時會清除插入點前方的舊路徑。
+- 現有測試只涵蓋 stale estimate invalidation，沒有驗證刪除中間卡片後是否觸發新相鄰路段的 route estimate。
+- 因此現有 helper／order regression PASS 不代表刪除後自動規劃功能已驗收。
+
+### 調查時的判斷與狀態（修正前）
+
+- **已確認程式缺口：** 刪除卡片流程有舊估算失效處理，沒有新相鄰路段自動估算處理。
+- **使用者實機結果：FAIL：** 刪除 B 後 A→C 沒有自動估算；PWA 重啟後仍未補算。
+- **根因範圍：** 已定位在 `ItineraryPage.deleteItem()` 缺少刪除後的相鄰路段估算流程；不是 Route Edge API 已回傳失敗，也不是單純 PWA 重啟問題。本次尚無專屬 trace，未宣稱 API request 有實際發出。
+- **調查當時的授權狀態：** 當時只完成唯讀調查與文件紀錄，尚未修改程式、測試、正式 DB、設定或部署；後續使用者已明確授權本機程式與測試修正，結果記錄於本節下方。
+
+### 修正前定義的 TDD 驗收案例（已依下方紀錄執行）
+
+1. 建立三張有效地點卡片 A→B→C，A→B 與 B→C 都有既存估算。
+2. 執行刪除 B 的操作。
+3. 驗證舊 A→B estimate 不得沿用；新 A→C 必須觸發且只觸發一次預設／既有偏好交通模式的 Route request。
+4. Route 成功後，A 卡片必須保存新的 A→C estimate，origin／destination key 分別對應 A、C。
+5. 保存完成後重新載入 PWA，A→C estimate 仍須存在且通過 `getSavedTravelEstimate()` validation。
+6. 同時驗證刪除首卡、末卡、非交通節點卡片，以及相鄰節點之一為未確認地點／航班等不應估算的邊界；不得對不合資格路段發出請求。
+
+### 2026-11-30 修正與驗證
+
+- 使用者已明確授權修正刪除卡片後未自動估算新相鄰路段的問題；範圍僅限 `deleteItem()` 與必要的路段判定／回歸測試，不修改其他卡片異動流程。
+- **TDD RED：** `scripts/verify-itinerary-travel.mjs` 新增刪除流程整合契約檢查；修正前執行時於「刪除卡片後必須找出新相鄰路段並觸發自動估算」斷言失敗，確認原始刪除流程缺少觸發。
+- **GREEN：** `src/utils/itineraryTravel.ts` 新增 `getTravelSegmentsAfterDeletion(before, after, deletedIndex)`，只在刪除的是交通節點且前後仍有交通節點時，找出新形成且缺少估算的前向路段；排除刪除首／末節點、未納入交通計算卡片、未確認地點及航班連接。
+- `src/components/ItineraryPage.tsx` 的 `deleteItem()` 現在先清除舊目的地估算，再針對新相鄰路段呼叫 `requestTravelEstimate()`（source=`card-delete-auto-route`），成功後將 `travelModeToNext` 與 `travelToNext` 寫回起點卡片，並與刪除結果透過同一次 `onSaveTripDetail()` 保存。估算失敗時仍保存卡片刪除並顯示警告；估算／保存期間停用重複刪除操作。
+- 回歸案例涵蓋：刪除 B 後 A→C 僅產生一段待估算路徑、舊 A→B estimate 不沿用、保留原交通方式偏好、刪除首卡／末卡不多算、刪除未納入交通計算卡片不觸發、未確認地點／航班連接不觸發，以及估算成功後寫回並隨刪除結果保存。
+- **RED 證據：** 修正前 `node --experimental-strip-types --no-warnings scripts/verify-itinerary-travel.mjs` exit 1，失敗位置為刪除流程缺少 `getTravelSegmentsAfterDeletion`。
+- **PASS：** 同一 verifier 修正後通過；`verify-itinerary-order.mjs`、`verify-v31012-itinerary-sync.mjs`、`verify-v370-time-adjustment.mjs`、`verify-travel-route.mjs`、`test-p0-pending-autosync-idempotency.mjs` 全數通過。
+- **PASS：** 對三個修改檔執行 ESLint（`--max-warnings 0`）通過；完整 `npm run build` exit 0，包含既有 regression、TypeScript app/node、production build、PWA precache、browser-security 及 weather bundle 驗證。
+- 執行環境：`TPEPC-TM7503-01`，Node `v22.23.2`、npm `10.9.8`。Build 使用正式環境設定鎖定既有 Supabase project URL，但未讀取 `.env.local`；本次未連線／寫入正式 DB、未執行 migration、未部署。
+- **部署後驗收待辦：** V3.11.13 部署後，須以 A→B→C 刪除 B 實機驗收 A→C 自動估算及退出重啟後持久化，並保留 DEBUG trace。既有卡片修改地點情境仍獨立待驗。
+
+**目前狀態：** V3.11.13 本機修正、自動化 regression、ESLint 與完整 production build 均 PASS；發布候選未 commit／push／deploy。部署後 Android PWA 刪除 B 後 A→C 自動估算與退出重啟持久化驗收 PENDING；既有卡片修改地點情境仍獨立待驗。

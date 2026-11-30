@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import {
   formatTravelDistance,
@@ -7,6 +9,7 @@ import {
   getPlaceKey,
   getPreferredTravelMode,
   getSavedTravelEstimate,
+  getTravelSegmentsAfterDeletion,
   getTravelSegmentsNeedingEstimate,
   getTravelTimeWarning,
   hasDistinctConfirmedPlaces,
@@ -18,7 +21,22 @@ import { sanitizeStoredTripRecord } from "../src/storage/tripStorage.ts";
 import {
   copyItineraryItemToDays,
   createItineraryCopy,
+  invalidateChangedTravelDestinations,
 } from "../src/utils/itineraryOrder.ts";
+
+const itineraryPage = readFileSync(
+  resolve(import.meta.dirname, "../src/components/ItineraryPage.tsx"),
+  "utf8",
+);
+const deleteItemBlock = itineraryPage.slice(
+  itineraryPage.indexOf("const deleteItem = async"),
+  itineraryPage.indexOf("const renderItemForm ="),
+);
+assert.match(
+  deleteItemBlock,
+  /getTravelSegmentsAfterDeletion/,
+  "刪除卡片後必須找出新相鄰路段並觸發自動估算",
+);
 
 const placeA = { placeId: "ChIJ-place-a" };
 const placeB = { placeId: "ChIJ-place-b" };
@@ -121,6 +139,100 @@ assert.deepEqual(
   ),
   [{ originIndex: 0, destinationIndex: 2 }],
 );
+
+const placeC = { placeId: "ChIJ-place-c" };
+const deleteA = {
+  ...origin,
+  id: "delete-a",
+  travelModeToNext: "transit",
+  travelToNext: {
+    ...validEstimate,
+    mode: "transit",
+    destinationKey: getPlaceKey(placeB),
+  },
+};
+const deleteB = {
+  ...destination,
+  id: "delete-b",
+  place: placeB,
+  travelToNext: {
+    ...validEstimate,
+    originKey: getPlaceKey(placeB),
+    destinationKey: getPlaceKey(placeC),
+  },
+};
+const deleteC = {
+  ...destination,
+  id: "delete-c",
+  title: "C",
+  place: placeC,
+};
+const beforeMiddleDelete = [deleteA, deleteB, deleteC];
+const afterMiddleDelete = invalidateChangedTravelDestinations(
+  beforeMiddleDelete,
+  [deleteA, deleteC],
+);
+assert.equal(afterMiddleDelete[0].travelToNext, undefined, "刪除中間卡片後不得沿用 A→B 舊估算");
+assert.equal(afterMiddleDelete[0].travelModeToNext, "transit", "刪除後保留 A 原本的交通方式偏好");
+assert.deepEqual(
+  getTravelSegmentsAfterDeletion(beforeMiddleDelete, afterMiddleDelete, 1),
+  [{ originIndex: 0, destinationIndex: 1 }],
+  "刪除 B 後應只重新估算 A→C",
+);
+assert.equal(getPreferredTravelMode(afterMiddleDelete[0]), "transit");
+assert.deepEqual(
+  getTravelSegmentsAfterDeletion(beforeMiddleDelete, [deleteB, deleteC], 0),
+  [],
+  "刪除首卡不應建立新的前向路段",
+);
+assert.deepEqual(
+  getTravelSegmentsAfterDeletion(beforeMiddleDelete, [deleteA, deleteB], 2),
+  [],
+  "刪除末卡不應重算仍未改變的路段",
+);
+const excludedMiddle = { ...deleteB, type: "其他", includeInTravelCalculation: false };
+assert.deepEqual(
+  getTravelSegmentsAfterDeletion(
+    [deleteA, excludedMiddle, deleteC],
+    [deleteA, deleteC],
+    1,
+  ),
+  [],
+  "刪除未納入交通計算的卡片不應觸發路徑估算",
+);
+assert.deepEqual(
+  getTravelSegmentsAfterDeletion(
+    beforeMiddleDelete,
+    [deleteA, { ...deleteC, place: undefined }],
+    1,
+  ),
+  [],
+  "新相鄰路段有未確認地點時不應發出估算",
+);
+assert.deepEqual(
+  getTravelSegmentsAfterDeletion(
+    beforeMiddleDelete,
+    [{ ...deleteA, travelKind: "flight" }, deleteC],
+    1,
+  ),
+  [],
+  "新相鄰路段為航班連接時不應發出估算",
+);
+assert.match(
+  deleteItemBlock,
+  /requestTravelEstimate\(\s*origin,\s*destination,\s*mode,\s*activeDay,\s*\{\s*source: "card-delete-auto-route"\s*\},?\s*\)/,
+  "刪除流程必須對新相鄰路段發出一次自動估算請求",
+);
+assert.match(
+  deleteItemBlock,
+  /travelModeToNext: mode,\s*travelToNext: estimate/,
+  "刪除後成功估算的結果必須寫回起點卡片",
+);
+assert.ok(
+  deleteItemBlock.indexOf("requestTravelEstimate(") < deleteItemBlock.indexOf("await onSaveTripDetail("),
+  "新估算必須與刪除後的卡片資料一起保存",
+);
+
 assert.equal(formatTravelDuration(21 * 60), "21 分鐘");
 assert.equal(formatTravelDuration(90 * 60), "1 小時 30 分鐘");
 assert.equal(formatTravelDistance(800), "800 公尺");

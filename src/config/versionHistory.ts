@@ -14,6 +14,14 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.12",
+    date: "2026-11-30",
+    isMandatoryRelease: false,
+    notes: [
+      "修正卡片保存自動建立路線估算後，在 itinerary sync rebase merge 中遭誤刪的問題。",
+    ],
+  },
+  {
     version: "3.11.11",
     date: "2026-11-30",
     isMandatoryRelease: false,

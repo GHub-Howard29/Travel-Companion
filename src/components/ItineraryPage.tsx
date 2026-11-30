@@ -59,6 +59,7 @@ import {
   formatTravelDuration,
   getPlaceKey,
   getTravelSegmentsNeedingEstimate,
+  getTravelSegmentsAfterDeletion,
   getPreferredTravelMode,
   getSavedTravelEstimate,
   getTravelModeLabel,
@@ -2729,6 +2730,7 @@ export const ItineraryPage = ({
   };
 
   const deleteItem = async (index: number) => {
+    if (isItemSaving) return;
     const dayKey = String(activeDay);
     const stableDaysData = ensureItineraryDaysDataIds(trip.content.daysData);
     const currentEvents = stableDaysData[dayKey] ?? [];
@@ -2739,20 +2741,61 @@ export const ItineraryPage = ({
       return;
     }
     if (!confirm(`確定刪除「${targetEvent.title}」？`)) return;
-    await onSaveTripDetail({
-      ...trip,
-      content: {
-        ...trip.content,
+
+    let savedEvents = invalidateChangedTravelDestinations(
+      currentEvents,
+      currentEvents.filter((_, eventIndex) => eventIndex !== index),
+    );
+    const routeSegments = getTravelSegmentsAfterDeletion(
+      currentEvents,
+      savedEvents,
+      index,
+    );
+
+    setIsItemSaving(true);
+    setAutoRouteError(null);
+    try {
+      for (const { originIndex, destinationIndex } of routeSegments) {
+        const origin = savedEvents[originIndex];
+        const destination = savedEvents[destinationIndex];
+        const mode = getPreferredTravelMode(origin);
+
+        try {
+          const estimate = await requestTravelEstimate(
+            origin,
+            destination,
+            mode,
+            activeDay,
+            { source: "card-delete-auto-route" },
+          );
+          savedEvents = savedEvents.map((event, eventIndex) =>
+            eventIndex === originIndex
+              ? { ...event, travelModeToNext: mode, travelToNext: estimate }
+              : event,
+          );
+        } catch (error) {
+          setAutoRouteError(
+            error instanceof Error
+              ? `卡片已刪除，但新路段自動規劃失敗：${error.message}`
+              : "卡片已刪除，但新路段自動規劃暫時無法使用。",
+          );
+        }
+      }
+
+      await onSaveTripDetail({
+        ...trip,
+        content: {
+          ...trip.content,
           daysData: {
             ...stableDaysData,
-            [dayKey]: invalidateChangedTravelDestinations(
-              currentEvents,
-              currentEvents.filter((_, eventIndex) => eventIndex !== index),
-            ),
+            [dayKey]: savedEvents,
           },
-      },
-    }, stableDaysData);
-    resetForm();
+        },
+      }, stableDaysData);
+      resetForm();
+    } finally {
+      setIsItemSaving(false);
+    }
   };
 
   const renderItemForm = (isInlineEdit: boolean) => {
@@ -3849,7 +3892,7 @@ export const ItineraryPage = ({
                   <button
                     type="button"
                     onClick={() => void deleteItem(originalIndex)}
-                    disabled={!canModifyCard(event.id)}
+                    disabled={!canModifyCard(event.id) || isItemSaving}
                     title={isCardLockedByOther() ? "此卡片目前由其他裝置編輯" : undefined}
                     className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
