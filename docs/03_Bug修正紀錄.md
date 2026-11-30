@@ -4,9 +4,22 @@
 >
 > 重整前的完整 BUG001～BUG031 內容原檔保留於《[archive/bug-history/03_Bug修正紀錄_完整歷史](archive/bug-history/03_Bug修正紀錄_完整歷史.md)》，沒有刪除。
 >
-> 最後整理：2026-11-12
+> 最後整理：2026-11-30
 
 ## 未修正
+
+### BUG039：頁面重新掛載後 Weather fresh cache 仍重複呼叫 Edge Function
+
+- 發現日期：2026-11-30。
+- 問題：ItineraryPage unmount/remount 後，即使相同 Weather target 已有一般 fresh localStorage cache，Weather Effect 仍再次呼叫 Supabase Edge Function `weather-forecast`。
+- 根因機制：目前 in-flight request 有去重，但已完成結果未形成跨 remount 的 completed-result suppression；一般 fresh／stale localStorage cache 不會阻止再次 invoke。
+- 重現證據：隔離 Vite SSR characterization 第一次 request 回傳 fresh 並寫入 localStorage 後，相同 target 第二次仍 invoke；實際 2 次，目標預期 1 次。這是一次性 RED 實驗，尚未建立持久化 regression test。
+- 已確認影響：每次一般授權 `weather-forecast` invoke 都會執行一次 `trips SELECT`，因此重複 invoke 增加 Trips DB read。是否進一步觸發 Open-Meteo，仍由遠端快取／Lease／refresh eligibility 決定，不能直接推定。
+- 分類：非功能性重複請求／資源使用缺陷；目前沒有天氣資料錯誤或資料遺失證據。嚴重度尚未正式分級，P2 僅為候選。
+- Route 排除：同輪 remount trace 未出現 `route_edge_request_started`；已保存路線估算由本機 `getSavedTravelEstimate()` 驗證，未發現 remount 自動呼叫 Route Edge 的證據。
+- 最小改善方向：相同 target 增加短時間 completed-result dedupe，target 變更仍立即允許請求；冷卻時間未定案，不得直接沿用 24 小時 display-fresh TTL。需保留 waiting／unavailable retry、long_range 與 refresh_stopped 語意。
+- 後續步驟：先建立持久化 TDD RED 測試（相同 target remount、target 變更、冷卻到期、waiting／unavailable、long_range／refresh_stopped），再確認 suppression 時間與 fingerprint 邊界；取得明確實作授權後才修改程式並執行回歸。
+- 狀態：**未修正；根因機制已由隔離測試重現；改善 Proposed，尚未核准實作。**完整證據、驗證基線及處理步驟見《[117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄](117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)》。
 
 ## 已修正但尚未發布
 

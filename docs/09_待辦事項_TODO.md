@@ -14,6 +14,7 @@
 ## 已確認 BUG 待處理
 - [x] **BUG034：V3.10.8 發布紀錄混入 V3.10.9 內容。** 已將 V3.10.9 發布證據分離至《[102_V3.10.9_正式發布紀錄](102_V3.10.9_正式發布紀錄.md)》，V3.10.8 留在《[101_V3.10.8_正式發布紀錄](101_V3.10.8_正式發布紀錄.md)》，並更新文件入口。`npm run verify:docs-links` 通過（120 份 Markdown、241 個本地目標）；完整建置結果記錄於本次最終驗證。原始 commit、workflow、公開 smoke 與未部署 Edge Function 的證據均保留，不改寫歷史事實。詳細見《[03_Bug修正紀錄](03_Bug修正紀錄.md)》。
 - [x] **BUG035：卡片過期且無可用天氣快取時未自動取消天氣勾選。** 已實作：僅在 Edge Function 明確回報 `ineligible` 且合併後快取無可用天氣／`fetched_at` 時，才於卡片 ID、地點、目的地日期和到達時間都仍一致的條件下自動取消勾選；由既有 `onSaveTripDetail` 路徑儲存並沿用遠端變更檢查／版本衝突保護。服務端需判定目的地當地資格及遠端快取，前端不再只依 UTC 日期自行推定無快取。本機專用天氣契約、ESLint、`git diff --check` 與完整 `npm run build` 已通過；正式／跨裝置端到端驗收尚待執行。詳細見《[03_Bug修正紀錄](03_Bug修正紀錄.md)》。
+- [ ] **BUG039：頁面重新掛載後 Weather fresh cache 仍重複呼叫 Edge Function**：同一 Weather target 在 ItineraryPage remount 後，即使 localStorage 已有 fresh cache，仍會再次 invoke `weather-forecast`，並增加一次 `trips SELECT`。隔離 Vite SSR RED characterization 已重現（實際 invoke 2 次）；尚未建立持久化 regression。下一步先建立 TDD 測試，覆蓋同 target remount 去重、target 變更立即重查、冷卻到期可重查及 waiting／unavailable／long_range／refresh_stopped 語意，再確認短時間 suppression 邊界。改善尚未核准實作，不得修改程式。完整分析與處理步驟見《[117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄](117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)》。
 
 
 
