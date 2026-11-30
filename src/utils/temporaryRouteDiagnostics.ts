@@ -89,6 +89,23 @@ const SAFE_DIAGNOSTIC_KEYS = new Set([
   "errorCode",
   "resultPresent",
   "eventLimitReached",
+  "cacheDecision",
+  "cacheReason",
+  "triggerReason",
+  "batchIndex",
+  "batchCount",
+  "retryAttempt",
+  "requestCount",
+  "resultCount",
+  "forecastType",
+  "cacheHit",
+  "cacheMiss",
+  "refreshRequired",
+  "refreshSuppressed",
+  "leaseAcquired",
+  "providerDispatched",
+  "responseOk",
+  "correlationMatched",
 ]);
 
 const cardRefs = new Map<string, string>();

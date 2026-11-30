@@ -38,15 +38,22 @@ const logWeatherDiagnostic = (
   traceId: string,
   stage: string,
   details: Record<string, string | number | boolean | null> = {},
+  diagnosticOnly = false,
 ) => {
+  // WEATHER_DIAGNOSTICS_ENABLED=false disables only the temporary success/cache/request diagnostics.
+  // Existing error diagnostics remain available. No business logic depends on this flag.
+  if (diagnosticOnly && Deno.env.get("WEATHER_DIAGNOSTICS_ENABLED") === "false") return;
   // Never pass API keys, authorization headers, request bodies, place IDs, or raw error messages here.
-  console.error(JSON.stringify({
+  const output = JSON.stringify({
     scope: "weather-forecast",
     event,
     trace_id: traceId,
+    correlation_id: traceId,
     stage,
     ...details,
-  }));
+  });
+  if (/(?:failed|failure|error|unavailable)/i.test(event)) console.error(output);
+  else console.info(output);
 };
 const safeErrorCode = (error: unknown) => {
   const message = error instanceof Error ? error.message : "";
@@ -61,12 +68,46 @@ const safeErrorCode = (error: unknown) => {
   if (knownCodes.has(message) || /^(?:PLACE_DETAILS|OPEN_METEO)_HTTP_[1-5][0-9]{2}$/.test(message)) return message;
   return "UNCLASSIFIED_ERROR";
 };
+const createObservedOpenMeteoFetcher = (traceId: string, stage: string): typeof fetch => {
+  let attempt = 0;
+  const observedFetcher: typeof fetch = async (input, init) => {
+    const startedAt = Date.now();
+    const attemptNumber = ++attempt;
+    logWeatherDiagnostic("open_meteo_http_dispatched", traceId, stage, {
+      method: "GET",
+      attempt: attemptNumber,
+      providerDispatched: true,
+    }, true);
+    try {
+      const response = await fetch(input, init);
+      logWeatherDiagnostic("open_meteo_http_response", traceId, stage, {
+        attempt: attemptNumber,
+        http_status: response.status,
+        response_ok: response.ok,
+        duration_ms: Date.now() - startedAt,
+      }, true);
+      return response;
+    } catch (error) {
+      logWeatherDiagnostic("open_meteo_http_failed", traceId, stage, {
+        attempt: attemptNumber,
+        error_code: safeErrorCode(error),
+        duration_ms: Date.now() - startedAt,
+      }, true);
+      throw error;
+    }
+  };
+  return observedFetcher;
+};
+
 const WEATHER_CARD_NOT_FOUND = "WEATHER_CARD_NOT_FOUND";
 const WEATHER_CACHE_UNAVAILABLE = "WEATHER_CACHE_UNAVAILABLE";
 const WEATHER_REFRESH_COOLDOWN = "WEATHER_REFRESH_COOLDOWN";
 const WEATHER_REFRESH_IN_PROGRESS = "WEATHER_REFRESH_IN_PROGRESS";
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const isCorrelationId = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const isValidDate = (value: unknown): value is string => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
@@ -258,7 +299,13 @@ const getCoordinates = async (admin: WeatherSupabaseClient, placeId: string, tra
   throw new Error(lastError);
 };
 
-const fetchForecast = async (latitude: number, longitude: number, forecastDate: string) => {
+const fetchForecast = async (
+  latitude: number,
+  longitude: number,
+  forecastDate: string,
+  traceId: string,
+) => {
+  const observedFetch = createObservedOpenMeteoFetcher(traceId, "daily_forecast");
   const url = new URL("https://api.open-meteo.com/v1/forecast");
   url.search = new URLSearchParams({
     latitude: String(latitude), longitude: String(longitude), daily: OPEN_METEO_DAILY_FIELDS,
@@ -269,7 +316,7 @@ const fetchForecast = async (latitude: number, longitude: number, forecastDate: 
   let lastError = "OPEN_METEO_FAILED";
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      const response = await observedFetch(url, { signal: AbortSignal.timeout(8000) });
       if (response.ok) {
         payload = await response.json();
         break;
@@ -307,7 +354,12 @@ const fetchForecast = async (latitude: number, longitude: number, forecastDate: 
   };
 };
 
-const fetchDestinationTimezone = async (latitude: number, longitude: number): Promise<string> => {
+const fetchDestinationTimezone = async (
+  latitude: number,
+  longitude: number,
+  traceId: string,
+): Promise<string> => {
+  const observedFetch = createObservedOpenMeteoFetcher(traceId, "destination_timezone");
   const url = new URL("https://api.open-meteo.com/v1/forecast");
   url.search = new URLSearchParams({
     latitude: String(latitude), longitude: String(longitude), daily: OPEN_METEO_DAILY_FIELDS,
@@ -317,7 +369,7 @@ const fetchDestinationTimezone = async (latitude: number, longitude: number): Pr
   let lastError = "OPEN_METEO_FAILED";
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      const response = await observedFetch(url, { signal: AbortSignal.timeout(8000) });
       if (!response.ok) {
         lastError = response.status === 429 ? "OPEN_METEO_RATE_LIMITED" : `OPEN_METEO_HTTP_${response.status}`;
         if (attempt === 0 && (response.status >= 500 || response.status === 429)) {
@@ -344,11 +396,15 @@ const fetchDestinationTimezone = async (latitude: number, longitude: number): Pr
 };
 
 const destinationTimezoneLookups = new Map<string, Promise<string>>();
-const getDestinationTimezone = (latitude: number, longitude: number): Promise<string> => {
+const getDestinationTimezone = (
+  latitude: number,
+  longitude: number,
+  traceId: string,
+): Promise<string> => {
   const key = `${latitude},${longitude}`;
   const existing = destinationTimezoneLookups.get(key);
   if (existing) return existing;
-  const lookup = fetchDestinationTimezone(latitude, longitude);
+  const lookup = fetchDestinationTimezone(latitude, longitude, traceId);
   destinationTimezoneLookups.set(key, lookup);
   const clearLookup = () => {
     if (destinationTimezoneLookups.get(key) === lookup) destinationTimezoneLookups.delete(key);
@@ -358,7 +414,7 @@ const getDestinationTimezone = (latitude: number, longitude: number): Promise<st
 };
 
 const getForecastForCandidate = async (
-  admin: WeatherSupabaseClient, candidate: Candidate, traceId = crypto.randomUUID(),
+  admin: WeatherSupabaseClient, candidate: Candidate, traceId: string = crypto.randomUUID(),
 ): Promise<WeatherResult> => {
   const requestId = candidate.cardId;
   let diagnosticCode: string | undefined;
@@ -366,8 +422,13 @@ const getForecastForCandidate = async (
   const diagnosticFields = () => diagnosticCode
     ? { diagnostic_code: diagnosticCode, trace_id: traceId }
     : {};
-  const { data: previous } = await admin.from("weather_daily_forecasts").select("*")
+  const { data: previous, error: cacheReadError } = await admin.from("weather_daily_forecasts").select("*")
     .eq("place_id", candidate.placeId).eq("forecast_date", candidate.forecastDate).maybeSingle();
+  if (cacheReadError) {
+    logWeatherDiagnostic("daily_cache_read_failed", traceId, "daily_cache_lookup", {
+      database_code: cacheReadError.code ?? null,
+    }, true);
+  }
   const now = new Date();
   const cachedTimezone = previous?.fetched_at && typeof previous.timezone === "string" && previous.timezone.length > 0
     ? previous.timezone
@@ -395,12 +456,19 @@ const getForecastForCandidate = async (
   const shouldRefresh = eligibilityBlocksRefresh ? false : (failedRecently ? false : (!usable || failedAndRetryAllowed ||
     (!previous?.last_refresh_failed_at && ageSinceSuccess >= 6 * 3600000 &&
       (ageSinceSuccess >= 24 * 3600000 || ageSinceAttempt >= 6 * 3600000))));
+  logWeatherDiagnostic("daily_cache_decision", traceId, "daily_cache_lookup", {
+    cache_row_present: Boolean(previous),
+    cache_hit: Boolean(usable),
+    cache_miss: !usable,
+    refresh_required: shouldRefresh,
+    refresh_suppressed: eligibilityBlocksRefresh || failedRecently,
+  }, true);
 
   if (shouldRefresh) {
     try {
       const coords = await getCoordinates(admin, candidate.placeId, traceId);
       if (!cachedTimezone) {
-        const destinationTimezone = await getDestinationTimezone(coords.latitude, coords.longitude);
+        const destinationTimezone = await getDestinationTimezone(coords.latitude, coords.longitude, traceId);
         const initialEligibility = getDestinationLocalEligibility(
           new Date(), candidate.forecastDate, candidate.arrivalTime, destinationTimezone,
         );
@@ -418,10 +486,16 @@ const getForecastForCandidate = async (
       const { data: token, error: leaseError } = await admin.rpc("tc_weather_claim_lease", {
         p_place_id: candidate.placeId, p_forecast_date: candidate.forecastDate,
       });
+      logWeatherDiagnostic("lease_claim_result", traceId, "daily_lease_claim", {
+        lease_acquired: typeof token === "string" && Boolean(token),
+        lease_error: Boolean(leaseError),
+        lease_scope: "daily",
+        database_code: leaseError?.code ?? null,
+      }, true);
       if (leaseError) throw new Error("WEATHER_LEASE_FAILED");
       if (typeof token === "string" && token) {
         try {
-          const forecast = await fetchForecast(coords.latitude, coords.longitude, candidate.forecastDate);
+          const forecast = await fetchForecast(coords.latitude, coords.longitude, candidate.forecastDate, traceId);
           const destinationEligibility = getDestinationLocalEligibility(
             new Date(), candidate.forecastDate, candidate.arrivalTime, forecast.timezone,
           );
@@ -555,6 +629,12 @@ const getForecastForCandidate = async (
   const stillUsable = Boolean(coordinatesMatch && latest?.fetched_at &&
     Date.parse(latest.fetched_at) > Date.now() - 48 * 3600000 &&
     typeof latest.timezone === "string" && latest.timezone.length > 0);
+  logWeatherDiagnostic("daily_cache_result", traceId, "daily_cache_readback", {
+    cache_hit: stillUsable,
+    cache_miss: !stillUsable,
+    lease_busy: leaseBusy,
+    refresh_required: shouldRefresh,
+  }, true);
   if (!stillUsable && eligibilityBlocksRefresh) return {
     request_id: requestId, place_id: candidate.placeId, forecast_date: candidate.forecastDate,
     status: cachedEligibility === "long_range" ? "long_range" : "ineligible",
@@ -623,7 +703,12 @@ const getIntervalTargetData = (
       const coords = await getCoordinates(admin, placeId, traceId);
       const { data: previous, error: readError } = await admin.from("weather_interval_forecasts")
         .select("*").eq("place_id", placeId).eq("forecast_date", forecastDate).maybeSingle();
-      if (readError) throw new Error("WEATHER_CACHE_READ_FAILED");
+      if (readError) {
+        logWeatherDiagnostic("interval_cache_read_failed", traceId, "interval_cache_lookup", {
+          database_code: readError.code ?? null,
+        }, true);
+        throw new Error("WEATHER_CACHE_READ_FAILED");
+      }
       const now = Date.now();
       const coordinatesMatch = previous?.latitude === coords.latitude &&
         previous?.longitude === coords.longitude;
@@ -642,12 +727,25 @@ const getIntervalTargetData = (
         (!usable || (Boolean(previous?.last_refresh_failed_at) && !failedRecently) ||
           (!previous?.last_refresh_failed_at && ageSinceSuccess >= 6 * 3600000 &&
             (ageSinceSuccess >= 24 * 3600000 || ageSinceAttempt >= 6 * 3600000)));
+      logWeatherDiagnostic("interval_cache_decision", traceId, "interval_cache_lookup", {
+        cache_row_present: Boolean(previous),
+        cache_hit: usable,
+        cache_miss: !usable,
+        refresh_required: shouldRefresh,
+        refresh_suppressed: !allowRefresh || failedRecently,
+      }, true);
 
       if (shouldRefresh) {
         const { data: token, error: leaseError } = await admin.rpc("tc_weather_interval_claim_lease", {
           p_place_id: placeId,
           p_forecast_date: forecastDate,
         });
+        logWeatherDiagnostic("lease_claim_result", traceId, "interval_lease_claim", {
+          lease_acquired: typeof token === "string" && Boolean(token),
+          lease_error: Boolean(leaseError),
+          lease_scope: "interval",
+          database_code: leaseError?.code ?? null,
+        }, true);
         if (leaseError) throw new Error("WEATHER_LEASE_FAILED");
         if (typeof token === "string" && token) {
           const { data: afterClaim, error: afterClaimError } = await admin.from("weather_interval_forecasts")
@@ -663,10 +761,19 @@ const getIntervalTargetData = (
           );
           // Another Edge isolate may have completed its refresh between our first read and lease claim.
           // In that race, skip the duplicate HTTP call; the short lease expires naturally.
-          if (!refreshedAfterInitialRead) {
+          if (refreshedAfterInitialRead) {
+            logWeatherDiagnostic("interval_refresh_skipped_after_lease", traceId, "interval_cache_recheck", {
+              cache_hit: true,
+              refresh_required: false,
+            }, true);
+          } else {
             try {
               const forecast = await fetchOpenMeteoHourly(
-                coords.latitude, coords.longitude, forecastDate, destinationTimezone,
+                coords.latitude,
+                coords.longitude,
+                forecastDate,
+                destinationTimezone,
+                createObservedOpenMeteoFetcher(traceId, "interval_hourly"),
               );
               const { data: released, error: releaseError } = await admin.rpc(
                 "tc_weather_interval_release_lease",
@@ -730,7 +837,7 @@ const getIntervalTargetData = (
 const getIntervalForecastForCandidate = async (
   admin: WeatherSupabaseClient,
   candidate: Candidate,
-  traceId = crypto.randomUUID(),
+  traceId: string = crypto.randomUUID(),
   scheduled = false,
 ): Promise<WeatherResult> => {
   const requestId = candidate.cardId;
@@ -747,6 +854,9 @@ const getIntervalForecastForCandidate = async (
   const { data: cached, error: cacheError } = await admin.from("weather_interval_forecasts")
     .select("*").eq("place_id", candidate.placeId).eq("forecast_date", candidate.forecastDate).maybeSingle();
   if (cacheError) {
+    logWeatherDiagnostic("interval_cache_read_failed", traceId, "interval_cache_lookup", {
+      database_code: cacheError.code ?? null,
+    }, true);
     return {
       request_id: requestId, place_id: candidate.placeId, forecast_date: candidate.forecastDate,
       status: "unavailable", message: "暫時無法取得天氣",
@@ -773,7 +883,7 @@ const getIntervalForecastForCandidate = async (
   if (!eligibilityTimezone) {
     try {
       eligibilityTimezone = await getDestinationTimezone(
-        currentCoordinates.latitude, currentCoordinates.longitude,
+        currentCoordinates.latitude, currentCoordinates.longitude, traceId,
       );
     } catch (error) {
       return {
@@ -792,6 +902,15 @@ const getIntervalForecastForCandidate = async (
     Date.parse(cached.fetched_at) > Date.now() - 48 * 3600000 &&
     typeof cached.timezone === "string" && cached.timezone.length > 0 &&
     isRecord(cached.hourly_data));
+  if (eligibilityBlocksRefresh) {
+    logWeatherDiagnostic("interval_cache_decision", traceId, "interval_eligibility_cache", {
+      cache_row_present: Boolean(cached),
+      cache_hit: cachedUsable,
+      cache_miss: !cachedUsable,
+      refresh_required: false,
+      refresh_suppressed: true,
+    }, true);
+  }
   if (eligibilityBlocksRefresh && !cachedUsable) {
     const expired = eligibility === "date_passed" || eligibility === "arrival_passed";
     return {
@@ -890,7 +1009,7 @@ const getIntervalForecastForCandidate = async (
 const handleRequest = async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
-  const traceId = crypto.randomUUID();
+  let traceId: string = crypto.randomUUID();
   let stage = "environment_configuration";
   try {
     const url = env("SUPABASE_URL");
@@ -982,6 +1101,11 @@ const handleRequest = async (request: Request) => {
     stage = "request_body_validation";
     const body = await request.json();
     if (!isRecord(body) || typeof body.trip_id !== "string" || !body.trip_id.trim()) return json({ error: "INVALID_REQUEST" }, 400);
+    traceId = isCorrelationId(body.correlation_id) ? body.correlation_id : traceId;
+    logWeatherDiagnostic("weather_request_received", traceId, "request_body_validation", {
+      request_item_count: Array.isArray(body.items) ? Math.min(body.items.length, 100) : 0,
+      correlation_id_supplied: isCorrelationId(body.correlation_id),
+    }, true);
     stage = "trip_read";
     const { data: trip, error: tripError } = await withTimeout(
       scoped.from("trips").select("id, departure_date, content").eq("id", body.trip_id).maybeSingle(),
@@ -1038,16 +1162,16 @@ const handleRequest = async (request: Request) => {
     for (let offset = 0; offset < targets.length; offset += 5) {
       const group = targets.slice(offset, offset + 5);
       const groupResults = await Promise.all(group.map(async ([key, candidate]) => {
-        const traceId = crypto.randomUUID();
+        const candidateTraceId = traceId;
         try {
           return [key, await withTimeout(
-            getForecastForCandidate(admin, candidate, traceId),
+            getForecastForCandidate(admin, candidate, candidateTraceId),
             WEATHER_CANDIDATE_TIMEOUT_MS,
             "WEATHER_REQUEST_TIMEOUT",
           )] as const;
         } catch (error) {
           const errorCode = safeErrorCode(error);
-          logWeatherDiagnostic("forecast_request_failed", traceId, "candidate_timeout", {
+          logWeatherDiagnostic("forecast_request_failed", candidateTraceId, "candidate_timeout", {
             error_code: errorCode,
           });
           return [key, {
@@ -1057,7 +1181,7 @@ const handleRequest = async (request: Request) => {
             status: "unavailable" as const,
             message: "暫時無法取得天氣",
             diagnostic_code: errorCode,
-            trace_id: traceId,
+            trace_id: candidateTraceId,
           }] as const;
         }
       }));
@@ -1091,16 +1215,16 @@ const handleRequest = async (request: Request) => {
     for (let offset = 0; offset < intervalTargets.length; offset += 5) {
       const group = intervalTargets.slice(offset, offset + 5);
       const groupResults = await Promise.all(group.map(async (candidate) => {
-        const traceId = crypto.randomUUID();
+        const candidateTraceId = traceId;
         try {
           return await withTimeout(
-            getIntervalForecastForCandidate(admin, candidate, traceId),
+            getIntervalForecastForCandidate(admin, candidate, candidateTraceId),
             WEATHER_CANDIDATE_TIMEOUT_MS,
             "WEATHER_REQUEST_TIMEOUT",
           );
         } catch (error) {
           const errorCode = safeErrorCode(error);
-          logWeatherDiagnostic("interval_forecast_request_failed", traceId, "interval_candidate_timeout", {
+          logWeatherDiagnostic("interval_forecast_request_failed", candidateTraceId, "interval_candidate_timeout", {
             error_code: errorCode,
           });
           return {
@@ -1110,13 +1234,13 @@ const handleRequest = async (request: Request) => {
             status: "unavailable" as const,
             message: "暫時無法取得天氣",
             diagnostic_code: errorCode,
-            trace_id: traceId,
+            trace_id: candidateTraceId,
           };
         }
       }));
       intervalResults.push(...groupResults);
     }
-    return json({ results: [...rejectedItems, ...dailyResults, ...intervalResults] });
+    return json({ results: [...rejectedItems, ...dailyResults, ...intervalResults], correlation_id: traceId });
   } catch (error) {
     const message = error instanceof Error ? error.message : "WEATHER_SERVICE_FAILED";
     const missingVariable = /^Missing ([A-Z0-9_]+)$/.exec(message)?.[1];
@@ -1133,4 +1257,4 @@ const handleRequest = async (request: Request) => {
 };
 
 if (import.meta.main) Deno.serve(handleRequest);
-export { getCoordinates, safeErrorCode };
+export { getCoordinates, safeErrorCode, createObservedOpenMeteoFetcher };

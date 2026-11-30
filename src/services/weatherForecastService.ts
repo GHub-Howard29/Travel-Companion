@@ -1,6 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ItineraryItem } from "../types";
 import { getItineraryDayDate } from "../utils/itineraryDate";
+import {
+  createRouteDiagnosticTraceId,
+  recordRouteDiagnosticEvent,
+} from "../utils/temporaryRouteDiagnostics";
 
 export interface WeatherForecastItem {
   request_id: string;
@@ -30,6 +34,8 @@ export interface WeatherForecastItem {
   arrival_time?: string;
   /** Departure time snapshot used to invalidate cached summaries after time edits. */
   departure_time?: string;
+  /** Keep the last successful summary visible, but allow a retry after an unsuccessful refresh. */
+  refresh_retry_required?: boolean;
   diagnostic_code?: string;
   trace_id?: string;
 }
@@ -241,7 +247,9 @@ export const storeWeatherForecastResults = (
     };
     else if ((result.status === "unavailable" || result.status === "waiting") &&
       merged[result.request_id]?.forecast_date === result.forecast_date) merged[result.request_id] = {
-      ...merged[result.request_id], message: result.message ?? "更新失敗，顯示上次資料",
+      ...merged[result.request_id],
+      message: result.message ?? "更新失敗，顯示上次資料",
+      refresh_retry_required: true,
     };
     else merged[result.request_id] = result;
   }
@@ -297,6 +305,9 @@ const requestTripWeatherBatch = async (
   supabase: SupabaseClient,
   tripId: string,
   items: WeatherRequestItem[],
+  retryAttempt: number,
+  correlationId: string | null,
+  triggerReason = "itinerary_weather_effect",
 ): Promise<WeatherForecastItem[]> => {
   if (!items.length) return [];
 
@@ -306,17 +317,58 @@ const requestTripWeatherBatch = async (
     targets.set(key, [...(targets.get(key) ?? []), item]);
   }
   const targetGroups = [...targets.values()];
+  const batchCount = Math.ceil(targetGroups.length / 10);
   const results: WeatherForecastItem[] = [];
   for (let offset = 0; offset < targetGroups.length; offset += 10) {
     const batch = targetGroups.slice(offset, offset + 10).flat();
-    const { data, error } = await supabase.functions.invoke("weather-forecast", {
-      body: { trip_id: tripId, items: batch },
-      timeout: 45_000,
-    });
+    const batchIndex = Math.floor(offset / 10) + 1;
+    const startedAt = Date.now();
+    const forecastTypes = new Set(batch.map((item) => !item.arrival_time && !item.departure_time
+      ? "daily"
+      : item.arrival_time === item.departure_time ? "arrival_hour" : "interval"));
+    recordRouteDiagnosticEvent("weather_edge_invoke_started", {
+      triggerReason,
+      batchIndex,
+      batchCount,
+      retryAttempt,
+      requestCount: batch.length,
+      forecastType: forecastTypes.size === 1 ? [...forecastTypes][0] : "mixed",
+    }, { traceId: correlationId });
+
+    let data: { results?: unknown; correlation_id?: unknown } | null = null;
+    let error: { context?: unknown } | null;
+    let invokeRejected = false;
+    try {
+      const response = await supabase.functions.invoke("weather-forecast", {
+        body: {
+          trip_id: tripId,
+          items: batch,
+          ...(correlationId ? { correlation_id: correlationId } : {}),
+        },
+        timeout: 45_000,
+      });
+      data = response.data as { results?: unknown; correlation_id?: unknown } | null;
+      error = response.error as { context?: unknown } | null;
+    } catch {
+      invokeRejected = true;
+      error = { context: null };
+    }
+    const durationMs = Date.now() - startedAt;
     if (error) {
+      const httpStatus = error.context instanceof Response ? error.context.status : null;
+      recordRouteDiagnosticEvent("weather_edge_invoke_failed", {
+        triggerReason,
+        batchIndex,
+        batchCount,
+        retryAttempt,
+        requestCount: batch.length,
+        durationMs,
+        httpStatus,
+        cacheReason: invokeRejected ? "invoke_rejected" : "invoke_error",
+      }, { traceId: correlationId });
       console.warn("天氣 Edge Function 呼叫失敗。", {
         error_code: "WEATHER_FUNCTION_INVOKE_FAILED",
-        http_status: error.context instanceof Response ? error.context.status : null,
+        http_status: httpStatus,
       });
       results.push(...batch.map((item) => ({
         request_id: item.card_id,
@@ -330,7 +382,18 @@ const requestTripWeatherBatch = async (
       })));
       continue;
     }
-    if (Array.isArray(data?.results)) results.push(...data.results as WeatherForecastItem[]);
+    const responseResults = Array.isArray(data?.results) ? data.results as WeatherForecastItem[] : [];
+    recordRouteDiagnosticEvent("weather_edge_invoke_succeeded", {
+      triggerReason,
+      batchIndex,
+      batchCount,
+      retryAttempt,
+      requestCount: batch.length,
+      resultCount: responseResults.length,
+      durationMs,
+      correlationMatched: !correlationId || data?.correlation_id === correlationId,
+    }, { traceId: correlationId });
+    results.push(...responseResults);
   }
 
   const resultsByRequestId = new Map(results.map((result) => [result.request_id, result]));
@@ -366,14 +429,23 @@ export const requestTripWeather = (
 ): Promise<WeatherForecastItem[]> => {
   const items = getWeatherRequestItems(departureDate, daysData);
   if (!items.length) return Promise.resolve([]);
+  const correlationId = createRouteDiagnosticTraceId();
 
   const fingerprint = items.map((item) => getWeatherTargetRequestKey(tripId, item)).sort().join(";");
   const requestKey = `${tripId}|${departureDate}|${fingerprint}`;
   const existing = weatherRequestsInFlight.get(requestKey);
-  if (existing) return existing;
+  if (existing) {
+    recordRouteDiagnosticEvent("weather_request_inflight_reused", {
+      triggerReason: "itinerary_weather_effect",
+      cacheDecision: "inflight_reuse",
+      cacheReason: "same_operation_pending",
+      requestCount: items.length,
+    }, { traceId: correlationId });
+    return existing;
+  }
 
   const request = (async () => {
-    const firstResults = await requestWeatherTargets(supabase, tripId, items);
+    const firstResults = await requestWeatherTargets(supabase, tripId, items, 0, correlationId);
     const retryIds = new Set(firstResults.filter((result) =>
       result.status === "waiting" || result.diagnostic_code === "WEATHER_CARD_NOT_FOUND",
     ).map((result) => result.request_id));
@@ -381,7 +453,7 @@ export const requestTripWeather = (
       ? await (async () => {
         await waitForWeatherRetry();
         const retryItems = items.filter((item) => retryIds.has(item.card_id));
-        const retryResults = await requestWeatherTargets(supabase, tripId, retryItems);
+        const retryResults = await requestWeatherTargets(supabase, tripId, retryItems, 1, correlationId);
         return [
           ...firstResults.filter((result) => !retryIds.has(result.request_id)),
           ...retryResults,
@@ -409,6 +481,8 @@ const requestWeatherTargets = async (
   supabase: SupabaseClient,
   tripId: string,
   items: WeatherRequestItem[],
+  retryAttempt: number,
+  correlationId: string | null,
 ): Promise<WeatherForecastItem[]> => {
   const cached = loadWeatherForecastCache(tripId);
   const stoppedItems = items.filter((item) => {
@@ -422,8 +496,75 @@ const requestWeatherTargets = async (
       Date.parse(previous.retry_after!) > Date.now();
   });
   const stoppedIds = new Set(stoppedItems.map((item) => item.card_id));
-  const activeItems = items.filter((item) => !stoppedIds.has(item.card_id));
-  if (!activeItems.length) return stoppedItems.map((item) => cached[item.card_id]);
+  const cachedSuccessItems = items.filter((item) => {
+    if (stoppedIds.has(item.card_id)) return false;
+    const previous = cached[item.card_id];
+    const targetMatches = previous?.forecast_date === item.forecast_date && previous.place_id === item.place_id &&
+      previous.arrival_time === item.arrival_time &&
+      (previous.departure_time ?? previous.arrival_time ?? "") === item.departure_time;
+    // Reuse only a successful summary that is still within the existing display-cache lifetime.
+    // Edge remains authoritative for remote refresh eligibility; this is a short-lived APP remount guard.
+    return targetMatches && Boolean(previous?.weather && previous.fetched_at) &&
+      (previous.status === "fresh" || previous.status === "stale") &&
+      previous.refresh_retry_required !== true &&
+      Date.now() - Date.parse(previous.fetched_at!) < 6 * 3600000;
+  });
+  const cachedSuccessIds = new Set(cachedSuccessItems.map((item) => item.card_id));
+  const activeItems = items.filter((item) => !stoppedIds.has(item.card_id) && !cachedSuccessIds.has(item.card_id));
+
+  for (const item of stoppedItems) {
+    const previous = cached[item.card_id];
+    recordRouteDiagnosticEvent("weather_local_cache_reused", {
+      triggerReason: "itinerary_weather_effect",
+      cacheDecision: "stopped",
+      cacheReason: previous?.refresh_stopped ? "refresh_stopped" : "long_range_retry_window",
+      cacheHit: true,
+      cacheMiss: false,
+      refreshRequired: false,
+      requestStatus: previous?.status ?? "unknown",
+      retryAttempt,
+    }, { traceId: correlationId });
+  }
+  for (const item of cachedSuccessItems) {
+    const previous = cached[item.card_id];
+    recordRouteDiagnosticEvent("weather_local_cache_reused", {
+      triggerReason: "itinerary_weather_effect",
+      cacheDecision: "reuse",
+      cacheReason: "successful_cache_within_6h",
+      cacheHit: true,
+      cacheMiss: false,
+      refreshRequired: false,
+      requestStatus: previous?.status ?? "unknown",
+      retryAttempt,
+    }, { traceId: correlationId });
+  }
+  for (const item of activeItems) {
+    const previous = cached[item.card_id];
+    const targetMatches = previous?.forecast_date === item.forecast_date && previous.place_id === item.place_id &&
+      previous.arrival_time === item.arrival_time &&
+      (previous.departure_time ?? previous.arrival_time ?? "") === item.departure_time;
+    const cacheReason = !previous ? "cache_missing"
+      : !targetMatches ? "target_mismatch"
+        : previous.refresh_retry_required ? "refresh_retry_required"
+          : !previous.weather || !previous.fetched_at ? "no_successful_weather"
+            : Date.now() - Date.parse(previous.fetched_at) >= 6 * 3600000 ? "cache_older_than_6h"
+              : "cache_not_reusable";
+    recordRouteDiagnosticEvent("weather_local_cache_skipped", {
+      triggerReason: "itinerary_weather_effect",
+      cacheDecision: "cache_miss",
+      cacheReason,
+      cacheHit: false,
+      cacheMiss: true,
+      refreshRequired: true,
+      requestStatus: previous?.status ?? "missing",
+      retryAttempt,
+    }, { traceId: correlationId });
+  }
+
+  if (!activeItems.length) return [
+    ...stoppedItems.map((item) => cached[item.card_id]),
+    ...cachedSuccessItems.map((item) => cached[item.card_id]),
+  ];
 
   const resultPromises = new Map<string, Promise<WeatherForecastItem>>();
   const newItems: WeatherRequestItem[] = [];
@@ -436,6 +577,13 @@ const requestWeatherTargets = async (
     const key = getWeatherTargetRequestKey(tripId, item);
     const existing = weatherTargetRequestsInFlight.get(key);
     if (existing) {
+      recordRouteDiagnosticEvent("weather_target_inflight_reused", {
+        triggerReason: "itinerary_weather_effect",
+        cacheDecision: "inflight_reuse",
+        cacheReason: "same_target_pending",
+        requestCount: 1,
+        retryAttempt,
+      }, { traceId: correlationId });
       resultPromises.set(item.card_id, existing);
       continue;
     }
@@ -452,7 +600,7 @@ const requestWeatherTargets = async (
   }
 
   if (newItems.length > 0) {
-    void requestTripWeatherBatch(supabase, tripId, newItems).then((results) => {
+    void requestTripWeatherBatch(supabase, tripId, newItems, retryAttempt, correlationId).then((results) => {
       const resultsById = new Map(results.map((result) => [result.request_id, result]));
       for (const item of newItems) {
         const result = resultsById.get(item.card_id) ?? {
@@ -482,6 +630,7 @@ const requestWeatherTargets = async (
   const resolved = await Promise.all([...resultPromises.values()]);
   return [
     ...stoppedItems.map((item) => cached[item.card_id]),
+    ...cachedSuccessItems.map((item) => cached[item.card_id]),
     ...resolved,
   ];
 };
