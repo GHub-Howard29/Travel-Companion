@@ -1,0 +1,116 @@
+# ADR-005：PWA 接管執行過程記錄及後續改善判定
+
+- **ID：** ADR-005
+- **狀態：** Proposed（計畫列管；不構成程式修改授權）
+- **記錄日期：** 2026-11-30
+- **適用範圍：** PWA Service Worker 更新接管、跨 reload 更新結果確認，以及相關診斷與驗收
+- **既有政策依據：** 根目錄 `AGENTS.md`「PWA 更新接管硬性規則」；既有更新行為與專責驗證維持原狀
+- **目前唯一執行進度紀錄：** [ADR-005-S1 執行階段紀錄](ADR-005-S1-pwa-handoff-execution-trace.md)
+- **相關既有證據：** [V3.11.12 更新接管失敗證據／路段診斷紀錄](ADR-002-2026-11-30-route-flicker-diagnostics.md) §10；[ADR-003](ADR-003-weather-interval-forecast.md) 部署後回歸脈絡
+- **專案狀態入口：** [決策總索引](../README.md)
+
+## 目的
+
+針對 Android standalone PWA 更新過程中，曾觀察到新 Service Worker 安裝後停留於 waiting、接管等待逾時，以及手動恢復後再次發生 worker-ready timeout 的情況，建立可追溯的執行過程記錄，查明接管流程實際發生了什麼，並依證據判定後續是否需要改善及其最小範圍。
+
+本 ADR 管理調查與改善判定流程，不預設根因，也不預先核准任何更新協定、診斷儲存架構或程式行為變更。
+
+## 現況與待釐清因果鏈
+
+目前可確認的現象與限制：
+
+- 新 Worker 曾完成 installed 並進入 waiting。
+- 呼叫端記錄的 `skip-waiting-call-resolved` 只能證明呼叫端 Promise resolve，不能證明 Worker 收到訊息、執行 `skipWaiting()` 或成功進入 activated。
+- 曾發生 15 秒 handoff timeout；後續手動恢復流程又發生 30 秒 worker-ready timeout。
+- 現有診斷使用 localStorage 保存有限筆事件，並透過 pending target version／reload marker 跨 reload 關聯。
+- Bundle 版本不符目前僅有 console warning，尚不足以形成可跨 reload 查證的完整失敗紀錄。
+- 現有驗證腳本包含 source／helper assertions，但尚不能單獨證明真實瀏覽器的 message dispatch、Workbox handler 執行或 Android standalone Worker lifecycle。
+
+調查必須把以下階段分開觀測，不得以其中一項替代另一項：
+
+1. 頁面端發送接管訊息。
+2. Service Worker 是否實際收到訊息；若既有機制沒有 ACK，須明確記錄此可觀測性限制，不自行增設協定。
+3. Worker 是否呼叫 `skipWaiting()`，以及可取得的執行結果。
+4. Worker registration 狀態與 lifecycle 轉換（installing／waiting／active 等）。
+5. `controllerchange` 是否發生，以及 controller 是否確實指向預期 Worker。
+6. handoff／worker-ready timeout 的實際觸發點與進入 recovery 的狀態快照。
+7. reload 前 pending marker 的建立，以及新 document 啟動後 bundle version 與 target version 的比對結果。
+8. 成功、失敗或版本不符時，marker 的保留／清除結果與可追溯事件。
+
+每項觀測均須標明資料來源、時間點、是否為直接證據，以及「未取得」和「不存在」的差別。
+
+## 執行階段與退出條件
+
+### S1 — 唯讀確認接管實際機制
+
+- 讀取目前頁面端更新呼叫、Vite／Workbox Service Worker 生成方式、message handler 與 lifecycle 事件來源。
+- 確認現有程式可直接觀測的事件、只能間接推論的事件，以及現有工具／測試是否可觸發與捕捉。
+- 不新增 message contract、ACK、第二套 handoff 協定或額外 skipWaiting 呼叫。
+- **交付物：** 以實際檔案及呼叫鏈為依據的因果鏈清單、觀測來源表、目前不可觀測的環節及最小測試策略。
+- **Exit：** 每個因果環節均標示已確認／未確認／不可直接觀測，並有對應證據或明確阻塞原因。
+
+### S2 — 補足必要的動態證據與失敗快照
+
+- 先以最小測試驗證 page-side 控制流程，再評估真實瀏覽器 Service Worker integration 的可行性。
+- 對 timeout／recovery 保存足以判讀的階段、時間及 registration／worker／controller 狀態；無法取得的欄位明確標示 unavailable，不得臆測為 null 或不存在。
+- 明確區分 mock、真實瀏覽器 Service Worker integration 與 Android standalone 實機證據；mock 不可宣稱驗證真實瀏覽器訊息派送或 Android lifecycle。
+- **交付物：** 動態測試證據、timeout 至 recovery 的狀態快照、尚未覆蓋的觀測環節。
+- **Exit：** 能以測試證據區分呼叫端完成、Worker 接收／執行、controller 接管與 reload 後版本確認；不能取得的部分已明確列為限制。
+
+### S3 — 判定跨 reload 診斷保存是否需要改善
+
+- 依 S1／S2 證據，判定現有 localStorage 是否足以保存必要關聯資訊及事件。
+- 優先沿用現有儲存方式；只有證據證明容量、跨 context 可見性或可靠性不足時，才提出替代儲存方案。不得預設引入 IndexedDB。
+- 明確定義 pending marker／診斷事件的寫入順序、reload 前保存、new bundle match／mismatch 結果，以及何時清除 marker；不得先清除 marker 再記錄確認結果。
+- 診斷僅限本機，不增加遠端 DB／RPC／自動上傳；遵循最小資料 allowlist，不記錄 URL query、credentials、Token、使用者或 Trip 內容。
+- **交付物：** 是否需要改善的判定及理由；若需要，提出最小資料模型、寫入時序、失敗語意、相容性與清理策略。
+- **Exit：** 有證據支持「維持現況」或「提出最小改善方案」其中一項，不以增加架構本身作為完成標準。
+
+### S4 — 改善方案審核與授權閘門
+
+- 彙整已確認根因、證據缺口、現有政策影響與最小修正候選。
+- 改善方案須確認不改變唯一 reload owner、skipWaiting 僅一次、既有 handoff timeout、active／controller 確認條件、recovery 邊界及使用者可見更新政策；若證據顯示必須變更其中任一項，另列差異與風險，交由 Product Owner 明確核准。
+- **本 ADR 目前不授權程式修改。** S1–S3 完成後，先提交改善判定；只有 Product Owner 明確核准具體修正範圍後，才可進入實作。
+- **交付物：** 根因判定、改善／不改善結論、精確修正範圍與驗收條件，或明確記錄無需修改。
+- **Exit：** Product Owner 已確認改善判定；若核准修改，另有明確實作授權與驗收範圍。
+
+### S5 — 經授權後實作、驗證及 Android standalone 驗收
+
+僅在 S4 取得明確程式修改授權後啟動：
+
+- 只實作核准的最小變更，不順帶重構更新流程或建立通用診斷平台。
+- 保留並更新既有專責驗證，不重複建立相同測試：
+  - `npm run verify:pwa-update-policy`
+  - `npm run verify:v3924-update-handoff`
+  - `npm run verify:v31011-pwa-reload-confirmation`
+  - `npm run verify:v3913-update-race`
+  - `npm run build`
+- 依修改範圍加入真實瀏覽器 Service Worker integration 驗證；mock 結果不得代替真實瀏覽器 lifecycle。
+- 最終以 Android standalone 實機驗收：成功接管及 reload 後版本確認、接管失敗與 timeout recovery、重複操作防護，以及重啟後診斷紀錄連續性。
+- **Exit：** 所有適用自動化驗證通過，Android standalone 實機項目有實際證據；未通過或無法執行者明確標示 FAIL／BLOCKED，不得宣稱完成。
+
+## 全程硬性邊界
+
+1. 不延長 handoff timeout，不以第二次「重試更新」點擊取代接管狀態修正。
+2. 唯一 reload owner 維持不變；`skipWaiting` 僅送出一次。
+3. 只有既有規則允許的 active／controller 確認狀態才能 reload；timeout／error 必須保留目前版本並停止本次流程。
+4. 不新增 ACK、MessageChannel、自訂 `SKIP_WAITING` message contract 或第二套 handoff protocol，除非另有明確核准的決策。
+5. 不預設採用 IndexedDB、全域 UpdateSession ID、手動匯出／清除 UI 或長期保留機制；只有證據證明必要且經核准才可納入。
+6. 診斷資料採本機最小化保存；不得增加遠端記錄、DB/RPC 或自動上傳。
+7. 不執行 commit、push、部署或正式資料庫操作；須依各自流程另行授權。
+8. 一個 Step 完成即檢查交付物與退出條件；若失敗只處理該失敗點，不重跑已通過項目、不無限換方式調查。確實無法取得證據時記錄 BLOCKED、原因與唯一下一步。
+
+## 驗證層級
+
+| 層級 | 可證明事項 | 不可替代事項 |
+|---|---|---|
+| Mock／page-side test | 呼叫端狀態機、timeout/recovery 分支、marker 時序 | 真實 Worker message delivery、瀏覽器 lifecycle |
+| 真實瀏覽器 Service Worker integration | 瀏覽器中的 message dispatch、Worker handler、registration/controller lifecycle | Android standalone 實機相容性 |
+| Android standalone 實機 | 實際 PWA 更新、reload、重啟後診斷連續性 | 不得由桌面瀏覽器或 User-Agent 模擬代替 |
+
+## 退出與維護
+
+- 本計畫的目標是完成接管因果鏈的可追溯證據，並對是否改善作出可驗證判定；不以「新增了多少診斷事件」或「完成程式修改」作為唯一成功指標。
+- 若 S1–S4 證明現有機制已足夠且沒有必要改善，得以「維持現況／不修改」結案，並保留證據。
+- 每輪只在 [ADR-005-S1 執行階段紀錄](ADR-005-S1-pwa-handoff-execution-trace.md) 更新工作進度、證據摘要、PASS／FAIL／BLOCKED、未完成項及下一步；本 ADR 維護固定範圍及階段入口。
+- **跨對話續行：** 先讀決策總索引、本 ADR 及目前階段紀錄，從唯一明確 Next Step 接續；不得重新盤點已完成階段或重跑已通過驗證。
