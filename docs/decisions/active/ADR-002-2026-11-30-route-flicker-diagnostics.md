@@ -1,8 +1,8 @@
 # ADR-002 階段紀錄：V3.11.11 路段資訊閃跳診斷與 V3.11.12 修正
 
-**狀態：** V3.11.11 診斷已部署並取得 trace；V3.11.12 DEBUG 修正已發布；V3.11.13 刪除中間卡片後自動估算修正已納入候選，尚待部署後 Android PWA 驗收。
+**狀態：** V3.11.11 診斷已部署並取得 trace；V3.11.12 DEBUG rebase merge 修正已發布；V3.11.13 刪除中間卡片後自動估算修正已正式發布，部署後 Android PWA 驗收待完成。
 **核准日期：** 2026-11-30
-**目標版本：** V3.11.11（DEBUG 診斷來源）／V3.11.12（rebase merge 修正已發布）／V3.11.13（刪除中間卡片自動估算修正候選）
+**目標版本：** V3.11.11（DEBUG 診斷來源）／V3.11.12（rebase merge 修正已發布）／V3.11.13（刪除中間卡片自動估算修正已發布）
 **範圍：** 僅卡片間路段資訊閃跳；不涵蓋連線風暴或其他 BUG。
 
 ## 1. 使用者定案
@@ -135,7 +135,7 @@
 - Git release source commit `00315c494678d839b6849dbcb8c7419fe5bfba2c`；annotated tag `v3.11.12`，tag object `0f9e3df4eb70ecfcbb969ea88b86d2fc728ec24d`；develop／main 均已推送。GitHub Pages artifact commit `265536e8d1ad260538ac03809f9813862845fa2b`。
 - 公開 cache-busting smoke（`https://ghub-howard29.github.io/Travel-Companion/`）：`app-version.json` 回傳 3.11.12／2026-11-30／minimumSupportedVersion=3.9.27／forceUpdate=false／DEBUG note；首頁、實際引用 bootstrap JS／CSS、ItineraryPage chunk、manifest、Service Worker HTTP 200。
 - Build 使用 production build 設定鎖定正式 Supabase project URL（未讀取 `.env.local`）；本版未執行 migration、Edge Function、正式 DB 寫入、Secrets 或 Cron 變更。正式部署僅涉及 GitHub Pages。
-- V3.11.12 DEBUG 保留所有 V3.11.11 診斷碼與入口，未移除本機診斷資料功能；公開 smoke 與 helper regression 不等同 Android 實機端到端驗收。V3.11.13 PATCH 候選沿用此診斷能力，新增刪除中間卡片後自動估算新相鄰路段修正；目前僅本機驗證通過，發布後仍須補 Android PWA 刪除與持久化實機驗收。
+- V3.11.12 DEBUG 保留所有 V3.11.11 診斷碼與入口，未移除本機診斷資料功能；公開 smoke 與 helper regression 不等同 Android 實機端到端驗收。V3.11.13 PATCH 沿用此診斷能力，新增刪除中間卡片後自動估算新相鄰路段修正，已正式部署 GitHub Pages；部署後仍須補 Android PWA 刪除與持久化實機驗收。
 
 ## 9. 未完成項目與下一步
 
@@ -281,7 +281,7 @@
 - **RED 證據：** 修正前 `node --experimental-strip-types --no-warnings scripts/verify-itinerary-travel.mjs` exit 1，失敗位置為刪除流程缺少 `getTravelSegmentsAfterDeletion`。
 - **PASS：** 同一 verifier 修正後通過；`verify-itinerary-order.mjs`、`verify-v31012-itinerary-sync.mjs`、`verify-v370-time-adjustment.mjs`、`verify-travel-route.mjs`、`test-p0-pending-autosync-idempotency.mjs` 全數通過。
 - **PASS：** 對三個修改檔執行 ESLint（`--max-warnings 0`）通過；完整 `npm run build` exit 0，包含既有 regression、TypeScript app/node、production build、PWA precache、browser-security 及 weather bundle 驗證。
-- 執行環境：`TPEPC-TM7503-01`，Node `v22.23.2`、npm `10.9.8`。Build 使用正式環境設定鎖定既有 Supabase project URL，但未讀取 `.env.local`；本次未連線／寫入正式 DB、未執行 migration、未部署。
+- 執行環境：`TPEPC-TM7503-01`，Node `v22.23.2`、npm `10.9.8`。Build 使用正式環境設定鎖定既有 Supabase project URL，但未讀取 `.env.local`；本次未連線／寫入正式 DB、未執行 migration。V3.11.13 GitHub Pages 部署已成功；release source commit `a26b7496c4fda06e50ab291c6e6e18652135e890`、tag `v3.11.13`、artifact commit `5a8cbcdba5f45ad99af767827e40df2b18012899`；公開 smoke metadata／首頁／主 JS／CSS／ItineraryPage chunk／manifest／Service Worker 全部 HTTP 200。
 - **部署後驗收待辦：** V3.11.13 部署後，須以 A→B→C 刪除 B 實機驗收 A→C 自動估算及退出重啟後持久化，並保留 DEBUG trace。既有卡片修改地點情境仍獨立待驗。
 
-**目前狀態：** V3.11.13 本機修正、自動化 regression、ESLint 與完整 production build 均 PASS；發布候選未 commit／push／deploy。部署後 Android PWA 刪除 B 後 A→C 自動估算與退出重啟持久化驗收 PENDING；既有卡片修改地點情境仍獨立待驗。
+**目前狀態：** V3.11.13 已完成 develop／main 推送、annotated tag 與 GitHub Pages 部署；公開 cache-busting smoke PASS。Android PWA 刪除 B 後 A→C 自動估算及退出重啟持久化實機驗收 PENDING；既有卡片修改地點情境仍獨立待驗。
