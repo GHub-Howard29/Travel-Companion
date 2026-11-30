@@ -234,10 +234,10 @@
 ### 下一步與保留未知
 
 1. 本次程式修正及本機驗證已完成；天氣／地圖快取分支不再追加測試。
-2. 正式連線風暴事件的 page／client ID、實際 request body 與後續 hydration 時序仍未知；Gateway log 缺少必要欄位，現有證據無法定位正式事件的實際發送 context。連線風暴仍依既定 CDP Network collector + PostgreSQL sampler 方向追查，不得把本次路段閃跳診斷埋點套用至連線風暴，也不因此授權查詢正式資料表。**例外範圍：**使用者於 2026-11-30 明確核准針對「卡片間路段資訊閃跳」加入 V3.11.11 正式 PWA 本機診斷埋點並部署；其規格、入口／出口及清理條件見下方新增階段紀錄。
+2. **2026-11-28 的 43 次 Save RPC／Weather POST 歷史事件已結案（2026-11-30 使用者決定）：**不再追查當次 page／client／caller 歸因，不列為 ADR-002 阻塞；原始 Gateway／隔離測試資料保留供未來新事件比對。既有 CDP／PostgreSQL 追蹤工具只用於後續新事件的當次觀測，不回頭補查本歷史事件。**例外範圍：**使用者於 2026-11-30 明確核准針對「卡片間路段資訊閃跳」加入 V3.11.11 正式 PWA 本機診斷埋點並部署；其規格、入口／出口及清理條件見下方新增階段紀錄。
 3. 詳細修正內容、回歸條件、天氣／地圖邊界結論及驗證結果見 `ADR-002-V3.11.7-regression-investigation.md`。
 
-**本輪狀態：** 已在既有 ADR-001／ADR-002 契約內修正 Lease reuse、temporary Claim 順序及 conditional release，未擴大 Accepted 決策。修正後雙 Chrome Context 四項隔離回歸、本機 Pending／Recovery／S3 integration／TypeScript／ESLint／完整 build 均 PASS。天氣／地圖快取邊界已以原始碼證據確認並結案，不需額外整合測試。正式連線風暴事件的實際發送 page／client、request body 與 hydration 時序仍未定位；這是正式事件歸因缺口，不影響本次修正及本機驗證結案。
+**本輪狀態：** 已在既有 ADR-001／ADR-002 契約內修正 Lease reuse、temporary Claim 順序及 conditional release，未擴大 Accepted 決策。修正後雙 Chrome Context 四項隔離回歸、本機 Pending／Recovery／S3 integration／TypeScript／ESLint／完整 build 均 PASS。天氣／地圖快取邊界已以原始碼證據確認並結案，不需額外整合測試。2026-11-28 的 43 次 Save RPC／Weather POST 歷史事件已依使用者 2026-11-30 決定停止追查並解除阻塞；既有追蹤工具留供後續新事件觀測，不回頭補查本事件。
 
 ### 2026-11-30：路段資訊閃跳暫時性診斷埋點（Accepted）
 

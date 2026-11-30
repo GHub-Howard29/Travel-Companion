@@ -2,7 +2,8 @@
 
 **發現日期：** 2026-11-30
 **狀態：** 未修正；根因機制已由隔離測試重現；改善方案 Proposed，尚未核准實作
-**關聯：** ADR-002；[2026-11-29 Weather cache 修正紀錄](decisions/active/ADR-002-2026-11-29-weather-cache-fix.md)
+**關聯：** [ADR-002](decisions/active/ADR-002-card-save-screen-flicker.md)（母項索引／背景決策）；[ADR-002 新事件調查](decisions/active/ADR-002-V3.11.7-regression-investigation.md)；[2026-11-29 Weather cache 修正紀錄](decisions/active/ADR-002-2026-11-29-weather-cache-fix.md)
+**唯一進度主檔：** 本文件。BUG039 的重現證據、實作步驟、測試結果與結案狀態只在本文件維護；ADR-002 僅提供索引連結，不複製進度。
 **追蹤入口：** [BUG 修正紀錄](03_Bug修正紀錄.md)／[待辦事項](09_待辦事項_TODO.md)
 
 ## 1. 問題描述
@@ -38,7 +39,7 @@ BUG039 僅追蹤 Weather 重複請求，不擴大到 Route 路徑閃跳或既有
 
 2026-11-29 修正已處理 terminal `refresh_stopped`、`long_range` 暫時快取及 Weather Effect dependency 放大問題，並通過當時的隔離測試與完整 production build。
 
-BUG039 是不同的剩餘情境：一般 fresh localStorage cache 在頁面重新掛載後仍會再次 invoke。不得將 2026-11-29 已完成的修正誤判為未完成，也不得因 BUG039 尚未修正而重跑已通過的既有測試。43 次 Save RPC caller 歸因仍是 ADR-002 下另一項獨立 OPEN 調查，不可與 BUG039 合併。
+BUG039 是不同的剩餘情境：一般 fresh localStorage cache 在頁面重新掛載後仍會再次 invoke。不得將 2026-11-29 已完成的修正誤判為未完成，也不得因 BUG039 尚未修正而重跑已通過的既有測試。2026-11-28 的 43 次 Save RPC 歷史事件已依使用者 2026-11-30 決定移出追查與阻塞；原始證據保留於 ADR-002 新事件調查紀錄供未來事件比對，不與 BUG039 合併。
 
 ## 6. 最小改善方向（Proposed，未核准實作）
 
@@ -92,7 +93,7 @@ BUG039 是不同的剩餘情境：一般 fresh localStorage cache 在頁面重�
 ## 9. 明確排除與安全邊界
 
 - 本次未修改程式、測試、Edge Function、DB schema／RPC、正式資料、Secrets 或部署設定。
-- 不以 BUG039 解釋 2026-11-28 的 43 次 Save RPC；該 caller 歸因仍獨立 OPEN。
+- 不以 BUG039 解釋 2026-11-28 的 43 次 Save RPC；該事件已列為歷史，不再追查或阻塞。
 - 不重跑已完成的 T0–T8 連線風暴隔離測試，也不擴大正式資料庫查詢時間窗。
 - 不將 Route 路徑閃跳、Route estimate invalidation、Other Info 或 Checklist hydration 問題併入 BUG039。
 - 未經明確實作授權，不修改任何程式碼。
