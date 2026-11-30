@@ -141,3 +141,40 @@
 
 1. 以 Android PWA 新增卡片、編輯卡片各重演一次：確認預設 drive 路徑在保存後顯示，重載後仍保留。helper-level merge regression 已通過，但不取代完整 React／UI／持久化驗收。
 2. 保留 V3.11.11／V3.11.12 DEBUG 診斷入口，待使用者完成追蹤並交付所需 JSON 後，才依第 7 節完整移除診斷碼並另行發布清理版本。
+
+## 10. 2026-11-30 Android PWA V3.11.12 更新接管失敗
+
+### 輸入證據
+
+- 使用者提供 V3.11.11 → V3.11.12 更新提示畫面及 update diagnostics JSON；畫面顯示目前 3.11.11、目標 3.11.12，提示新版尚未下載完成並提供「重新啟動 App」恢復入口。
+- 診斷時間為 UTC 04:09–04:10（台灣時間 12:09–12:10）；`online=true`，Worker script URL 為正式 `/Travel-Companion/sw.js`。
+
+### 事件證據
+
+- `04:09:22.081Z` update-start：舊 Worker 為 active／controller；沒有 installing 或 waiting。
+- `04:09:22.217Z` updatefound：新 Worker 進入 installing。
+- `04:09:35.495Z` installing-worker-statechange：新 Worker 進入 installed。
+- `04:09:35.500Z` worker-ready：新 Worker 已在 `registration.waiting`，state=installed；舊 Worker 仍 active 並控制頁面。
+- `04:09:35.505Z` skip-waiting-requested：程式對 waiting Worker 發出一次接管要求。
+- `04:09:35.509Z` skip-waiting-call-resolved：8 ms 後呼叫端 Promise resolve；這個事件**不能證明 SKIP_WAITING message 已送達或由 Worker 處理**（見下方程式證據）。
+- `04:09:50.506Z` handoff-timeout：15 秒後新 Worker 仍為 waiting／installed，舊 Worker 仍為 active／controller；沒有觀察到 expected-worker statechange 或 controllerchange。
+- `04:10:11.652Z` manual-recovery-start；`04:10:16.257Z` 第二次 update-start 時，waiting／installing 均為 null，active／controller 仍是舊 Worker。
+- 第二次 `registration.update()` 在 312 ms 後完成，但其後 30 秒都沒有 waiting Worker；`04:10:46.573Z` worker-ready timeout。這次沒有取得 Worker 從第一次 timeout 到第二次 update-start 之間的狀態轉換事件。
+
+### 程式證據與判斷
+
+- `src/hooks/useAppUpdate.ts:560-570`：waiting 分支呼叫 `updateServiceWorker(false)`，並將其 Promise resolve 記錄為 `skip-waiting-call-resolved`。
+- 實際安裝的 `vite-plugin-pwa/dist/client/build/register.js:19-23`：`updateServiceWorker()` 只 `await registerPromise`，之後呼叫 `sendSkipWaitingMessage()` 即返回；該 Promise resolve 不代表 message ack 或 Worker lifecycle transition。
+- `vite-plugin-pwa/dist/client/build/register.js:35-36` 將 `sendSkipWaitingMessage` 指向 `wb.messageSkipWaiting()`；`workbox-window/Workbox.js:453-456` 只在 Workbox 自己的 registration 有 waiting Worker 時呼叫 `messageSW()`，而且不等待其 Promise。
+- `dist/sw.js` 確認包含 `message` listener：收到 `data.type === "SKIP_WAITING"` 時呼叫 `self.skipWaiting()`；同一生成檔也呼叫 `clientsClaim()`。因此正式建置產物具備接收該訊息及 claim clients 的程式碼，但這不證明本次 Android 實機訊息實際送達或 handler 已執行。
+- `scripts/verify-v3924-update-handoff.mjs` 與 `scripts/verify-v31011-pwa-reload-confirmation.mjs` 主要以 source regex／helper assertions 驗證流程結構，沒有模擬 Workbox message delivery、Service Worker message handler、skipWaiting Promise 或 Android standalone 的真實 Worker lifecycle。
+- **已確認：** 本次更新卡在「waiting Worker 未轉為 activated／controller 未切換」；不是版本 metadata 沒偵測到更新，也不是新 Worker 未安裝。`skip-waiting-call-resolved` 是過度命名的呼叫端訊號，不能作為命令已執行的證據。
+- Workbox registration 同一性已由原始碼確認：`registerSW` 的 `onRegisteredSW` 收到 `Workbox.register()` 回傳的 `_registration`（`workbox-window/Workbox.js:299, 360-362`）；`messageSkipWaiting()` 也讀取同一個 Workbox `_registration.waiting`（`Workbox.js:453-456`）。因此目前沒有證據支持「頁面 registration 與 Workbox 使用不同 Registration 物件」這個假設；不能把它列為根因候選。
+- **尚未確認根因：** 現有 trace 沒有 Worker 端 message-received／skipWaiting invoked／skipWaiting fulfilled-or-rejected 記錄；因此仍無法區分 `postMessage` 未送達／未處理，或 Worker 收到訊息後啟用失敗。第二次嘗試 waiting 變成 null 的中間轉換也未被記錄。不得將其中任一候選直接定為根因。
+
+### 狀態與下一步
+
+- V3.11.12 Android standalone 更新接管：FAIL；頁面仍為 3.11.11，未 reload 至 3.11.12。
+- 自動 handoff：15 秒 timeout；一次手動恢復：30 秒 worker-ready timeout；使用者畫面仍提示 3.11.12 可更新。
+- **下一步（唯讀調查／測試設計）：** 盤點目前測試是否能建立 Workbox message channel 與 Service Worker state transition 的動態測試。若現有資料仍不足，下一個 DEBUG 證據應記錄 message post 目標 Worker state/scriptURL、Worker 端 message handler 收到事件、`skipWaiting()` Promise 成功／拒絕，以及第一次 timeout 後至第二次 update-start 的 waiting／installing／active 變化。這些是診斷建議，尚未修改程式或獲得新增埋點授權。
+- 本輪未修改程式、設定、Service Worker 或部署；未執行 Git commit／push。
