@@ -282,6 +282,6 @@
 - **PASS：** 同一 verifier 修正後通過；`verify-itinerary-order.mjs`、`verify-v31012-itinerary-sync.mjs`、`verify-v370-time-adjustment.mjs`、`verify-travel-route.mjs`、`test-p0-pending-autosync-idempotency.mjs` 全數通過。
 - **PASS：** 對三個修改檔執行 ESLint（`--max-warnings 0`）通過；完整 `npm run build` exit 0，包含既有 regression、TypeScript app/node、production build、PWA precache、browser-security 及 weather bundle 驗證。
 - 執行環境：`TPEPC-TM7503-01`，Node `v22.23.2`、npm `10.9.8`。Build 使用正式環境設定鎖定既有 Supabase project URL，但未讀取 `.env.local`；本次未連線／寫入正式 DB、未執行 migration。V3.11.13 GitHub Pages 部署已成功；release source commit `a26b7496c4fda06e50ab291c6e6e18652135e890`、tag `v3.11.13`、artifact commit `5a8cbcdba5f45ad99af767827e40df2b18012899`；公開 smoke metadata／首頁／主 JS／CSS／ItineraryPage chunk／manifest／Service Worker 全部 HTTP 200。
-- **部署後驗收待辦：** V3.11.13 部署後，須以 A→B→C 刪除 B 實機驗收 A→C 自動估算及退出重啟後持久化，並保留 DEBUG trace。既有卡片修改地點情境仍獨立待驗。
+- **部署後實機驗收待辦：** V3.11.13 已部署；須以 A→B→C 刪除 B 實機驗收 A→C 自動估算及退出重啟後持久化，並保留 DEBUG trace。既有卡片修改地點情境仍獨立待驗。
 
 **目前狀態：** V3.11.13 已完成 develop／main 推送、annotated tag 與 GitHub Pages 部署；公開 cache-busting smoke PASS。Android PWA 刪除 B 後 A→C 自動估算及退出重啟持久化實機驗收 PENDING；既有卡片修改地點情境仍獨立待驗。
