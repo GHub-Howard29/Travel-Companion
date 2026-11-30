@@ -5,7 +5,7 @@
  * 只負責呈現資訊，不處理 Service Worker 更新流程。
  */
 import { useEffect, useState } from "react";
-import { ArrowLeft, Bug, Download, History, Play, Square, Trash2, X } from "lucide-react";
+import { ArrowLeft, Bug, Copy, Download, History, Play, Square, Trash2, X } from "lucide-react";
 
 import { VERSION_HISTORY } from "../config/versionHistory";
 import {
@@ -22,6 +22,7 @@ type VersionInfoModalProps = {
   releaseNotes: string[];
   isMandatoryRelease: boolean;
   canUseDiagnostics: boolean;
+  onCopyPwaDiagnostics: () => Promise<boolean>;
   onClose: () => void;
 };
 
@@ -41,12 +42,15 @@ export function VersionInfoModal({
   releaseNotes,
   isMandatoryRelease,
   canUseDiagnostics,
+  onCopyPwaDiagnostics,
   onClose,
 }: VersionInfoModalProps) {
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [diagnosticsStatus, setDiagnosticsStatus] = useState<DiagnosticsStatus | null>(null);
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [diagnosticsMessage, setDiagnosticsMessage] = useState<string | null>(null);
+  const [pwaDiagnosticsBusy, setPwaDiagnosticsBusy] = useState(false);
+  const [pwaDiagnosticsMessage, setPwaDiagnosticsMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen || !canUseDiagnostics) return;
@@ -103,6 +107,23 @@ export function VersionInfoModal({
       setDiagnosticsMessage(error instanceof Error ? error.message : "無法清除診斷紀錄。");
     } finally {
       setDiagnosticsBusy(false);
+    }
+  };
+
+  const handleCopyPwaDiagnostics = async () => {
+    setPwaDiagnosticsBusy(true);
+    setPwaDiagnosticsMessage(null);
+    try {
+      const copied = await onCopyPwaDiagnostics();
+      setPwaDiagnosticsMessage(
+        copied
+          ? "PWA 更新診斷已複製，可貼到對話中分析。"
+          : "無法複製 PWA 更新診斷，請確認瀏覽器允許剪貼簿存取。",
+      );
+    } catch (error) {
+      setPwaDiagnosticsMessage(error instanceof Error ? error.message : "無法複製 PWA 更新診斷。");
+    } finally {
+      setPwaDiagnosticsBusy(false);
     }
   };
 
@@ -188,6 +209,28 @@ export function VersionInfoModal({
                   ))}
                 </ul>
               </section>
+              {canUseDiagnostics && (
+                <section className="mt-4 rounded-xl border border-sky-200 bg-sky-50 p-3">
+                  <div className="flex items-center gap-2">
+                    <Copy size={16} className="text-sky-700" />
+                    <h3 className="text-sm font-bold text-sky-900">PWA 更新診斷</h3>
+                  </div>
+                  <p className="mt-2 text-xs leading-relaxed text-sky-900/80">
+                    更新接管事件會自動記錄在此裝置，不需要先啟動追蹤。可隨時複製目前保存的記錄與版本標記。
+                  </p>
+                  <button
+                    type="button"
+                    disabled={pwaDiagnosticsBusy}
+                    onClick={() => void handleCopyPwaDiagnostics()}
+                    className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-sky-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+                  >
+                    <Copy size={14} /> 複製 PWA 更新診斷
+                  </button>
+                  {pwaDiagnosticsMessage && (
+                    <p className="mt-2 break-all text-xs text-slate-700" role="status">{pwaDiagnosticsMessage}</p>
+                  )}
+                </section>
+              )}
               {canUseDiagnostics && (
                 <section className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
                   <div className="flex items-center gap-2">

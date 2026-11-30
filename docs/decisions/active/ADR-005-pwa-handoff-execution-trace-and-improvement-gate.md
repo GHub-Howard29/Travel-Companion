@@ -1,11 +1,11 @@
 # ADR-005：PWA 接管執行過程記錄及後續改善判定
 
 - **ID：** ADR-005
-- **狀態：** Proposed（計畫列管；不構成程式修改授權）
+- **狀態：** Accepted（2026-11-30；S4 已核准 A+B 與管理者專用診斷入口）
 - **記錄日期：** 2026-11-30
-- **適用範圍：** PWA Service Worker 更新接管、跨 reload 更新結果確認，以及相關診斷與驗收
+- **適用範圍：** PWA Service Worker 更新接管、跨 reload 更新結果確認、PWA 診斷匯出及管理者權限
 - **既有政策依據：** 根目錄 `AGENTS.md`「PWA 更新接管硬性規則」；既有更新行為與專責驗證維持原狀
-- **目前階段紀錄：** [ADR-005-S3 跨 reload 診斷保存充分性評估](ADR-005-S3-localstorage-cross-reload-diagnostics-assessment.md)；前序：[S1](ADR-005-S1-pwa-handoff-execution-trace.md)、[S2](ADR-005-S2-dynamic-evidence-and-failure-snapshot.md)
+- **目前階段紀錄：** [ADR-005-S5 實作與自動化驗證](ADR-005-S5-diagnostic-export-admin-access-implementation.md)；S4 核准：[S4](ADR-005-S4-diagnostic-export-and-admin-access-approval.md)；前序：[S3](ADR-005-S3-localstorage-cross-reload-diagnostics-assessment.md)、[S1](ADR-005-S1-pwa-handoff-execution-trace.md)、[S2](ADR-005-S2-dynamic-evidence-and-failure-snapshot.md)
 - **相關既有證據：** [V3.11.12 更新接管失敗證據／路段診斷紀錄](ADR-002-2026-11-30-route-flicker-diagnostics.md) §10；[ADR-003](ADR-003-weather-interval-forecast.md) 部署後回歸脈絡
 - **專案狀態入口：** [決策總索引](../README.md)
 
@@ -13,7 +13,7 @@
 
 針對 Android standalone PWA 更新過程中，曾觀察到新 Service Worker 安裝後停留於 waiting、接管等待逾時，以及手動恢復後再次發生 worker-ready timeout 的情況，建立可追溯的執行過程記錄，查明接管流程實際發生了什麼，並依證據判定後續是否需要改善及其最小範圍。
 
-本 ADR 管理調查與改善判定流程，不預設根因，也不預先核准任何更新協定、診斷儲存架構或程式行為變更。
+本 ADR 管理調查、診斷改善及驗收。S4 已核准沿用既有 LocalStorage／SessionStorage 補足 bundle confirmation events 與匯出 marker snapshot，並將 PWA 診斷匯出固定放在版本資訊、限制現有兩位 super_admin Email 使用；不改變更新協定、儲存架構或既有更新政策。
 
 ## 現況與待釐清因果鏈
 
@@ -66,17 +66,17 @@
 - **交付物：** 是否需要改善的判定及理由；若需要，提出最小資料模型、寫入時序、失敗語意、相容性與清理策略。
 - **Exit：** 有證據支持「維持現況」或「提出最小改善方案」其中一項，不以增加架構本身作為完成標準。
 
-### S4 — 改善方案審核與授權閘門
+### S4 — 改善方案審核與授權閘門（EXIT PASS）
 
-- 彙整已確認根因、證據缺口、現有政策影響與最小修正候選。
-- 改善方案須確認不改變唯一 reload owner、skipWaiting 僅一次、既有 handoff timeout、active／controller 確認條件、recovery 邊界及使用者可見更新政策；若證據顯示必須變更其中任一項，另列差異與風險，交由 Product Owner 明確核准。
-- **本 ADR 目前不授權程式修改。** S1–S3 完成後，先提交改善判定；只有 Product Owner 明確核准具體修正範圍後，才可進入實作。
-- **交付物：** 根因判定、改善／不改善結論、精確修正範圍與驗收條件，或明確記錄無需修改。
-- **Exit：** Product Owner 已確認改善判定；若核准修改，另有明確實作授權與驗收範圍。
+- 2026-11-30 Product Owner 核准 S3 的 A+B 最小改善：新增 `reload-bundle-confirmed`／`reload-bundle-mismatch` 事件，匯出加入 pending target、reload-attempt 與 session recovery snapshot；Storage 讀取失敗不得使匯出失敗。
+- 同日核准 PWA 診斷匯出入口固定移至 `VersionInfoModal`（版本資訊），從 `UpdatePrompt` 移除；僅已登入且目前登入 Email 對應 `admin_users.role='super_admin'` 時可見及使用。正式資料目前有兩筆 super_admin 帳號；BUG039 入口必須採用相同權限判斷。
+- 不硬編碼 Email；沿用 `useTripWorkspace` 以登入 Email 查詢 `admin_users` 的既有權限來源。未登入、沒有登入 Email、一般參與者或 `trip_editor` 一律拒絕。
+- S4 不核准任何更新協定、reload owner、skipWaiting、timeout、controller／recovery 政策變更。
+- **S4 EXIT PASS：** A+B、入口位置、管理者權限及 BUG039 權限一致性範圍均已明確核准。詳細決策見 [ADR-005-S4](ADR-005-S4-diagnostic-export-and-admin-access-approval.md)。
 
-### S5 — 經授權後實作、驗證及 Android standalone 驗收
+### S5 — 實作、驗證及 Android standalone 驗收
 
-僅在 S4 取得明確程式修改授權後啟動：
+S4 已取得明確程式修改授權，依 S4 核准範圍執行：
 
 - 只實作核准的最小變更，不順帶重構更新流程或建立通用診斷平台。
 - 保留並更新既有專責驗證，不重複建立相同測試：
@@ -95,7 +95,7 @@
 2. 唯一 reload owner 維持不變；`skipWaiting` 僅送出一次。
 3. 只有既有規則允許的 active／controller 確認狀態才能 reload；timeout／error 必須保留目前版本並停止本次流程。
 4. 不新增 ACK、MessageChannel、自訂 `SKIP_WAITING` message contract 或第二套 handoff protocol，除非另有明確核准的決策。
-5. 不預設採用 IndexedDB、全域 UpdateSession ID、手動匯出／清除 UI 或長期保留機制；只有證據證明必要且經核准才可納入。
+5. 不新增 IndexedDB、全域 UpdateSession ID 或長期保留機制。S4 已明確核准 PWA 手動複製匯出入口，固定位於 `VersionInfoModal`，並限現有兩位 super_admin Email 使用；BUG039 既有入口沿用相同權限判斷。
 6. 診斷資料採本機最小化保存；不得增加遠端記錄、DB/RPC 或自動上傳。
 7. 不執行 commit、push、部署或正式資料庫操作；須依各自流程另行授權。
 8. 一個 Step 完成即檢查交付物與退出條件；若失敗只處理該失敗點，不重跑已通過項目、不無限換方式調查。確實無法取得證據時記錄 BLOCKED、原因與唯一下一步。
@@ -112,5 +112,5 @@
 
 - 本計畫的目標是完成接管因果鏈的可追溯證據，並對是否改善作出可驗證判定；不以「新增了多少診斷事件」或「完成程式修改」作為唯一成功指標。
 - 若 S1–S4 證明現有機制已足夠且沒有必要改善，得以「維持現況／不修改」結案，並保留證據。
-- 每輪只在當前階段紀錄更新工作進度、證據摘要、PASS／FAIL／BLOCKED、未完成項及下一步；目前階段為 [ADR-005-S3](ADR-005-S3-localstorage-cross-reload-diagnostics-assessment.md)，前序紀錄為 [S1](ADR-005-S1-pwa-handoff-execution-trace.md) 與 [S2](ADR-005-S2-dynamic-evidence-and-failure-snapshot.md)。本 ADR 維護固定範圍及階段入口。
+- 每輪只在當前階段紀錄更新工作進度、證據摘要、PASS／FAIL／BLOCKED、未完成項及下一步；目前階段為 [ADR-005-S5](ADR-005-S5-diagnostic-export-admin-access-implementation.md)，S4 核准紀錄為 [ADR-005-S4](ADR-005-S4-diagnostic-export-and-admin-access-approval.md)，前序紀錄為 [S3](ADR-005-S3-localstorage-cross-reload-diagnostics-assessment.md)、[S1](ADR-005-S1-pwa-handoff-execution-trace.md) 與 [S2](ADR-005-S2-dynamic-evidence-and-failure-snapshot.md)。本 ADR 維護固定範圍及階段入口。
 - **跨對話續行：** 先讀決策總索引、本 ADR 及目前階段紀錄，從唯一明確 Next Step 接續；不得重新盤點已完成階段或重跑已通過驗證。

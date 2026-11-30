@@ -46,6 +46,25 @@ const readUpdateDiagnostics = (): UpdateDiagnosticEvent[] => {
   }
 };
 
+const readLocalStorageDiagnosticValue = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const readSessionRecoveryCount = (): number | null => {
+  try {
+    const value = sessionStorage.getItem(MANUAL_RECOVERY_ATTEMPT_KEY);
+    if (value === null) return 0;
+    const count = Number(value);
+    return Number.isFinite(count) ? count : null;
+  } catch {
+    return null;
+  }
+};
+
 const recordUpdateDiagnostic = (event: string, details?: Record<string, unknown>) => {
   try {
     const entries = readUpdateDiagnostics();
@@ -118,12 +137,22 @@ const confirmPendingUpdateForCurrentBundle = () => {
   const pendingVersion = getPendingUpdateVersion();
   if (!pendingVersion) return false;
   if (pendingVersion !== APP_VERSION) {
+    recordUpdateDiagnostic("reload-bundle-mismatch", {
+      currentVersion: APP_VERSION,
+      pendingTargetVersion: pendingVersion,
+      reloadAttemptVersion: readLocalStorageDiagnosticValue(UPDATE_RELOAD_ATTEMPT_KEY),
+    });
     console.warn(
       `PWA update reload did not reach the target bundle. Expected ${pendingVersion}, received ${APP_VERSION}.`,
     );
     return false;
   }
 
+  recordUpdateDiagnostic("reload-bundle-confirmed", {
+    currentVersion: APP_VERSION,
+    pendingTargetVersion: pendingVersion,
+    reloadAttemptVersion: readLocalStorageDiagnosticValue(UPDATE_RELOAD_ATTEMPT_KEY),
+  });
   setStoredAppVersion(APP_VERSION);
   clearPendingUpdateVersion();
   clearReloadAttemptVersion();
@@ -605,18 +634,22 @@ export const useAppUpdate = () => {
     reloadOnce,
   ]);
 
-  const copyUpdateDiagnostics = useCallback(async () => {
+  const copyUpdateDiagnostics = useCallback(async (): Promise<boolean> => {
     const payload = {
       currentVersion: APP_VERSION,
       targetVersion: latestMetadata.version,
+      pendingTargetVersion: readLocalStorageDiagnosticValue(PENDING_UPDATE_VERSION_KEY),
+      reloadAttemptVersion: readLocalStorageDiagnosticValue(UPDATE_RELOAD_ATTEMPT_KEY),
+      sessionRecoveryCount: readSessionRecoveryCount(),
       diagnostics: readUpdateDiagnostics(),
     };
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      return true;
     } catch (error) {
       console.warn("Unable to copy PWA update diagnostics.", error);
-      setUpdateError("無法複製診斷資訊，請確認瀏覽器允許剪貼簿存取後再試。");
+      return false;
     }
   }, [latestMetadata.version]);
 

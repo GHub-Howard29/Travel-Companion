@@ -1,10 +1,11 @@
 {
-  "version": "3.11.13",
+  "version": "3.11.14",
   "minimumSupportedVersion": "3.9.27",
   "releaseDate": "2026-11-30",
   "releaseNotes": [
-    "修正刪除中間行程卡片後，新相鄰路段未自動重新估算的問題。",
-    "保留路段診斷入口，供後續實機驗收與追蹤。"
+    "修正 Weather fresh cache 在頁面重新掛載後仍重複呼叫 Edge Function 的問題。",
+    "補齊 PWA 更新接管 bundle 確認事件與診斷匯出快照，並將診斷入口固定於版本資訊。",
+    "PWA 與 BUG039 診斷入口統一限制為已登入的 Super Admin。"
   ],
   "forceUpdate": false
 }

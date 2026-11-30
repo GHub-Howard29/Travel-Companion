@@ -45,6 +45,7 @@ import {
 } from "./services/itineraryCardEditLeaseService";
 import { AppContext } from "./app/context/AppContext";
 import { ROLE } from "./permissions/roles";
+import { canUseAdminDiagnostics } from "./permissions/diagnosticsAccess";
 import {
   getCloudTripRecords,
   TripDeletionError,
@@ -1551,7 +1552,6 @@ function ConfiguredApp({
       updatePhase={updatePhase}
       onUpdate={handleAppUpdate}
       onRestart={handleAppRestart}
-      onCopyDiagnostics={copyUpdateDiagnostics}
       onDismiss={dismiss}
     />
     <InstallAppPrompt
@@ -1573,7 +1573,12 @@ function ConfiguredApp({
       releaseDate={currentReleaseDate}
       releaseNotes={currentReleaseNotes}
       isMandatoryRelease={IS_MANDATORY_RELEASE}
-      canUseDiagnostics={role === ROLE.SUPER_ADMIN}
+      canUseDiagnostics={canUseAdminDiagnostics({
+        isSignedIn,
+        userEmail,
+        role,
+      })}
+      onCopyPwaDiagnostics={copyUpdateDiagnostics}
       onClose={() => setIsVersionInfoOpen(false)}
     />
     <UsageSummaryModal

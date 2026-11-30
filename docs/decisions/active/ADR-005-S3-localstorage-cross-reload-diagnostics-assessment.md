@@ -1,10 +1,11 @@
 # ADR-005-S3：跨 reload 診斷保存充分性評估 — 階段紀錄
 
 - **所屬 ADR：** [ADR-005：PWA 接管執行過程記錄及後續改善判定](ADR-005-pwa-handoff-execution-trace-and-improvement-gate.md)
-- **狀態：** S3 EXIT PASS（提出最小改善方案；待 S4 Product Owner 審核）
+- **狀態：** S3 EXIT PASS（2026-11-30；S4 已核准改善方案）
 - **日期：** 2026-11-30
-- **範圍：** 只評估既有 localStorage／sessionStorage、pending marker、reload marker、診斷事件及匯出內容；未修改程式、測試程式、資料庫或儲存架構。
-- **唯一 Next Step：** S4 — Product Owner 審核本階段提出的最小診斷改善方案；取得明確核准前不實作。
+- **範圍：** 只評估既有 localStorage／sessionStorage、pending marker、reload marker、診斷事件及匯出內容；本階段未修改程式、測試程式、資料庫或儲存架構。
+- **階段結果：** S3 最小改善候選已由 Product Owner 於 S4 核准，詳見 [ADR-005-S4](ADR-005-S4-diagnostic-export-and-admin-access-approval.md)。
+- **唯一 Next Step：** S5 — 依 S4 核准範圍實作 A+B、固定版本資訊匯出入口及管理者權限。
 
 ## 評估問題與結論
 
@@ -50,4 +51,5 @@
 - 不需要更換儲存架構。
 - 存在可具體定位的 bundle match／mismatch 事件缺口及診斷匯出 marker 缺口；提出上述最小改善候選。
 - **S3 EXIT PASS：已形成「沿用現有儲存、提出最小診斷改善」的證據化判定。**
-- **唯一 Next Step：S4 Product Owner 審核改善候選及精確範圍。** 本文件不授權任何程式修改；須另行明確核准後才能進入實作。
+- **後續狀態：** S4 已於 2026-11-30 完成核准；實作授權與範圍記錄於 [ADR-005-S4](ADR-005-S4-diagnostic-export-and-admin-access-approval.md)。
+- **下一階段：** S5 實作與自動化驗證。

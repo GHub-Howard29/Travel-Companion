@@ -4,7 +4,7 @@
  * 只負責顯示版本資訊與更新按鈕。
  * Service Worker 更新流程由 useAppUpdate 控制。
  */
-import { Copy, RefreshCw, X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 import type { AppUpdatePhase, AppUpdatePromptMode } from "../hooks/useAppUpdate";
 
 type UpdatePromptProps = {
@@ -20,7 +20,6 @@ type UpdatePromptProps = {
   updatePhase: AppUpdatePhase;
   onUpdate: () => void;
   onRestart: () => void;
-  onCopyDiagnostics: () => void | Promise<void>;
   onDismiss: () => void;
 };
 
@@ -37,7 +36,6 @@ export function UpdatePrompt({
   updatePhase,
   onUpdate,
   onRestart,
-  onCopyDiagnostics,
   onDismiss,
 }: UpdatePromptProps) {
   if (!isOpen) return null;
@@ -151,14 +149,6 @@ export function UpdatePrompt({
                 重新啟動 App
               </button>
               <p className="mt-1 text-center font-normal text-rose-700">再次檢查新版並嘗試完成接管，成功後自動重新載入</p>
-              <button
-                type="button"
-                onClick={() => void onCopyDiagnostics()}
-                className="mt-2 flex min-h-9 w-full items-center justify-center gap-2 rounded-lg px-3 text-xs font-semibold text-rose-800 hover:bg-rose-100"
-              >
-                <Copy size={14} />
-                複製診斷資訊
-              </button>
             </div>
           )}
         </div>

@@ -104,9 +104,15 @@ assert.match(updateHook, /MANUAL_RECOVERY_ATTEMPT_KEY[\s\S]*recoveryCount >= 1[\
   "手動恢復必須有單次重試上限並留下診斷紀錄");
 
 const updatePrompt = readFileSync("src/components/UpdatePrompt.tsx", "utf8");
+const versionInfo = readFileSync("src/components/VersionInfoModal.tsx", "utf8");
+const app = readFileSync("src/App.tsx", "utf8");
 assert.match(updatePrompt, /onRestart[\s\S]*重新啟動 App/,
   "更新失敗時必須提供獨立的重新啟動 App 恢復按鈕");
-assert.match(updatePrompt, /onCopyDiagnostics[\s\S]*複製診斷資訊/,
-  "更新失敗時必須能複製本機診斷紀錄供後續分析");
+assert.doesNotMatch(updatePrompt, /onCopyDiagnostics|複製診斷資訊/,
+  "診斷匯出入口不得留在不固定出現的更新錯誤提示");
+assert.match(versionInfo, /onCopyPwaDiagnostics[\s\S]*複製 PWA 更新診斷/,
+  "PWA 診斷必須固定在版本資訊內提供複製入口");
+assert.match(app, /canUseDiagnostics=\{canUseAdminDiagnostics\(/,
+  "版本資訊內的 BUG039 與 PWA 診斷入口必須使用共同管理者權限判斷");
 
 console.log("V3.10.7 PWA 主動更新檢查與 active-worker handoff regression 通過.");

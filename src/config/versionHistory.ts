@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.13",
+    date: "2026-11-30",
+    isMandatoryRelease: false,
+    notes: [
+      "修正刪除中間行程卡片後，新相鄰路段未自動重新估算的問題。",
+      "保留路段診斷入口，供後續實機驗收與追蹤。",
+    ],
+  },
+  {
     version: "3.11.12",
     date: "2026-11-30",
     isMandatoryRelease: false,
