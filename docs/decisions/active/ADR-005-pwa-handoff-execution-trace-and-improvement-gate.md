@@ -5,7 +5,7 @@
 - **記錄日期：** 2026-11-30
 - **適用範圍：** PWA Service Worker 更新接管、跨 reload 更新結果確認，以及相關診斷與驗收
 - **既有政策依據：** 根目錄 `AGENTS.md`「PWA 更新接管硬性規則」；既有更新行為與專責驗證維持原狀
-- **目前唯一執行進度紀錄：** [ADR-005-S1 執行階段紀錄](ADR-005-S1-pwa-handoff-execution-trace.md)
+- **目前階段紀錄：** [ADR-005-S3 跨 reload 診斷保存充分性評估](ADR-005-S3-localstorage-cross-reload-diagnostics-assessment.md)；前序：[S1](ADR-005-S1-pwa-handoff-execution-trace.md)、[S2](ADR-005-S2-dynamic-evidence-and-failure-snapshot.md)
 - **相關既有證據：** [V3.11.12 更新接管失敗證據／路段診斷紀錄](ADR-002-2026-11-30-route-flicker-diagnostics.md) §10；[ADR-003](ADR-003-weather-interval-forecast.md) 部署後回歸脈絡
 - **專案狀態入口：** [決策總索引](../README.md)
 
@@ -24,7 +24,7 @@
 - 曾發生 15 秒 handoff timeout；後續手動恢復流程又發生 30 秒 worker-ready timeout。
 - 現有診斷使用 localStorage 保存有限筆事件，並透過 pending target version／reload marker 跨 reload 關聯。
 - Bundle 版本不符目前僅有 console warning，尚不足以形成可跨 reload 查證的完整失敗紀錄。
-- 現有驗證腳本包含 source／helper assertions，但尚不能單獨證明真實瀏覽器的 message dispatch、Workbox handler 執行或 Android standalone Worker lifecycle。
+- S2 已以桌面 Chrome 真實瀏覽器驗證 App 原生更新流程、Worker lifecycle、controller 接管、reload 後 bundle match／mismatch，以及 handoff timeout／manual recovery 快照；此證據不能替代 Android standalone 實機驗收。Worker 端沒有 ACK，失敗時仍無法直接判斷訊息是否抵達。
 
 調查必須把以下階段分開觀測，不得以其中一項替代另一項：
 
@@ -112,5 +112,5 @@
 
 - 本計畫的目標是完成接管因果鏈的可追溯證據，並對是否改善作出可驗證判定；不以「新增了多少診斷事件」或「完成程式修改」作為唯一成功指標。
 - 若 S1–S4 證明現有機制已足夠且沒有必要改善，得以「維持現況／不修改」結案，並保留證據。
-- 每輪只在 [ADR-005-S1 執行階段紀錄](ADR-005-S1-pwa-handoff-execution-trace.md) 更新工作進度、證據摘要、PASS／FAIL／BLOCKED、未完成項及下一步；本 ADR 維護固定範圍及階段入口。
+- 每輪只在當前階段紀錄更新工作進度、證據摘要、PASS／FAIL／BLOCKED、未完成項及下一步；目前階段為 [ADR-005-S3](ADR-005-S3-localstorage-cross-reload-diagnostics-assessment.md)，前序紀錄為 [S1](ADR-005-S1-pwa-handoff-execution-trace.md) 與 [S2](ADR-005-S2-dynamic-evidence-and-failure-snapshot.md)。本 ADR 維護固定範圍及階段入口。
 - **跨對話續行：** 先讀決策總索引、本 ADR 及目前階段紀錄，從唯一明確 Next Step 接續；不得重新盤點已完成階段或重跑已通過驗證。
