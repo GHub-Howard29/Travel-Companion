@@ -84,6 +84,41 @@ const invalidatedEstimate = mergeItineraryDaysData(
 assert.equal(invalidatedEstimate.status, "merged");
 assert.equal(invalidatedEstimate.daysData["1"][0].travelToNext, undefined);
 
+// 同次卡片保存產生的模式與估算一致時，rebase merge 不應誤刪新估算。
+const autoRouteEstimate = {
+  ...estimate,
+  originKey: "place:origin-123456789",
+  destinationKey: "place:destination-123456789",
+  queriedAt: "2026-11-30T00:31:58.000Z",
+  expiresAt: "2026-12-30T00:31:58.000Z",
+};
+const savedAutoRoute = mergeItineraryDaysData(
+  { "1": [card("auto-route", "origin", { travelModeToNext: undefined, travelToNext: undefined })] },
+  { "1": [card("auto-route", "origin", { travelModeToNext: "drive", travelToNext: autoRouteEstimate })] },
+  { "1": [card("auto-route", "origin", { travelModeToNext: undefined, travelToNext: undefined })] },
+);
+assert.equal(savedAutoRoute.status, "merged");
+assert.deepEqual(savedAutoRoute.daysData["1"][0].travelToNext, autoRouteEstimate);
+assert.equal(savedAutoRoute.daysData["1"][0].travelModeToNext, "drive");
+
+// 交通方式改變但估算仍屬舊模式時，必須清除舊估算。
+const mismatchedModeEstimate = mergeItineraryDaysData(
+  { "1": [card("mode-mismatch", "origin", { travelModeToNext: "drive", travelToNext: estimate })] },
+  { "1": [card("mode-mismatch", "origin", { travelModeToNext: "walk", travelToNext: estimate })] },
+  { "1": [card("mode-mismatch", "origin", { travelModeToNext: "drive", travelToNext: estimate })] },
+);
+assert.equal(mismatchedModeEstimate.status, "merged");
+assert.equal(mismatchedModeEstimate.daysData["1"][0].travelToNext, undefined);
+
+// 非路線欄位的無關變動，不得清除有效估算。
+const unrelatedFieldChange = mergeItineraryDaysData(
+  { "1": [card("unrelated", "origin", { desc: "before", travelModeToNext: "drive", travelToNext: autoRouteEstimate })] },
+  { "1": [card("unrelated", "origin", { desc: "after", travelModeToNext: "drive", travelToNext: autoRouteEstimate })] },
+  { "1": [card("unrelated", "origin", { desc: "before", travelModeToNext: "drive", travelToNext: autoRouteEstimate })] },
+);
+assert.equal(unrelatedFieldChange.status, "merged");
+assert.deepEqual(unrelatedFieldChange.daysData["1"][0].travelToNext, autoRouteEstimate);
+
 const legacyCard = card(undefined, "legacy without stable ID");
 const legacyConflict = mergeItineraryDaysData(
   { "1": [legacyCard] },

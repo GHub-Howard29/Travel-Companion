@@ -14,6 +14,14 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.11",
+    date: "2026-11-30",
+    isMandatoryRelease: false,
+    notes: [
+      "加入卡片間路段資訊閃跳的暫時性本機診斷埋點，支援 Super Admin 手動追蹤並匯出 JSON。",
+    ],
+  },
+  {
     version: "3.11.10",
     date: "2026-11-28",
     isMandatoryRelease: false,

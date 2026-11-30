@@ -190,8 +190,21 @@ const mergeCardFields = (
     });
   }
 
-  // 路線估算依賴相鄰卡片與地點／交通偏好；有依賴資料改動時不能保留舊估算。
-  if (hasDependencyChange) {
+  // 路線估算依賴相鄰卡片與地點／交通偏好；只有舊估算與合併後交通模式不一致時，才因模式變更清除。
+  const hasRouteInputChange =
+    !sameValue(baseCard.place, localCard.place) ||
+    !sameValue(baseCard.place, cloudCard.place) ||
+    !sameValue(baseCard.location, localCard.location) ||
+    !sameValue(baseCard.location, cloudCard.location) ||
+    !sameValue(baseCard.includeInTravelCalculation, localCard.includeInTravelCalculation) ||
+    !sameValue(baseCard.includeInTravelCalculation, cloudCard.includeInTravelCalculation);
+  const estimateModeMatchesPreference = Boolean(
+    result.travelToNext && result.travelToNext.mode === result.travelModeToNext,
+  );
+  const shouldInvalidateEstimate = hasRouteInputChange ||
+    (hasDependencyChange && !estimateModeMatchesPreference);
+
+  if (shouldInvalidateEstimate) {
     if (result.travelToNext) {
       const dependencyFieldsChanged = ["place", "location", "travelModeToNext", "includeInTravelCalculation"]
         .filter((field) =>

@@ -1,8 +1,8 @@
-# ADR-002 階段紀錄：V3.11.11 路段資訊閃跳診斷埋點
+# ADR-002 階段紀錄：V3.11.11 路段資訊閃跳診斷與 V3.11.12 修正
 
-**狀態：** Deployed／Awaiting field trace
+**狀態：** V3.11.11 診斷已部署並取得 trace；根因修正已完成 TDD，納入 V3.11.12 DEBUG 發布候選
 **核准日期：** 2026-11-30
-**目標版本：** V3.11.11（DEBUG）
+**目標版本：** V3.11.11（DEBUG 診斷來源）／V3.11.12（DEBUG 修正候選）
 **範圍：** 僅卡片間路段資訊閃跳；不涵蓋連線風暴或其他 BUG。
 
 ## 1. 使用者定案
@@ -94,8 +94,48 @@
 - 版本資訊回復正式產品 release notes，發布下一個清理版本。
 - 使用者匯出並交付 JSON 後，清除 PWA 本機 IndexedDB 診斷 session；清理後以 Android PWA 驗證不再顯示入口、不再產生診斷資料。
 
-## 8. 未完成項目與唯一下一步
+## 8. 2026-11-30 Android PWA 實機追蹤結果
 
-1. 使用者在正式 Android PWA 開啟版本資訊 → BUG 診斷，按「開始追蹤」並照常操作直到路段資訊閃跳。
-2. 按「停止並匯出」，將 travel-companion-route-debug-*.json 附加給 OpenChatX Home Agent；Agent 依 trace／timestamp 還原第一個異常事件並確認根因。
-3. 根因修正與回歸通過後，執行第 7 節完整移除清單並發布清理版本。
+### 輸入證據
+
+- 使用者交付 `travel-companion-route-debug-2026-11-30T00-31-27-048Z(1).json`。
+- Session：`a455cdb3-ee71-4578-a5a0-1470cd121c75`；V3.11.11；release commit `78d70616068747cae22e384668c5e5bd4b924554`；Android standalone；170 events；`truncated=false`。
+- 使用者目視回報：原本「規劃中 → 完成規劃 → 規劃中」反覆現象目前未再出現；新問題是卡片保存後沒有顯示預設開車路徑，手動進入交通方式面板重新選擇／保存後才顯示。
+
+### 事件證據
+
+- `00:31:57.201Z`：`card-save-auto-route` 以 `drive` 開始 Route Edge request。
+- `00:31:58.386Z`：Route Edge 回應成功，耗時 1,185 ms；`00:31:58.387Z` 建立 card-2 → card-3 的 drive estimate。
+- `00:31:58.938Z`：`itinerary-sync-merge` 立即以 `dependency_change` 使該 estimate 失效；唯一記錄的依賴欄位是 `travelModeToNext`。
+- `00:32:06.848Z`：開啟該路段面板時 `hasEstimate=false`；同時間 `saved_estimate_validation` 為 `missing_estimate`。
+- 第二組亦重現相同順序：`00:33:00.981Z` auto route drive request、`00:33:01.774Z` 成功、`00:33:01.775Z` 建立 card-3 → card-4 estimate、`00:33:02.096Z` 被 sync merge 因 `travelModeToNext` 變動失效。
+- 手動路線流程則成功建立 drive estimate，並於 `00:32:14.016Z` 完成 `manual-save` 持久化；後續卡片 render 驗證為 `valid`。
+
+### 程式因果鏈與判斷
+
+- `src/components/ItineraryPage.tsx:2677-2697`：卡片保存時計算缺少估算的區段，呼叫 `requestTravelEstimate(..., mode, { source: "card-save-auto-route" })`；成功後同時寫入 `travelModeToNext: mode` 與 `travelToNext: estimate`。
+- `src/hooks/useTripWorkspace.ts:1080-1088`：當 `editBaseDaysData` 與最新本機 `daysData` 不同時，保存流程呼叫 `mergeItineraryDaysData(editBaseDaysData, saveDaysData, latestLocalDaysData)` 進行 rebase。
+- `src/services/itinerarySync.ts:150-158`：`mergeCardFields()` 將 `travelModeToNext` 納入 `hasDependencyChange` 判斷。
+- `src/services/itinerarySync.ts:193-210`：只要偵測到依賴變更，就刪除 `result.travelToNext`；目前沒有檢查被保留的 `travelToNext.mode` 是否與新 `travelModeToNext` 相符，也沒有區分這筆 estimate 是否剛由同一次保存流程重新計算。
+- **已確認的直接失效原因：** 本次自動規劃成功建立的 estimate，在保存 rebase merge 時因同筆卡片的 `travelModeToNext` 被判定為依賴變更而遭清除。故障點不是預設 drive 未觸發，也不是 Route Edge 查詢失敗；而是新 estimate 被同步合併的失效規則誤刪。兩組實機事件均符合此因果鏈。
+- **尚未由本次埋點直接記錄的細節：** rebase 被觸發的 `editBaseDaysData` 與 `latestLocalDaysData` 完整差異，以及 merge 三方對該 `travelModeToNext` 的 base/local/cloud 具體值；診斷事件只記錄變更欄位名稱，未輸出資料內容。這不影響確認「merge 因 travelModeToNext 變更而刪除剛建立 estimate」的直接原因，但修正時仍須用隔離測試重現完整三方輸入。
+
+### 狀態與下一步
+
+- 路段無限規劃閃跳：使用者本輪目視未再觀察到；本 session 未記錄無限重複請求。
+- 卡片保存後預設 drive 路徑未顯示：FAIL；直接失效原因已定位於 `mergeCardFields()` 的估算失效條件。
+- 本輪唯讀診斷已完成；使用者已於 2026-11-30 核准依 TDD 修正 `mergeCardFields()` 的 estimate invalidation 條件。
+- TDD RED：`scripts/verify-v31012-itinerary-sync.mjs` 新增同次卡片保存（mode=drive + estimate.mode=drive）經 rebase merge 必須保留 estimate 的回歸案例；以 Node 22.23.2 執行該 verifier，於斷言 `savedAutoRoute.daysData["1"][0].travelToNext` 時失敗，實際值 `undefined`，預期為完整 estimate。失敗符合欲修正的行為，不是環境或 fixture 錯誤。
+- Green：`src/services/itinerarySync.ts` 僅在合併結果中的 estimate mode 與合併後 `travelModeToNext` 不一致時，因交通模式變更清除估算；地點／位置／納入計算設定仍獨立觸發失效。
+- Regression：`node scripts/verify-v31012-itinerary-sync.mjs`、`node --experimental-strip-types --no-warnings scripts/verify-itinerary-travel.mjs`、`... verify-itinerary-order.mjs`、`... verify-v370-time-adjustment.mjs`、`... verify-travel-route.mjs`、`... test-p0-pending-autosync-idempotency.mjs` 全數 PASS。
+- TypeScript：`tsc -p tsconfig.app.json --noEmit` 與 `tsc -p tsconfig.node.json --noEmit` PASS。
+- ESLint：`eslint src/services/itinerarySync.ts scripts/verify-v31012-itinerary-sync.mjs --max-warnings 0` PASS。
+- 完整 `npm run build`：exit 0；Vite 8.0.16，1,944 modules transformed；PWA generateSW 64 entries／6,873.98 KiB；browser-security 與 weather-forecast-bundle postbuild verifier PASS。
+- Build 使用 production build 設定鎖定正式 Supabase project URL（未讀取 `.env.local`）；本次未執行 migration、Edge Function、正式 DB 寫入或部署。
+- 本次程式與回歸修改已完成本機驗證；未新增 UI 實機驗收。V3.11.12 DEBUG 候選保留所有 V3.11.11 診斷碼與入口，未移除診斷資料功能。
+- V3.11.12 候選範圍不含 Supabase migration、正式 DB 寫入、Edge Function／Secrets／Cron 部署；正式部署僅涉及 GitHub Pages。
+
+## 9. 未完成項目與下一步
+
+1. 以 Android PWA 新增卡片、編輯卡片各重演一次：確認預設 drive 路徑在保存後顯示，重載後仍保留。helper-level merge regression 已通過，但不取代完整 React／UI／持久化驗收。
+2. 保留 V3.11.11／V3.11.12 DEBUG 診斷入口，待使用者完成追蹤並交付所需 JSON 後，才依第 7 節完整移除診斷碼並另行發布清理版本。
