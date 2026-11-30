@@ -3648,12 +3648,14 @@ export const ItineraryPage = ({
                       statusMessage = "請稍後，系統將嘗試自動更新";
                     } else if (weather?.diagnostic_code === "WEATHER_REFRESH_COOLDOWN") {
                       statusMessage = "請稍後，系統將在 1 小時內嘗試自動更新";
-                    } else if (weather?.status === "long_range") {
+                    } else if (weather?.status === "long_range" && weather.forecast_date) {
                       const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: weather.timezone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
                       const part = (type: string) => dateParts.find((entry) => entry.type === type)?.value ?? "";
                       const destinationToday = part("year") + "-" + part("month") + "-" + part("day");
                       const daysAhead = Math.round((Date.parse(weather.forecast_date + "T00:00:00Z") - Date.parse(destinationToday + "T00:00:00Z")) / 86400000);
                       statusMessage = "目前尚未開放天氣預報，預計 " + Math.max(1, daysAhead - 11) + " 天後提供";
+                    } else if (weather?.status === "long_range") {
+                      statusMessage = "目前尚未開放天氣預報，請稍後再確認";
                     } else if (weather?.status === "ineligible") {
                       statusMessage = "預報已超過有效期限，系統已停止更新天氣資料";
                     } else if (weather?.status === "unavailable") {

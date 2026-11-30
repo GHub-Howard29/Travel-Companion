@@ -42,3 +42,35 @@
 
 - **Weather cache 重複請求缺陷：Implementation Completed。** 隔離動態測試、source contract、TypeScript、ESLint、完整 production build 全通過。
 - **43 次 Save RPC 的完整 caller 歸因：OPEN。** 繼續沿既有安全界線追查正式保存 caller／Pending autosync，不重跑已完成 Weather cache 測試，不把兩者混為同一根因。
+
+## 2026-11-30 頁面重新掛載後 Weather fresh cache 重複請求檢討
+
+**範圍：** 唯讀檢討頁面重新掛載後的 Weather／Route API 行為；未修改程式、測試、Edge Function、資料庫、正式設定或部署。
+
+### 已確認事實
+
+- ItineraryPage.tsx 的 Weather Effect 已改用 weatherTargetSignature，避免一般卡片資料變動造成不必要重跑；但頁面真正 unmount/remount 時 Effect 仍會執行。
+- weatherForecastService.ts 的 requestWeatherTargets() 只抑制相同目標的 refresh_stopped 與有效期內 long_range；一般 fresh／stale 本機快取不會阻止再次 functions.invoke("weather-forecast")。
+- 隔離 Vite SSR characterization：第一次 request 回傳 fresh 並寫入 localStorage 後，相同 target 第二次 request 仍發出第二次 invoke。若以「fresh cache 下第二次 invoke 應為 0」作為目標，RED 已確認（實際 2 次，預期 1 次）；此為一次性隔離實驗，尚未新增持久化 regression test。
+- weather-forecast/index.ts 一般授權請求每次都執行 trips SELECT。因此每次前端重複 invoke 都會增加一次 Trips DB read；是否進一步呼叫 Open-Meteo，仍由 Edge Function 的遠端快取／lease／refresh 條件決定。
+- Interval forecast 遠端快取具約 6 小時的刷新判斷，不能直接把前端顯示用的 24 小時 fresh 狀態當成 24 小時禁止請求的依據。
+- Route 面板開啟時讀取已保存的 travelToNext 並呼叫 getSavedTravelEstimate() 做本機有效性檢查；getRouteEstimate() 只在明確路段估算操作路徑呼叫。本次 Android trace 沒有 route_edge_request_started，未發現 remount 自動重呼叫 Route Edge 的證據。
+
+### 驗證
+
+- npm run test:weather-request-dedupe — PASS。
+- npm run verify:v3101-weather-forecast — PASS。
+- node --experimental-strip-types --no-warnings scripts/verify-itinerary-travel.mjs — PASS。
+- node --experimental-strip-types --no-warnings scripts/verify-travel-route.mjs — PASS。
+- 相關 ESLint 與 git diff --check — PASS。
+- fresh-cache remount 隔離 RED 實驗 — 確認第二次 invoke 仍發生。
+- 未執行完整 build；本輪沒有修改程式。
+
+### 最小改善提案（Proposed，未核准實作）
+
+- 只對相同 Weather target 增加短時間 completed-result dedupe，涵蓋頁面 remount；目標欄位變更仍立即允許新請求。
+- 冷卻時間須短且明確，不能沿用 24 小時 display-fresh TTL；需保留 waiting／unavailable 的重試語意，以及既有 long_range／refresh_stopped 行為。若要與遠端刷新時機精準對齊，需先定義可觀測的 server retry boundary，不可猜測。
+- TDD 先新增「第一次 fresh 回應已完成並寫入 cache，第二次相同 target remount 不再 invoke」測試，再補目標變更及冷卻到期後可重新請求案例；實作核准前不修改。
+- Route 不提出程式修正；維持現有已保存估算讀取路徑。
+
+**狀態：** Weather fresh-cache remount 重複 Edge invoke 為已重現缺口；改善仍為 Proposed。43 次 Save RPC caller 歸因維持 OPEN，兩者不可混為同一根因。

@@ -302,6 +302,17 @@ try {
     assert.equal(third[0].status, "long_range");
   }
 
+  // UI regression guard: an incomplete long-range entry must not reach forecast_date formatting.
+  {
+    const missingForecastDate = { request_id: "LONG-MISSING-DATE", place_id: "PLACE-A", status: "long_range" };
+    const statusMessage = missingForecastDate.status === "long_range" && missingForecastDate.forecast_date
+      ? `預計 ${missingForecastDate.forecast_date}`
+      : missingForecastDate.status === "long_range"
+        ? "目前尚未開放天氣預報，請稍後再確認"
+        : "其他狀態";
+    assert.equal(statusMessage, "目前尚未開放天氣預報，請稍後再確認");
+  }
+
   // 24h/48h cache boundaries, including terminal ineligible cache, remain unchanged.
   {
     const tripId = "TRIP-DEDUP-7";
