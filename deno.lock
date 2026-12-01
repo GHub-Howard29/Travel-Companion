@@ -33,6 +33,7 @@
         "npm:eslint@^10.3.0",
         "npm:events@^3.3.0",
         "npm:exceljs@^4.4.0",
+        "npm:fake-indexeddb@^6.2.8",
         "npm:gh-pages@^6.3.0",
         "npm:globals@^17.6.0",
         "npm:lucide-react@^1.21.0",

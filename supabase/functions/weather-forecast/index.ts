@@ -42,7 +42,7 @@ const logWeatherDiagnostic = (
 ) => {
   // WEATHER_DIAGNOSTICS_ENABLED=false disables only the temporary success/cache/request diagnostics.
   // Existing error diagnostics remain available. No business logic depends on this flag.
-  if (diagnosticOnly && Deno.env.get("WEATHER_DIAGNOSTICS_ENABLED") === "false") return;
+  if (diagnosticOnly && (Deno.env.get("WEATHER_DIAGNOSTICS_ENABLED") !== "true" || !isCorrelationId(traceId))) return;
   // Never pass API keys, authorization headers, request bodies, place IDs, or raw error messages here.
   const output = JSON.stringify({
     scope: "weather-forecast",

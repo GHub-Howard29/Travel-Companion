@@ -19,7 +19,8 @@ for (const key of [
 }
 
 assert.match(weatherService, /recordRouteDiagnosticEvent/);
-assert.match(weatherService, /const correlationId = createRouteDiagnosticTraceId\(\)/);
+assert.match(weatherService, /const diagnosticsActive = isRouteDiagnosticsActive\(\)/);
+assert.match(weatherService, /const correlationId = diagnosticsActive \? createRouteDiagnosticTraceId\(\) : null/);
 assert.match(weatherService, /correlation_id/);
 assert.match(weatherService, /recordRouteDiagnosticEvent\("weather_local_cache_reused"[\s\S]*?\{ traceId: correlationId \}\)/);
 assert.match(weatherService, /recordRouteDiagnosticEvent\("weather_local_cache_skipped"[\s\S]*?\{ traceId: correlationId \}\)/);

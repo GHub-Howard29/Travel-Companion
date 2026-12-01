@@ -594,6 +594,7 @@ const requestRoute = async (
     mode: string;
     departureTime?: string;
   },
+  diagnostic?: { correlationId: string; attemptIndex: number },
 ): Promise<Record<string, unknown> | null> => {
   const body: Record<string, unknown> = {
     origin: { placeId: input.origin.placeId },
@@ -605,20 +606,32 @@ const requestRoute = async (
   };
   if (input.mode === "transit" && input.departureTime) body.departureTime = input.departureTime;
 
-  const response = await fetch(GOOGLE_COMPUTE_ROUTES_URL, {
-    method: "POST",
-    signal: AbortSignal.timeout(20_000),
-    headers: {
-      "Content-Type": "application/json",
-      "X-Goog-Api-Key": apiKey,
-      "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.legs.steps.transitDetails.transitLine.vehicle.type",
-    },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) return null;
+  const startedAt = Date.now();
+  if (diagnostic) console.info(JSON.stringify({ event: "diagnostic_route_provider_attempt_started", schemaVersion: 2, domain: "route", correlationId: diagnostic.correlationId, attemptIndex: diagnostic.attemptIndex, mode: input.mode }));
+  let response: Response;
+  try {
+    response = await fetch(GOOGLE_COMPUTE_ROUTES_URL, {
+      method: "POST",
+      signal: AbortSignal.timeout(20_000),
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.legs.steps.transitDetails.transitLine.vehicle.type",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    if (diagnostic) console.info(JSON.stringify({ event: "diagnostic_route_provider_attempt_completed", schemaVersion: 2, domain: "route", correlationId: diagnostic.correlationId, attemptIndex: diagnostic.attemptIndex, mode: input.mode, errorCode: error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network", durationMs: Math.max(0, Date.now() - startedAt) }));
+    return null;
+  }
+  if (!response.ok) {
+    if (diagnostic) console.info(JSON.stringify({ event: "diagnostic_route_provider_attempt_completed", schemaVersion: 2, domain: "route", correlationId: diagnostic.correlationId, attemptIndex: diagnostic.attemptIndex, mode: input.mode, httpStatus: response.status, durationMs: Math.max(0, Date.now() - startedAt), resultPresent: false }));
+    return null;
+  }
   const payload = await response.json();
-  if (!isRecord(payload) || !Array.isArray(payload.routes) || !isRecord(payload.routes[0])) return null;
-  return payload.routes[0];
+  const route = isRecord(payload) && Array.isArray(payload.routes) && isRecord(payload.routes[0]) ? payload.routes[0] : null;
+  if (diagnostic) console.info(JSON.stringify({ event: "diagnostic_route_provider_attempt_completed", schemaVersion: 2, domain: "route", correlationId: diagnostic.correlationId, attemptIndex: diagnostic.attemptIndex, mode: input.mode, httpStatus: response.status, durationMs: Math.max(0, Date.now() - startedAt), resultPresent: Boolean(route) }));
+  return route;
 };
 
 Deno.serve(async (request) => {
@@ -627,6 +640,9 @@ Deno.serve(async (request) => {
 
   try {
     const body: unknown = await request.json();
+    const diagnosticCorrelationId = isRecord(body) && typeof body.diagnostic_correlation_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[4][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.diagnostic_correlation_id)
+      ? body.diagnostic_correlation_id
+      : null;
     if (!isRecord(body) || typeof body.tripId !== "string" ||
       body.tripId.trim().length < 1 || body.tripId.trim().length > 200) {
       return json({ error: "缺少旅程識別資訊。" }, 400);
@@ -634,6 +650,7 @@ Deno.serve(async (request) => {
 
     const clients = await getAuthorizedClients(request, body.tripId);
     if (!clients) return json({ error: "只有本行程管理者可以查詢地圖服務。" }, 403);
+    if (diagnosticCorrelationId) console.info(JSON.stringify({ event: "diagnostic_route_request_received", schemaVersion: 2, domain: "route", correlationId: diagnosticCorrelationId, action: typeof body.action === "string" && ["routeEstimate", "placeAutocomplete", "placePhotos", "commonsPhotoSearch", "commonsPhotoCategories", "commonsCategoryPhotos", "commonsPrecisionSearch"].includes(body.action) ? body.action : "unknown" }));
     if (body.action === "placeAutocomplete") {
       const apiKey = requiredEnv("GOOGLE_MAPS_API_KEY");
       if (typeof body.input !== "string" || body.input.trim().length < 2 || body.input.trim().length > 120) {
@@ -1092,6 +1109,9 @@ Deno.serve(async (request) => {
     }
 
     const mode = String(body.mode);
+    if (diagnosticCorrelationId) console.info(JSON.stringify({ event: "diagnostic_route_estimate_started", schemaVersion: 2, domain: "route", correlationId: diagnosticCorrelationId, mode }));
+    let providerAttemptIndex = 0;
+    const diagnosticContext = diagnosticCorrelationId ? { correlationId: diagnosticCorrelationId, nextAttempt: () => ++providerAttemptIndex } : null;
     const apiKey = requiredEnv("GOOGLE_MAPS_API_KEY");
     if (body.departureTime !== undefined && body.departureTime !== "" &&
       !isValidTime(body.departureTime)) {
@@ -1193,7 +1213,7 @@ Deno.serve(async (request) => {
         destination: body.destination,
         mode,
         departureTime: referenceDeparture ?? undefined,
-      });
+      }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, attemptIndex: diagnosticContext.nextAttempt() } : undefined);
       if (!route && mode === "transit") {
         daytimeFallback = true;
         referenceDeparture = getReferenceDeparture(tripDepartureDate, activeDay, departureTime, true);
@@ -1202,7 +1222,7 @@ Deno.serve(async (request) => {
           destination: body.destination,
           mode,
           departureTime: referenceDeparture ?? undefined,
-        });
+        }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, attemptIndex: diagnosticContext.nextAttempt() } : undefined);
       }
       if (!route) return json({ error: "目前查不到可用的路線結果。" }, 502);
 

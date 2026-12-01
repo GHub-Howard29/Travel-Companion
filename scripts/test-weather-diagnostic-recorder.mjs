@@ -46,7 +46,7 @@ const database = {
   },
   transaction: (name) => {
     const transaction = { objectStore: () => stores.get(name), oncomplete: null, onerror: null, onabort: null };
-    queueMicrotask(() => transaction.oncomplete?.());
+    setImmediate(() => transaction.oncomplete?.());
     return transaction;
   },
   close: () => undefined,
@@ -61,13 +61,6 @@ globalThis.indexedDB = {
     return request;
   },
 };
-storage.set("tc_route_debug_active_session", JSON.stringify({
-  sessionId: "weather-diagnostics-session",
-  startedAt: "2026-11-30T12:00:00.000Z",
-  status: "active",
-  eventCount: 0,
-  truncated: false,
-}));
 globalThis.localStorage = localStorage;
 globalThis.window = { addEventListener: () => undefined, localStorage, setTimeout: () => undefined };
 globalThis.document = {
@@ -89,6 +82,21 @@ try {
     logLevel: "error",
   });
   const diagnostics = await vite.ssrLoadModule("/src/utils/temporaryRouteDiagnostics.ts");
+  assert.equal(diagnostics.createRouteDiagnosticTraceId(), null, "Session 啟動前不得產生 correlation ID");
+  assert.equal(typeof diagnostics.startDiagnosticSession, "function", "必須提供明確的 Session 啟動命令");
+  assert.equal(typeof diagnostics.stopDiagnosticSession, "function", "必須提供明確的 Session 停止命令");
+  assert.equal(typeof diagnostics.exportRouteDiagnosticsSession, "function", "停止與匯出必須分離");
+  assert.equal(diagnostics.isRouteDiagnosticsActive(), false, "尚未啟動時不能允許領域診斷事件");
+  assert.equal((await diagnostics.getRouteDiagnosticsStatus()).eventCount, 0);
+  const started = await diagnostics.startDiagnosticSession();
+  assert.equal(started.active, true, "Session 只有在啟動事件成功持久化後才可視為啟動");
+  const startedEvent = events.find((event) => event.event === "diagnostic_session_started");
+  assert.ok(startedEvent, "啟動命令必須主動寫入 diagnostic_session_started");
+  assert.equal(startedEvent.domain, "diagnostics");
+  assert.equal(startedEvent.schemaVersion, 2);
+  assert.equal(startedEvent.sequence, 1);
+  assert.equal(startedEvent.sessionId, started.sessionId);
+  assert.equal((await diagnostics.getRouteDiagnosticsStatus()).persistedEventCount, 1);
   const traceId = diagnostics.createRouteDiagnosticTraceId();
   assert.match(traceId, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 
@@ -113,10 +121,18 @@ try {
   }, { traceId });
 
   const status = await diagnostics.getRouteDiagnosticsStatus();
-  assert.equal(status.eventCount, 1);
-  assert.equal(events.length, 1);
-  assert.equal(events[0].traceId, traceId);
-  assert.deepEqual(events[0].data, {
+  assert.equal(status.eventCount, 2);
+  assert.equal(status.attemptedEventCount, 2);
+  assert.equal(status.integrityStatus, "incomplete", "未明確支援的輸入欄位須反映在 integrity status");
+  assert.ok(status.rejectedFieldCount > 0);
+  assert.equal(events.length, 2);
+  const weatherRecord = events.find((event) => event.event === "weather_local_cache_skipped");
+  assert.ok(weatherRecord);
+  assert.equal(weatherRecord.correlationId, traceId);
+  assert.equal(weatherRecord.traceId, undefined);
+  assert.equal(weatherRecord.schemaVersion, 2);
+  assert.equal(weatherRecord.domain, "weather");
+  assert.deepEqual(weatherRecord.data, {
     triggerReason: "itinerary_weather_effect",
     cacheDecision: "invoke_required",
     cacheReason: "cache_missing",
@@ -127,14 +143,28 @@ try {
     retryAttempt: 0,
   });
 
-  const exportResult = await diagnostics.stopAndExportRouteDiagnostics();
-  assert.equal(exportResult.eventCount, 2);
-  assert.ok(exportedBlob, "the existing JSON export flow must create an export payload");
+  const downloadCountBeforeStop = exportedBlob ? 1 : 0;
+  const stopped = await diagnostics.stopDiagnosticSession();
+  assert.equal(stopped.active, false, "stopDiagnosticSession must deactivate the recorder");
+  assert.equal(exportedBlob ? 1 : 0, downloadCountBeforeStop, "stopping must not implicitly export");
+  assert.equal(diagnostics.createRouteDiagnosticTraceId(), null, "停止後不得再產生 correlation ID");
+  const stopRecord = events.find((event) => event.event === "diagnostic_session_stopped");
+  assert.ok(stopRecord, "stop command must persist a stop event");
+  assert.equal(stopRecord.domain, "diagnostics");
+  const exportResult = await diagnostics.exportRouteDiagnosticsSession();
+  assert.equal(exportResult.eventCount, 3);
+  assert.ok(exportedBlob, "the explicit export action must create an export payload");
   const exported = JSON.parse(await exportedBlob.text());
+  assert.equal(exported.schemaVersion, 2);
+  assert.equal(exported.integrity.integrityStatus, "incomplete");
+  assert.ok(exported.integrity.rejectedFieldCount > 0);
+  assert.equal(exported.integrity.attemptedEventCount, 3);
+  assert.equal(exported.integrity.persistedEventCount, 3);
+  assert.equal(exported.integrity.queueDrained, true);
   const weatherEvent = exported.events.find((event) => event.event === "weather_local_cache_skipped");
   assert.ok(weatherEvent, "the weather diagnostic event must be present in the exported JSON");
-  assert.equal(weatherEvent.traceId, traceId);
-  assert.deepEqual(weatherEvent.data, events[0].data);
+  assert.equal(weatherEvent.correlationId, traceId);
+  assert.deepEqual(weatherEvent.data, weatherRecord.data);
   const exportedText = JSON.stringify(exported);
   for (const forbidden of ["MUST_NOT_BE_STORED", "25.03", "121.56", "api.open-meteo.com", "Bearer"]) {
     assert.equal(exportedText.includes(forbidden), false, `export must not contain ${forbidden}`);

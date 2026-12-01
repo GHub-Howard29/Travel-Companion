@@ -3,6 +3,12 @@ import type { ItineraryItem } from "../types";
 import { getItineraryDayDate } from "../utils/itineraryDate";
 import {
   createRouteDiagnosticTraceId,
+  getRouteDiagnosticTripRef,
+  getRouteDiagnosticCardRef,
+  getRouteDiagnosticPlaceRef,
+  getRouteDiagnosticTargetRef,
+  isRouteDiagnosticsActive,
+  recordDiagnosticEvent,
   recordRouteDiagnosticEvent,
 } from "../utils/temporaryRouteDiagnostics";
 
@@ -334,6 +340,22 @@ const requestTripWeatherBatch = async (
       requestCount: batch.length,
       forecastType: forecastTypes.size === 1 ? [...forecastTypes][0] : "mixed",
     }, { traceId: correlationId });
+    if (correlationId) {
+      for (const [targetIndex, item] of batch.entries()) {
+        recordDiagnosticEvent({
+          domain: "weather",
+          event: "weather_target_dispatched",
+          refs: {
+            correlationId,
+            tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
+            cardRef: getRouteDiagnosticCardRef(item.card_id) ?? undefined,
+            placeRef: getRouteDiagnosticPlaceRef(item.place_id) ?? undefined,
+            targetRef: getRouteDiagnosticTargetRef(`${item.card_id}|${item.place_id}|${item.forecast_date}|${item.arrival_time ?? ""}|${item.departure_time ?? ""}`) ?? undefined,
+          },
+          data: { source: "weather-edge", batchIndex, batchCount, batchTargetIndex: targetIndex + 1, requestCount: batch.length, forecastType: !item.arrival_time && !item.departure_time ? "daily" : item.arrival_time === item.departure_time ? "interval" : "unknown" },
+        });
+      }
+    }
 
     let data: { results?: unknown; correlation_id?: unknown } | null = null;
     let error: { context?: unknown } | null;
@@ -429,7 +451,8 @@ export const requestTripWeather = (
 ): Promise<WeatherForecastItem[]> => {
   const items = getWeatherRequestItems(departureDate, daysData);
   if (!items.length) return Promise.resolve([]);
-  const correlationId = createRouteDiagnosticTraceId();
+  const diagnosticsActive = isRouteDiagnosticsActive();
+  const correlationId = diagnosticsActive ? createRouteDiagnosticTraceId() : null;
 
   const fingerprint = items.map((item) => getWeatherTargetRequestKey(tripId, item)).sort().join(";");
   const requestKey = `${tripId}|${departureDate}|${fingerprint}`;

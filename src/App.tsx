@@ -104,6 +104,14 @@ import {
   APP_SOURCE_CLIENT_ID,
 } from "./services/tripDataRevisionService";
 import { syncItineraryCoverOfflineCache } from "./services/itineraryCoverOfflineCache";
+import {
+  createRouteDiagnosticOperationRef,
+  getRouteDiagnosticTripRef,
+  isRouteDiagnosticsActive,
+  recordDiagnosticEvent,
+  resumeDiagnosticSession,
+  setCurrentDiagnosticOperationRef,
+} from "./utils/temporaryRouteDiagnostics";
 import { saveItineraryWithRevisionNotice } from "./utils/itinerarySaveGate";
 import {
   createTripFromExcel,
@@ -453,6 +461,10 @@ function ConfiguredApp({
     },
     [],
   );
+
+  useEffect(() => {
+    void resumeDiagnosticSession();
+  }, []);
 
   useEffect(() => {
     let timer = 0;
@@ -965,7 +977,21 @@ function ConfiguredApp({
   };
   const handleTripEditorSubmit = (input: TripEditorInput) => {
     const submit = (async () => {
-    if (logoutInProgressRef.current || !canEditTripMaster) return;
+    const operationRef = createRouteDiagnosticOperationRef();
+    setCurrentDiagnosticOperationRef(operationRef);
+    const diagnosticTripRef = getRouteDiagnosticTripRef(tripEditorMode === "edit" ? tripEditorTargetTripId : null);
+    const recordSubmitEvent = (event: string, data?: Record<string, unknown>) => {
+      if (operationRef && isRouteDiagnosticsActive()) recordDiagnosticEvent({
+        domain: "trip_editor", event,
+        refs: { operationRef, tripRef: diagnosticTripRef ?? undefined },
+        data: { source: "trip-editor", ...data },
+      });
+    };
+    recordSubmitEvent("trip_editor.submit_started", { stage: "submit" });
+    if (logoutInProgressRef.current || !canEditTripMaster) {
+      recordSubmitEvent("trip_editor.submit_blocked", { stage: "submit", reason: "permission_or_logout" });
+      return;
+    }
     const editingTripId = tripEditorMode === "edit" ? tripEditorTargetTripId : null;
     if (editingTripId) {
       if (!isOnline || !navigator.onLine || !tripEditorLeaseTripIdRef.current || tripEditorLeaseTripIdRef.current !== editingTripId || tripEditorLeaseStatus !== "ready") {
@@ -973,6 +999,7 @@ function ConfiguredApp({
         return;
       }
       try {
+        recordSubmitEvent("trip_editor.lease_verification_started", { stage: "lease" });
         const renewed = await renewItineraryCardEditLease(supabase, editingTripId, "__trip__");
         if (!renewed) throw new Error("Trip Lease is no longer owned by this client");
         const currentLeases = await listItineraryCardEditLeases(supabase, editingTripId);
@@ -980,7 +1007,9 @@ function ConfiguredApp({
         if (!currentLease || currentLease.ownerClientId !== ITINERARY_EDIT_CLIENT_ID || currentLease.ownerUserId !== userId) {
           throw new Error("Trip Lease owner changed before submit");
         }
+        recordSubmitEvent("trip_editor.lease_verification_completed", { stage: "lease", resultPresent: true });
       } catch (error) {
+        recordSubmitEvent("trip_editor.lease_verification_failed", { stage: "lease", errorCode: "unknown" });
         stopTripEditorLeaseHeartbeat();
         setTripEditorLeaseStatus("error");
         console.warn("Trip editor submit blocked by Lease verification", error);
@@ -988,12 +1017,15 @@ function ConfiguredApp({
         return;
       }
     }
+    recordSubmitEvent("trip_editor.remote_change_check_started", { stage: "cloud_snapshot" });
     if (await checkForRemoteTripChange()) {
+      recordSubmitEvent("trip_editor.submit_blocked", { stage: "cloud_snapshot", reason: "remote_change_detected" });
       if (editingTripId) await closeTripEditor();
       else setIsTripEditorOpen(false);
       return;
     }
     setIsLoading(true);
+    recordSubmitEvent("trip_editor.remote_change_check_completed", { stage: "cloud_snapshot", resultPresent: true });
     const canManageEditors = adminProfile?.role === "super_admin";
     const nextInput = canManageEditors
       ? input
@@ -1012,12 +1044,14 @@ function ConfiguredApp({
       if (tripEditorMode === "create") {
         await createTrip(nextInput, canManageEditors);
       } else {
-        await updateTrip(nextInput, canManageEditors);
+        await updateTrip(nextInput, canManageEditors, operationRef ?? undefined);
       }
+      recordSubmitEvent("trip_editor.submit_completed", { stage: "ui_outcome", resultPresent: true });
       if (editingTripId) await closeTripEditor();
       else setIsTripEditorOpen(false);
       setIsMenuOpen(false);
     } catch (error) {
+      recordSubmitEvent("trip_editor.submit_failed", { stage: "ui_outcome", errorCode: error instanceof TripVersionConflictError ? "conflict" : "unknown" });
       console.error("Trip save failed:", error);
       if (error instanceof DuplicateTripIdError) {
         alert("無法建立唯一的旅程識別碼，請重新開啟新增旅程後再試。");
@@ -1035,6 +1069,7 @@ function ConfiguredApp({
       setIsLoading(false);
     }
     })();
+    void submit.finally(() => setCurrentDiagnosticOperationRef(null));
     tripEditorSubmitPromiseRef.current = submit;
     const clearSubmitLock = () => {
       if (tripEditorSubmitPromiseRef.current === submit) {

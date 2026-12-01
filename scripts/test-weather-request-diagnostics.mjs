@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { createServer } from "vite";
+import { indexedDB, IDBKeyRange } from "fake-indexeddb";
 
 const originalWindow = globalThis.window;
 const originalLocalStorage = globalThis.localStorage;
+const originalIndexedDB = globalThis.indexedDB;
+const originalIDBKeyRange = globalThis.IDBKeyRange;
+globalThis.indexedDB = indexedDB;
+globalThis.IDBKeyRange = IDBKeyRange;
 const storage = new Map();
 const localStorage = {
   getItem: (key) => storage.get(key) ?? null,
@@ -11,10 +16,12 @@ const localStorage = {
 };
 storage.set("tc_route_debug_active_session", JSON.stringify({
   sessionId: "diagnostic-test-session",
+  schemaVersion: 2,
   status: "active",
   eventCount: 0,
   truncated: false,
 }));
+storage.set("tc_route_debug_last_session", "diagnostic-test-session");
 globalThis.localStorage = localStorage;
 globalThis.window = { addEventListener: () => undefined, localStorage };
 
@@ -24,8 +31,11 @@ try {
     configFile: "vite.config.ts",
     server: { middlewareMode: true },
     appType: "custom",
+    define: { "import.meta.env.SSR": "false" },
     logLevel: "error",
   });
+  const recorder = await vite.ssrLoadModule("/src/utils/temporaryRouteDiagnostics.ts");
+  await recorder.resumeDiagnosticSession();
   const weather = await vite.ssrLoadModule("/src/services/weatherForecastService.ts");
   let invocation;
   const supabase = {
@@ -73,6 +83,8 @@ try {
   );
   assert.equal(result[0].status, "fresh");
   assert.equal(invocation.body.trip_id, "TRIP-DIAGNOSTICS");
+  assert.equal((await recorder.getRouteDiagnosticsStatus()).active, true);
+
   console.log("Weather request correlation ID propagation test passed.");
 } finally {
   await vite?.close();
@@ -80,4 +92,8 @@ try {
   else globalThis.window = originalWindow;
   if (originalLocalStorage === undefined) delete globalThis.localStorage;
   else globalThis.localStorage = originalLocalStorage;
+  if (originalIndexedDB === undefined) delete globalThis.indexedDB;
+  else globalThis.indexedDB = originalIndexedDB;
+  if (originalIDBKeyRange === undefined) delete globalThis.IDBKeyRange;
+  else globalThis.IDBKeyRange = originalIDBKeyRange;
 }

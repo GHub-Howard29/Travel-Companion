@@ -13,14 +13,25 @@ const routeService = await read("src/services/travelRouteService.ts");
 
 assert.match(diagnostics, /indexedDB\.open/);
 assert.match(diagnostics, /MAX_EVENTS_PER_SESSION/);
+assert.match(diagnostics, /startDiagnosticSession/);
+assert.match(diagnostics, /stopDiagnosticSession/);
+assert.match(diagnostics, /diagnostic_session_started/);
 assert.match(diagnostics, /stopAndExportRouteDiagnostics/);
+assert.match(diagnostics, /exportRouteDiagnosticsSession/);
+assert.match(diagnostics, /schemaVersion: 2/);
+assert.match(diagnostics, /persistedEventCount/);
+assert.match(diagnostics, /rejectedFieldCount/);
 assert.match(diagnostics, /download/);
 assert.match(diagnostics, /SAFE_DIAGNOSTIC_KEYS/);
 assert.doesNotMatch(diagnostics, /supabase|fetch\s*\(/i);
 
 assert.match(versionModal, /BUG 診斷/);
 assert.match(versionModal, /開始追蹤/);
-assert.match(versionModal, /停止並匯出/);
+assert.match(versionModal, /停止追蹤/);
+assert.match(versionModal, /匯出 JSON/);
+assert.match(versionModal, /startDiagnosticSession\(/);
+assert.match(versionModal, /stopDiagnosticSession\(/);
+assert.match(versionModal, /exportRouteDiagnosticsSession\(/);
 assert.match(versionModal, /清除本機診斷資料/);
 
 assert.match(itineraryTravel, /saved_estimate_validation/);
@@ -37,6 +48,8 @@ assert.match(itineraryPage, /route_query_started/);
 assert.match(itineraryPage, /route_query_response_ignored/);
 assert.match(routeService, /route_edge_request_started/);
 assert.match(routeService, /route_edge_response_received/);
+assert.match(routeService, /isRouteDiagnosticsActive\(\)/);
+assert.match(routeService, /diagnostic_correlation_id: traceId/);
 assert.match(routeService, /cached/);
 
 console.log("Temporary route diagnostics contract verification passed.");

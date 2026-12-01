@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ITINERARY_EDIT_CLIENT_ID } from "./itineraryCardEditLeaseService.ts";
+import { getCurrentDiagnosticOperationRef, isRouteDiagnosticsActive, recordDiagnosticEvent } from "../utils/temporaryRouteDiagnostics.ts";
 
 export interface ItineraryCloudVersion {
   version: number;
@@ -27,6 +28,7 @@ export const readItineraryCloudVersion = async (
   if (!row || !Number.isSafeInteger(Number(row.version)) || Number(row.version) < 1) {
     throw new Error("可信每日行程版本讀取回應無效。");
   }
+  if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "trip_editor", event: "trip_editor.version_read", data: { version: Number(row.version), stage: "readback" }, refs: { operationRef: getCurrentDiagnosticOperationRef() ?? undefined } });
   return {
     version: Number(row.version),
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : "",
@@ -67,23 +69,35 @@ export const saveItineraryDaysDataCloud = async (
   tripId: string,
   expectedVersion: number,
   daysData: Record<string, unknown[]>,
+  diagnosticRefs?: { operationRef?: string; pendingRevisionId?: string },
 ): Promise<ItineraryCloudVersion> => {
+  const operationId = crypto.randomUUID();
   const { data, error } = await supabase.rpc("tc_save_itinerary_days", {
     p_trip_id: tripId,
     p_client_id: ITINERARY_EDIT_CLIENT_ID,
     p_expected_version: expectedVersion,
     p_days_data: daysData,
-    p_operation_id: crypto.randomUUID(),
+    p_operation_id: operationId,
   });
-  if (error) throw error;
+  const eventRefs = { ...(diagnosticRefs?.operationRef ? { operationRef: diagnosticRefs.operationRef } : {}), ...(diagnosticRefs?.pendingRevisionId ? { pendingRevisionId: diagnosticRefs.pendingRevisionId } : {}), rpcOperationId: operationId };
+  if (error) {
+    if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "trip_editor", event: "trip_editor.save_failed", data: { stage: "save", rpcCalled: true, errorCode: "unknown" }, refs: eventRefs });
+    throw error;
+  }
   const row = Array.isArray(data) ? data[0] : data;
   if (!row || typeof row.saved !== "boolean") {
+    if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "trip_editor", event: "trip_editor.save_failed", data: { stage: "save", rpcCalled: true, errorCode: "invalid_response" }, refs: eventRefs });
     throw new Error("每日行程 Save RPC 回應格式無效。");
   }
-  if (!row.saved) throw new ItineraryCloudVersionConflictError(Number(row.current_version));
+  if (!row.saved) {
+    if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "trip_editor", event: "trip_editor.save_conflict", data: { stage: "save", saved: false, currentVersion: Number(row.current_version) }, refs: eventRefs });
+    throw new ItineraryCloudVersionConflictError(Number(row.current_version));
+  }
   if (!Number.isSafeInteger(Number(row.current_version)) || Number(row.current_version) < 1) {
+    if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "trip_editor", event: "trip_editor.save_failed", data: { stage: "save", saved: true, errorCode: "invalid_response" }, refs: eventRefs });
     throw new Error("每日行程保存成功但版本回應無效。");
   }
+  if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "trip_editor", event: "trip_editor.save_completed", data: { stage: "save", saved: true, currentVersion: Number(row.current_version) }, refs: eventRefs });
   return {
     version: Number(row.current_version),
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : "",

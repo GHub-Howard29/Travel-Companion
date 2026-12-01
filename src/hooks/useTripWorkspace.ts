@@ -43,6 +43,7 @@ import {
 } from "../services/tripRepository";
 import { ROLE, type Role } from "../permissions/roles";
 import { startTripWorkspaceRecoveryLifecycle } from "../utils/tripWorkspaceRecoveryLifecycle";
+import { createDiagnosticRef, getRouteDiagnosticTripRef, isRouteDiagnosticsActive, recordDiagnosticEvent } from "../utils/temporaryRouteDiagnostics";
 import {
   readStoredTripRecords,
   readTripCacheState,
@@ -790,7 +791,18 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
   );
 
   const updateTrip = useCallback(
-    async (input: TripEditorInput, syncEditors = true) => {
+    async (input: TripEditorInput, syncEditors = true, diagnosticOperationRef?: string) => {
+      const diagnosticsActive = Boolean(diagnosticOperationRef && isRouteDiagnosticsActive());
+      const diagnosticTripRef = getRouteDiagnosticTripRef(selectedTripId);
+      let pendingRevisionId: string | null = null;
+      const recordTripEvent = (event: string, data: Record<string, unknown>, refs: { rpcOperationId?: string; pendingRevisionId?: string } = {}) => {
+        if (diagnosticsActive && isRouteDiagnosticsActive()) recordDiagnosticEvent({
+          domain: "trip_editor", event,
+          refs: { operationRef: diagnosticOperationRef, tripRef: diagnosticTripRef ?? undefined, pendingRevisionId: refs.pendingRevisionId ?? pendingRevisionId ?? undefined, rpcOperationId: refs.rpcOperationId },
+          data: { source: "trip-editor", ...data },
+        });
+      };
+      recordTripEvent("trip_editor.update_started", { stage: "cloud_snapshot" });
       if (!selectedTripId || !selectedTripMeta || !currentTrip) return;
       if (!canWriteSelectedTripNow()) throw new HistoricalTripLockedError();
 
@@ -810,6 +822,10 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
           selectedTripId, cloudSnapshot?.updatedAt ?? record.cloudUpdatedAt ?? null,
           cloudDaysData, desiredDaysData, currentPending, currentPending?.baseCloudVersion ?? null,
         );
+        if (diagnosticsActive && pending.revision) {
+          pendingRevisionId = createDiagnosticRef();
+          recordTripEvent("trip_editor.pending_created", { stage: "pending", pendingStatus: pending.status, localRevision: pending.revision }, { pendingRevisionId });
+        }
         saveTripRecord({ ...record, cloudUpdatedAt: cloudSnapshot?.updatedAt ?? record.cloudUpdatedAt });
         writeItinerarySyncState(pending);
         refreshItinerarySyncState(selectedTripId);
@@ -822,20 +838,26 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
           }
           try {
             const baseVersion = await readItineraryCloudVersion(supabase, selectedTripId);
+            recordTripEvent("trip_editor.base_version_read", { stage: "version", version: baseVersion.version });
             const metadataRecord = {
               ...record,
               detail: { ...record.detail, content: { ...record.detail.content, daysData: cloudDaysData } },
             };
+            recordTripEvent("trip_editor.metadata_update_started", { stage: "metadata", version: baseVersion.version });
             await saveTripRecordWithCloudSync(supabase, metadataRecord, expectedUpdatedAt, true);
+            recordTripEvent("trip_editor.metadata_update_completed", { stage: "metadata", resultPresent: true });
             const saveVersion = await readItineraryCloudVersion(supabase, selectedTripId);
             if (saveVersion.version !== baseVersion.version) throw new Error("非行程 metadata update 意外改變 itinerary version，已停止 Save。");
+            recordTripEvent("trip_editor.pre_save_version_verified", { stage: "version", version: saveVersion.version });
             let savedVersion;
             try {
-              savedVersion = await saveItineraryDaysDataCloud(supabase, selectedTripId, baseVersion.version, desiredDaysData);
+              savedVersion = await saveItineraryDaysDataCloud(supabase, selectedTripId, baseVersion.version, desiredDaysData, { operationRef: diagnosticOperationRef, pendingRevisionId: pendingRevisionId ?? undefined });
             } catch (saveError) {
               const readbackVersion = await readItineraryCloudVersion(supabase, selectedTripId);
               const readback = await getCloudTripRecord(supabase, selectedTripId);
-              if (readback && readbackVersion.version > baseVersion.version && sameItineraryDaysData(readback.detail.content.daysData, desiredDaysData)) savedVersion = readbackVersion;
+              const readbackMatched = Boolean(readback && readbackVersion.version > baseVersion.version && sameItineraryDaysData(readback.detail.content.daysData, desiredDaysData));
+              recordTripEvent("trip_editor.readback_completed", { stage: "readback", readbackMatched, versionAdvanced: readbackVersion.version > baseVersion.version, version: readbackVersion.version }, { pendingRevisionId: pendingRevisionId ?? undefined });
+              if (readbackMatched) savedVersion = readbackVersion;
               else throw saveError;
             }
             finalRecord = { ...record, cloudUpdatedAt: savedVersion.updatedAt, updatedAt: savedVersion.updatedAt };
@@ -843,6 +865,9 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
             const latestPending = readItinerarySyncState(selectedTripId);
             if (latestPending?.revision === pending.revision) {
               writeItinerarySyncState(createSyncedItineraryState(selectedTripId, savedVersion.updatedAt, desiredDaysData, savedVersion.version));
+              recordTripEvent("trip_editor.pending_synced", { stage: "pending", pendingStatus: "synced", localRevision: pending.revision, currentVersion: savedVersion.version }, { pendingRevisionId: pendingRevisionId ?? undefined });
+            } else {
+              recordTripEvent("trip_editor.pending_revision_changed", { stage: "pending", pendingStatus: latestPending?.status ?? "unknown", localRevision: latestPending?.revision ?? 0, currentVersion: savedVersion.version }, { pendingRevisionId: pendingRevisionId ?? undefined });
             }
             refreshItinerarySyncState(selectedTripId);
           } finally {

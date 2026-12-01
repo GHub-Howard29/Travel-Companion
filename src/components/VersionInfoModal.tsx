@@ -10,9 +10,11 @@ import { ArrowLeft, Bug, Copy, Download, History, Play, Square, Trash2, X } from
 import { VERSION_HISTORY } from "../config/versionHistory";
 import {
   clearRouteDiagnosticsData,
+  exportRouteDiagnosticsSession,
   getRouteDiagnosticsStatus,
-  startRouteDiagnosticsSession,
-  stopAndExportRouteDiagnostics,
+  resumeDiagnosticSession,
+  startDiagnosticSession,
+  stopDiagnosticSession,
 } from "../utils/temporaryRouteDiagnostics";
 
 type VersionInfoModalProps = {
@@ -33,6 +35,12 @@ type DiagnosticsStatus = {
   startedAt: string | null;
   eventCount: number;
   truncated: boolean;
+  attemptedEventCount?: number;
+  persistedEventCount?: number;
+  writeFailedCount?: number;
+  rejectedFieldCount?: number;
+  droppedEventCount?: number;
+  integrityStatus?: string;
 };
 
 export function VersionInfoModal({
@@ -55,7 +63,7 @@ export function VersionInfoModal({
   useEffect(() => {
     if (!isOpen || !canUseDiagnostics) return;
     let isCurrent = true;
-    void getRouteDiagnosticsStatus().then((status) => {
+    void resumeDiagnosticSession().then(() => getRouteDiagnosticsStatus()).then((status) => {
       if (isCurrent) setDiagnosticsStatus(status);
     });
     return () => {
@@ -72,21 +80,39 @@ export function VersionInfoModal({
     setDiagnosticsBusy(true);
     setDiagnosticsMessage(null);
     try {
-      await startRouteDiagnosticsSession();
+      const status = await startDiagnosticSession();
+      if (!status.active || status.eventCount < 1 || status.integrityStatus === "write_failed" || status.integrityStatus === "storage_unavailable") {
+        throw new Error("診斷啟動記錄尚未成功持久化，追蹤維持關閉。");
+      }
       await refreshDiagnosticsStatus();
-      setDiagnosticsMessage("已開始本機追蹤。請返回行程畫面重現問題。");
+      setDiagnosticsMessage("已開始本機追蹤，且啟動事件已保存。請返回行程畫面重現問題。");
     } catch (error) {
+      await refreshDiagnosticsStatus().catch(() => undefined);
       setDiagnosticsMessage(error instanceof Error ? error.message : "無法啟動診斷。");
     } finally {
       setDiagnosticsBusy(false);
     }
   };
 
-  const handleStopAndExportDiagnostics = async () => {
+  const handleStopDiagnostics = async () => {
     setDiagnosticsBusy(true);
     setDiagnosticsMessage(null);
     try {
-      const result = await stopAndExportRouteDiagnostics();
+      const status = await stopDiagnosticSession();
+      await refreshDiagnosticsStatus();
+      setDiagnosticsMessage(`已停止追蹤，保存 ${status.persistedEventCount ?? status.eventCount} 筆事件；請另行匯出。`);
+    } catch (error) {
+      setDiagnosticsMessage(error instanceof Error ? error.message : "無法停止診斷。");
+    } finally {
+      setDiagnosticsBusy(false);
+    }
+  };
+
+  const handleExportDiagnostics = async () => {
+    setDiagnosticsBusy(true);
+    setDiagnosticsMessage(null);
+    try {
+      const result = await exportRouteDiagnosticsSession();
       await refreshDiagnosticsStatus();
       setDiagnosticsMessage(`已匯出 ${result.eventCount} 筆事件：${result.fileName}`);
     } catch (error) {
@@ -238,7 +264,7 @@ export function VersionInfoModal({
                     <h3 className="text-sm font-bold text-amber-900">BUG 診斷</h3>
                   </div>
                   <p className="mt-2 text-xs leading-relaxed text-amber-900/80">
-                    診斷資料只儲存在此裝置，不會上傳。開始後照常重現問題，再停止並匯出 JSON 交給 Agent。
+                    診斷資料只儲存在此裝置，不會上傳。開始後照常重現問題，停止追蹤後再另行匯出 JSON 交給 Agent。
                   </p>
                   {diagnosticsStatus && (
                     <p className="mt-2 text-xs text-slate-600">
@@ -255,20 +281,20 @@ export function VersionInfoModal({
                     <button
                       type="button"
                       disabled={diagnosticsBusy}
-                      onClick={() => void handleStopAndExportDiagnostics()}
+                      onClick={() => void handleStopDiagnostics()}
                       className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
                     >
-                      <Square size={15} /> 停止並匯出
+                      <Square size={15} /> 停止追蹤
                     </button>
                   ) : diagnosticsStatus.sessionId ? (
                     <div className="mt-3 flex gap-2">
                       <button
                         type="button"
                         disabled={diagnosticsBusy}
-                        onClick={() => void handleStopAndExportDiagnostics()}
+                        onClick={() => void handleExportDiagnostics()}
                         className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
                       >
-                        <Download size={14} /> 重新匯出
+                        <Download size={14} /> 匯出 JSON
                       </button>
                       <button
                         type="button"

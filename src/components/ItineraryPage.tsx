@@ -112,6 +112,11 @@ import { disableWeatherForMatchingTargets } from "../services/itinerarySync";
 import {
   createRouteDiagnosticTraceId,
   getRouteDiagnosticCardRef,
+  getRouteDiagnosticPlaceRef,
+  getRouteDiagnosticTargetRef,
+  getRouteDiagnosticTripRef,
+  isRouteDiagnosticsActive,
+  recordDiagnosticEvent,
   recordRouteDiagnosticEvent,
 } from "../utils/temporaryRouteDiagnostics";
 import { getItineraryCoverPaths } from "../utils/itineraryCoverPhoto";
@@ -887,11 +892,19 @@ export const ItineraryPage = ({
 
   useEffect(() => {
     const daysData = weatherDaysDataRef.current;
+    const weatherEffectRef = createRouteDiagnosticTraceId();
+    const tripDiagnosticRef = getRouteDiagnosticTripRef(trip.id);
     const enabledCards = Object.entries(daysData).flatMap(([dayKey, cards]) => {
       const dayNumber = Number(dayKey);
       const forecastDate = getItineraryDayDate(trip.departureDate, dayNumber);
       return forecastDate ? cards.filter((card) => card.showWeather === true && card.id && card.place?.placeId)
         .map((card) => ({ card, forecastDate })) : [];
+    });
+    if (isRouteDiagnosticsActive()) recordDiagnosticEvent({
+      domain: "weather",
+      event: "weather_effect_setup",
+      refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined },
+      data: { source: "weather-effect", requestCount: enabledCards.length, hasWeather: enabledCards.length > 0, online: isOnline },
     });
     if (!enabledCards.length) {
       setWeatherByCardId({});
@@ -910,14 +923,18 @@ export const ItineraryPage = ({
         ? [[card.id!, item]] : [];
     }));
     if (!isOnline) {
-      setWeatherByCardId(Object.fromEntries(enabledCards.map(({ card }) => {
+      const offlineState = Object.fromEntries(enabledCards.map(({ card }) => {
         const item = cachedForCurrentDates[card.id!];
         if (item?.weather && item.fetched_at) return [card.id!, { ...item, message: "網路離線中，目前顯示的是歷史資料" }];
         return [card.id!, { ...waiting[card.id!], status: "unavailable" as const, message: "網路離線中，恢復網路後將嘗試自動更新" }];
-      })));
+      }));
+      setWeatherByCardId(offlineState);
+      if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "weather", event: "weather_state_write", refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined }, data: { source: "weather-effect", requestStatus: "unavailable", cacheDecision: "skipped", stateCommitted: true, online: false, resultCount: Object.keys(offlineState).length } });
       return;
     }
-    setWeatherByCardId(Object.fromEntries(enabledCards.map(({ card }) => [card.id!, cachedForCurrentDates[card.id!] ?? waiting[card.id!]])));
+    const initialWeatherState = Object.fromEntries(enabledCards.map(({ card }) => [card.id!, cachedForCurrentDates[card.id!] ?? waiting[card.id!]]));
+    setWeatherByCardId(initialWeatherState);
+    if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "weather", event: "weather_state_write", refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined }, data: { source: "weather-effect", requestStatus: "pending", cacheDecision: Object.keys(cachedForCurrentDates).length === enabledCards.length ? "reused_fresh" : "invoke_required", stateCommitted: true, online: true, resultCount: Object.keys(initialWeatherState).length } });
     let cancelled = false;
     void requestTripWeather(supabase, trip.id, trip.departureDate, daysData)
       .then(async (results) => {
@@ -933,6 +950,20 @@ export const ItineraryPage = ({
         }
         const storedResults = storeWeatherForecastResults(trip.id, results);
         setWeatherByCardId(storedResults);
+        if (isRouteDiagnosticsActive()) {
+          for (const result of results) {
+            const targetCardRef = getRouteDiagnosticCardRef(result.request_id);
+            const targetPlaceRef = getRouteDiagnosticPlaceRef(result.place_id);
+            const targetStatus = result.status === "fresh" || result.status === "stale" ? "success" : result.status === "unavailable" ? "unavailable" : result.status === "waiting" ? "pending" : result.status === "ineligible" || result.status === "long_range" ? "skipped" : "unknown";
+            recordDiagnosticEvent({
+              domain: "weather",
+              event: "weather_target_result_received",
+              refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined, cardRef: targetCardRef ?? undefined, placeRef: targetPlaceRef ?? undefined, targetRef: getRouteDiagnosticTargetRef(`${result.request_id}|${result.place_id}|${result.forecast_date}|${result.arrival_time ?? ""}|${result.departure_time ?? result.arrival_time ?? ""}`) ?? undefined, correlationId: result.trace_id && /^[0-9a-f-]{36}$/i.test(result.trace_id) ? result.trace_id : undefined },
+              dedupeKey: `weather-target-result:${weatherEffectRef}:${targetCardRef}:${targetPlaceRef}`,
+              data: { source: "weather-effect", requestStatus: targetStatus, forecastType: result.forecast_type ?? (result.arrival_time === result.departure_time ? "interval" : "daily"), cacheDecision: result.status === "fresh" ? "reused_fresh" : result.status === "stale" ? "reused_stale" : result.status === "ineligible" ? "skipped" : "invoke_required", resultPresent: Boolean(result.weather), stateCommitted: true },
+            });
+          }
+        }
         if (!hasEditPermission || !navigator.onLine) return;
 
         // Only disable cards after the server confirms ineligibility and no usable weather remains.
@@ -969,7 +1000,10 @@ export const ItineraryPage = ({
           message: cachedForCurrentDates[card.id!]?.weather ? "更新失敗，顯示上次資料" : "暫時無法取得天氣",
         }])));
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "weather", event: "weather_effect_cleanup", refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined }, data: { source: "weather-effect", cancelled: true, reason: "target_signature_changed" } });
+    };
   }, [hasEditPermission, isOnline, supabase, trip.departureDate, trip.id, weatherTargetSignature]);
 
   const currentDayEvents = trip.content.daysData[String(activeDay)] || [];
@@ -3634,6 +3668,13 @@ export const ItineraryPage = ({
                       storedWeather.forecast_date === activeDayDate ? storedWeather : undefined;
                     const forecast = weather?.weather;
                     const description = getWeatherDescription(forecast?.weather_code);
+                    if (isRouteDiagnosticsActive() && weather) recordDiagnosticEvent({
+                      domain: "weather",
+                      event: "weather_ui_render_consumed",
+                      refs: { cardRef: getRouteDiagnosticCardRef(event.id) ?? undefined, placeRef: getRouteDiagnosticPlaceRef(event.place?.placeId) ?? undefined, tripRef: getRouteDiagnosticTripRef(trip.id) ?? undefined },
+                      dedupeKey: `weather-ui-render:${trip.id}:${event.id}:${activeDayDate}`,
+              data: { source: "weather-effect", requestStatus: weather.status === "fresh" || weather.status === "stale" ? "success" : weather.status === "unavailable" ? "unavailable" : weather.status === "waiting" ? "pending" : weather.status === "ineligible" || weather.status === "long_range" ? "skipped" : "unknown", resultPresent: Boolean(forecast), visible: true, hasWeather: true },
+                    });
                     const reminders = getWeatherReminders(forecast);
                     const isLongRangeForecastWithWeather = Boolean(
                       forecast && weather && isLongRangeForecast(weather.forecast_date, weather.timezone),

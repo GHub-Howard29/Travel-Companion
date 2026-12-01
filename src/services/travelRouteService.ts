@@ -4,7 +4,7 @@ import type {
   TransitVehicle,
   TravelMode,
 } from "../types";
-import { createRouteDiagnosticTraceId, recordRouteDiagnosticEvent } from "../utils/temporaryRouteDiagnostics.ts";
+import { createRouteDiagnosticTraceId, isRouteDiagnosticsActive, recordRouteDiagnosticEvent } from "../utils/temporaryRouteDiagnostics.ts";
 
 interface FunctionErrorBody {
   error?: string;
@@ -215,7 +215,8 @@ export const getRouteEstimate = async (
   },
   diagnostics?: { traceId?: string | null; source?: string },
 ): Promise<RouteEstimateResult> => {
-  const traceId = diagnostics?.traceId ?? createRouteDiagnosticTraceId();
+  const diagnosticsActive = isRouteDiagnosticsActive();
+  const traceId = diagnosticsActive ? (diagnostics?.traceId ?? createRouteDiagnosticTraceId()) : null;
   const startedAt = Date.now();
   const source = diagnostics?.source ?? "unspecified";
   recordRouteDiagnosticEvent("route_edge_request_started", {
@@ -228,6 +229,7 @@ export const getRouteEstimate = async (
     const result = await invokeTravelRoute<RouteEstimateResult>(supabase, {
       action: "routeEstimate",
       ...input,
+      ...(traceId ? { diagnostic_correlation_id: traceId } : {}),
     });
     recordRouteDiagnosticEvent("route_edge_response_received", {
       source,
