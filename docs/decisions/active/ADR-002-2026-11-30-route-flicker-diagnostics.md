@@ -335,25 +335,43 @@
 
 **目前狀態：** 本節建立 Trip Editor 增加天數首次保存失敗的獨立追蹤線；兩次重複現象已由使用者確認，但失敗階段與根因尚未確認。既有「卡片修改地點後 Route estimate 被 merge 清除」調查仍獨立維持前述狀態；本文件同時保留兩條與目前 route diagnostics／ADR-002 有關的調查紀錄。
 
-## 14. 集中調查主線總覽與跨對話入口（2026-12-01 更新）
+## 14. 四條主線調查文件總覽與跨對話入口（2026-12-01 更新）
 
-**本節是 `weather-map-workspace-investigation` 的 Repository 權威導航。** 本次定案的三條調查主線整合既有 Weather／Route／Workspace 歷史證據與未解問題；它們不是新增的平行工作。Trip Editor 增加天數首次保存失敗是額外獨立問題，保留專項追蹤，但不列入本次三條主線。跨對話恢復先讀 `docs/decisions/README.md`，再讀本節及指定證據主檔。
+**本節保留為四條主線的問題定義及既有證據導航。** 四條主線的流水號文件、分片順序與執行狀態，以 `docs/decisions/README.md` 的調查文件索引為唯一入口；本節不另行維護完成編號，避免雙重權威。
 
-| 主線 | 目前狀態 | 權威紀錄／證據位置 | 尚未完成事項／下一步 |
+### 調查依賴與證據分工（2026-12-01 補充）
+
+| 工作 | 可獨立開始 | 必須等待／配合 | 唯一證據責任 |
 |---|---|---|---|
-| **1. Weather：新增卡片儲存後天氣未立即顯示，切換旅程再返回才正常。** | **ACTIVE；完整因果鏈未確認。** 既有 Weather effect／writeback／Pending、cache 與 2026-12-01 trace 證據可互相引證，但 cache miss／Edge invoke 本身不代表 UI 已更新或顯示成功。 | 本文件 §8、§11 所載 Weather／Pending／effect 歷史分析；[BUG039 文件 117](../../117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)僅作 fresh-cache remount 對照證據，不是本主線的同一故障。 | 以同一張新卡為追蹤單位，連接保存與 rebase、前端 state 寫入／讀取、Effect setup／cleanup／取消、每個 target 的 Edge request／response、LocalStorage／DB cache 寫入與讀回，及切換 Trip 前後 UI state。逐段判定首次缺失發生在哪一層；先盤點 V3.11.14 現有 trace／Edge log 是否涵蓋，缺口才提出最小補證。 |
-| **2. Map：路段估算讀取、有效性判斷、重新規劃觸發、保存與重載持久化；背景呼叫是否異常。** | **ACTIVE；使用者已確認畫面不再出現反覆「規劃中／完成」閃跳。** 目前不再把可見閃跳當成現行故障，也不以重複 render validation 推定異常。3.11.14 操作紀錄是本輪主要新證據；須以事件與 Edge log 判定是否有背景重複估算／API 呼叫或其持久化異常。 | 本文件 §8、§11、§12 的舊事件與修正沿革；本次 V3.11.14 前端 route-debug JSON 及相同操作時間窗的 `travel-route` Edge Function 結構化紀錄（應以 session／trace／時間關聯，不能把單邊記錄當完整因果鏈）；[ADR-006](ADR-006-card-location-change-route-reestimate.md)僅是地點變更後相鄰路段重估的產品行為決策，獨立於背景呼叫異常歸因。 | 先分析已提供的 V3.11.14 前端紀錄並對照 Edge logs：每筆估算的觸發來源、target、cache hit／miss、request／response、重試、同 target 重複呼叫、估算有效性變化、保存寫入與重載讀回。使用者已回報畫面正常，不重做單純目視閃跳驗證；不重跑已 PASS 的新增卡片與刪除中間卡片案例。只有新紀錄再次顯示 estimate 被 merge 清除時，才針對該次三方 rebase 輸入追因。 |
-| **3. Workspace API 讀取：Trips、Participant Map RPC、Other Info，以及 Weather／Route 呼叫的讀取放大與重複 hydration。** | **ACTIVE（API 讀取觸發鏈追查）。** V3.11.8 `loadChecklistCopySources` N×N full-list hydration 與正式請求量吻合是既有已確認證據；44 輪 effect 的 state update 觸發入口仍未定位。這不等於已證明 PostgreSQL connection pool 耗盡。 | 本文件 §8、§11 的 Workspace／Other Info／Route caller 歷史紀錄；[文件 116](../../116_卡片編輯故障根因與旅程級編輯契約調查紀錄.md)的正式 Gateway／Realtime／PostgREST 證據；V3.11.14 前端診斷與對應 Edge Function logs。 | 以 V3.11.14 為目前版本基準，分別追查 Trips full-list、Participant Map RPC、Other Info、Weather Edge、Route Edge 的觸發入口及頻率；辨識 effect dependency／state update 是否造成重複 hydration，確認每次 API 呼叫是否必要、是否只是 LocalStorage cache 命中、是否仍重新要求 API。對比前端事件、Gateway／Edge log 時須用可用 correlation／時間窗，不能把 API request、RPC 次數與 PostgreSQL connection 數混為一談。 |
+| W-01 Weather 領域因果鏈 | 是 | 不等待 M／S／T；S 的 Weather 交叉分析須引用 W-01 | Weather trace、weather-forecast Edge、target／cache／UI 因果 |
+| M-01 Map 領域因果鏈 | 是 | 不等待 W／S／T；S 的 Route 交叉分析須引用 M-01 | route-debug、travel-route Edge、estimate／provider／保存讀回因果 |
+| S-01 Workspace caller／hydration | 是，可先做 Workspace caller 盤點 | 涉及 Weather／Route 交叉歸因時，等待 W-01／M-01 PASS；只引用結果 | Workspace caller、Trips／Participant Map／Other Info、共用 Effect 與 hydration |
+| S-02 Workspace request 頻率矩陣 | S-01 PASS 後 | Weather／Route 欄位須引用 W-01／M-01；Trips／Participant Map／Other Info 可獨立整理 | Gateway／PostgREST 聚合統計與 Workspace request matrix |
+| S-03 Workspace cache／Effect | S-02 PASS 後 | 只分析 Workspace cache／Effect；W／M cache 細節不可重查 | Workspace cache hit 與 hydration 行為 |
+| S-04 Workspace 最終結論 | S-03 PASS 後 | 跨線矩陣只需 W-01／M-01，不需等待 W-02／W-03 或 M-02／M-03 | Workspace 結論及跨線關聯 |
+| T-01 Trip Editor 保存流程 | 是 | 不等待 W／M／S，不使用 Route／Weather trace | Trip Editor 專屬 submit／Lease／CAS／Save RPC／readback |
+| W-02／W-03、M-02／M-03、T-02／T-03 | 各自依前序文件 PASS | 僅處理其前序文件的明確缺口及最終整合 | 不重查已 PASS 的前序證據 |
 
-### 額外獨立問題（不屬於上述三條定案主線）
+**避免重複調查的固定規則：**
+- 同一原始 trace／log 僅由上表指定的主線建立一次完整時間線、查詢條件與統計；其他主線引用其產物，不重新匯出或重新計數。
+- W 與 M 不必等待 S；S 也不必等待 W-03／M-03 才能整理 Workspace 本身。只有跨線欄位依賴 W-01／M-01 的領域結果。
+- T 與其他三線無需互等，僅可引用 ADR-001 已定案的共用 Lease／Save 契約，不以其他線的 request 統計代替 T 的操作證據。
+- 若某項證據在既有文件已完成，先引用原始紀錄位置；只有資料版本、操作、環境或問題條件不同且影響結論時，才允許新增一次針對性驗證。
 
-- **Trip Editor 增加天數後第一次保存失敗：ACTIVE，獨立追蹤於 §13。** 兩次使用者確認的操作順序與 V3.11.14 route-debug trace 缺口均保留；不得為了三主線整理而刪除或併入 Weather／Map／Workspace。
-- **BUG039 Weather fresh-cache remount：** 繼續由文件 117 獨立追蹤；只在比較快取命中、重新 invoke、Lease 與 reload/remount 行為時交叉引用，不與 Weather 新卡顯示問題合併成同一故障。
+| 主線 | 問題定義 | 既有權威紀錄／邊界 |
+|---|---|---|
+| **W — Weather** | 新增卡片儲存後天氣未立即顯示，切換旅程再返回才正常。以同一張卡追保存／rebase、state、Effect lifecycle、逐 target Edge、LocalStorage／DB cache 與 Trip 切換前後 UI。 | 本文件 §8、§11；[BUG039 文件 117](../../117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)只作 fresh-cache remount 對照，不併案。 |
+| **M — Map** | 追查 estimate 讀取、有效性、重新規劃觸發、背景請求、Edge/cache/provider 分層及保存／重載持久化。畫面反覆「規劃中／完成」閃跳已由使用者確認目前未再出現，不作現行故障。 | 本文件 §8、§11、§12；V3.11.14 route-debug JSON 與同操作時間窗 travel-route Edge logs；[ADR-006](ADR-006-card-location-change-route-reestimate.md)只規範地點變更後相鄰路段重估行為。 |
+| **S — Workspace** | 追查 Trips full-list、Participant Map RPC、Other Info、Weather／Route 呼叫讀取放大及重複 hydration。V3.11.8 `loadChecklistCopySources` N×N 已確認；44 輪 Effect state update 觸發入口仍待定位。 | 本文件 §8、§11；[文件 116](../../116_卡片編輯故障根因與旅程級編輯契約調查紀錄.md)保存正式 Gateway／Realtime／PostgREST 歷史證據。API request、RPC、DB query、PostgreSQL connection 必須分開判讀。 |
+| **T — Trip Editor** | 增加旅程天數後首次儲存失敗；不改目標再次儲存成功；減少天數儲存成功。須定位實際失敗階段。 | 本文件 §13。不得把 Route trace 當 Trip Editor 階段證據。 |
 
-### 共通限制與維護規則
+### 四線共通限制
 
-- 三條定案主線可以互相引證共同的 Workspace hydration、Effect lifecycle、cache 與 Edge request 證據；但每條仍須以自身症狀及驗收結果判定，不得以另一條的 PASS／FAIL 代替。
-- Map 的畫面閃跳已由使用者回報目前未再出現；後續焦點是 3.11.14 診斷紀錄與 Edge Function 紀錄中的背景請求行為、觸發與持久化，不再把「規劃中」視覺狀態當作待修故障。
-- 文件 116 保存既有正式 Gateway／Realtime／PostgREST 歷史證據，不是本次三線的即時階段日誌；文件 117 僅為 BUG039 專項證據。
-- `docs/decisions/README.md` 必須保留本節單一集中入口；主線狀態或下一步變更時同步更新本節與 README。專項證據保留於既有權威文件，不複製整份分析。
-- 本次三條主線及 §13 Trip Editor 目前均為唯讀調查；不因文件定案或下一步描述而授權修改程式、測試、DB、Secrets、部署或 Git。
+- 四條主線各自判定，不得以其他主線的 PASS／FAIL 代替。
+- 不重查 2026-11-28 的 43 次 Save RPC；不重跑 T0–T8；不重試已遭權限拒絕的 Supabase query_logs。
+- Map 不重做已 PASS 的新增卡片與刪除中間卡片案例；只有新證據再次顯示 estimate 被 merge 清除時，才追該次 rebase 三方輸入。
+- Workspace 不得把 API request、RPC 次數推論成 PostgreSQL connection pool 耗盡。
+- BUG039 fresh-cache remount 繼續由文件 117 獨立追蹤，只能交叉引用機制，不得合併成 Weather 新卡顯示問題。
+- 每一份流水號調查文件預先定義完整分片、執行順序、證據要求及 PASS 條件；本主線文件組建立完成後，不因調查中出現一般相關線索就擴張分片。若遇真正改變範圍的新事實，先記錄為 BLOCKED／範圍衝突，另行取得核准後才可修訂計畫。
+- 每次調查停下前，必須先更新當前流水號文件；每次文件更新後立即回報更新文件編號及變更內容。
+- 本次文件建立與後續調查均不授權修改程式、測試、DB、Secrets、Edge Function、部署或 Git。
