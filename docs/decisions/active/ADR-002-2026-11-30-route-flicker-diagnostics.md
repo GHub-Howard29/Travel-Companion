@@ -291,4 +291,69 @@
 - **尚未確認的部分：** JSON 有 `travel_estimate_invalidated_by_sync_merge` 直接證據，但沒有輸出 merge 的 base／local／cloud 三方完整欄位值，因此尚未確認是哪一側的舊快照或 rebase 輸入使 `place`／`location` 被判定為依賴變更。JSON 也沒有重載／重啟後的事件；本次使用者回報與 trace 已足以判定保存流程 FAIL，尚不能據此判定重載後持久化結果。
 - **下一步（唯讀根因追查）：** 依既有調查方向核對 `saveItem()` 編輯分支、`useTripWorkspace` 保存／rebase 呼叫端，以及 `mergeCardFields()` 的 base/local/cloud 欄位比較與 estimate invalidation 時序；以本次 trace 的 session／事件時間及既有 V3.11.12 merge 修正作對照。確認精確三方輸入及直接觸發條件前，不修改程式、不新增診斷埋點、不重跑已通過的刪除 B 案例。
 
-**目前狀態：** V3.11.13 已完成 develop／main 推送、annotated tag 與 GitHub Pages 部署；刪除 B 後 A→C 自動估算、刷新後讀回及重啟後讀回仍為 PASS（2026-11-30 使用者實機回報）。既有卡片修改 B 地點後兩段重算驗收 FAIL：兩段 Route Edge request 均成功且 cached=true，estimate 均建立；但 B→C estimate 隨 sync merge 清除，A→B 保留。已確認 merge invalidation 直接發生於 `place`／`location` 依賴變更判斷；base／local／cloud 三方完整輸入仍待唯讀核對。程式未修改；唯一下一步為追查 `saveItem()` 編輯基準、workspace rebase 與 `mergeCardFields()` 的實際三方資料，尚未授權程式修改。
+## 13. 2026-12-01 Trip Editor 增加天數後首次儲存失敗（新增獨立調查線）
+
+### 使用者確認的操作順序
+
+使用者針對兩份 2026-12-01 操作紀錄明確更正並確認，兩次重現的操作順序均為：
+
+1. 增加旅程天數 → 儲存 → 第一次失敗。
+2. 不改變操作目標，再次儲存 → 成功。
+3. 減少旅程天數 → 儲存 → 成功。
+
+這個順序是使用者對實際 UI 操作的確認，不是診斷 JSON 自行記錄到的交易順序。重複發生的特徵是「增加天數後的第一次保存失敗」；減少天數在同一操作過程中保存成功。不得簡化成泛稱網路不穩，也不得將兩種不同的 daysData 變化忽略。
+
+### 輸入診斷資料
+
+- 第一份操作 trace：`travel-companion-route-debug-2026-12-01T02-35-32-176Z.json`；session `63a00ec2-d396-4092-8393-e218734966a3`；V3.11.14；commit `77923ec9a808b640ae2e99963e3abc504f5439ad`；188 events、`truncated=false`。
+- 第二份補充 trace：`travel-companion-route-debug-2026-12-01T02-42-18-464Z (1).json`；session `855a0150-e790-4d30-966f-96248fdb52be`；V3.11.14；同一 commit；11 events、`truncated=false`。
+- 第二份只記錄三次 ItineraryPage unmount／mount 與 Route panel state；兩份均沒有 Trip Editor 開啟／送出、dayCount 變更、Metadata update、版本讀取、Lease、Save RPC、回讀或錯誤階段事件。因此 trace 可證明頁面生命週期活動，但不能獨立證明第一次保存在哪一階段失敗。
+- 正式 Supabase `query_logs` 對該時間窗回覆權限不足；不可重試同一權限受限查詢，也不可宣稱已從正式後端確認第一次失敗與第二次成功的交易結果。
+
+### 唯讀程式核對（V3.11.14 source）
+
+1. `src/services/tripRepository.ts:updateTripRecord()`（約 665–732）：依 `input.dayCount` 重建 `days` 與 `daysData`。增加天數時，新日期使用空陣列；減少天數時，超出新範圍的日期 key 被移除。
+2. `src/hooks/useTripWorkspace.ts:updateTrip()`（約 792–887）：只要 `daysDataChanged` 為 true，便走同一保存分支：本機 Pending → 必要時 claim Trip Lease → 讀 itinerary version → Metadata CAS update（保持雲端舊 daysData）→ 再讀 version → `tc_save_itinerary_days` 寫入 `desiredDaysData` → 若 RPC 回報錯誤，讀版本及 Trip 回讀，檢查雲端是否其實已保存 → 本機記錄與 Pending 收斂 → cover/editor sync／Trip list 重新讀取。
+3. `src/services/tripCloudService.ts:updateCloudTripRecord()`（約 378–413）：先讀最新雲端 Trip，組成不含新 daysData 的 metadata payload，使用 `updated_at` CAS 更新，再 hydrate participant emails。這是與 `tc_save_itinerary_days` 分離的第一段雲端保存。
+4. `src/services/itineraryCloudSaveService.ts:saveItineraryDaysDataCloud()`（約 65–91）：呼叫 `tc_save_itinerary_days`，使用當前 expected version 及新 daysData，並產生 operation UUID。
+5. `supabase/migrations/20261120120000_adr001_stage1_trip_itinerary_edit_enforcement.sql`（約 237–321）：RPC 驗證登入、輸入、編輯權限、Lease owner／期限及 expected version；版本不符時回傳 `saved=false`，否則透過同一交易更新 `trips.content.daysData`，由 Trigger 推進 version。該定義未見針對新增空白日期 key 的特別拒絕邏輯。
+6. `src/App.tsx:handleTripEditorSubmit()`（約 966–1045）：一般例外會統一顯示「無法儲存旅程，請確認網路連線後再試一次」；送出 Promise 結束後清除 submit lock，因此使用者可再次送出。此 UI 提示不能區分失敗的真實階段，也不能證明後端沒有完成寫入。
+
+### 初步判斷與待驗證假設
+
+- **已確認：** 新增天數會在 `daysData` 增加一個或多個空日期陣列，進而進入分階段保存流程；減少天數亦會進入此分支，但其輸出是移除超出範圍的日期 key。
+- **未確認：** 第一次失敗點可能在 Lease／Metadata CAS／版本核對／Save RPC／錯誤後 readback／其後本機收斂或其他後續步驟。現有 trace 沒有階段時間線，不足以在這些邊界間歸因。
+- **未確認：** RPC 回應遺失或逾時、伺服器已完成但前端未收到、metadata 已提交而第二階段失敗等情況，均不能由「網路錯誤」提示判定。`updateTrip()` 內的錯誤後 readback 只在 `saveItineraryDaysDataCloud()` 拋錯時執行；其他階段錯誤會直接冒泡。
+- **未確認：** 增加日期的空陣列是否為必要觸發條件。SQL RPC 本身沒有發現空日期拒絕條件，但仍需以實際使用的正式 migration／後端狀態及具階段事件的重現驗證，不能單靠 repository migration 靜態內容排除所有資料層原因。
+
+### 下一步（唯讀調查；不代表埋點或修正已獲授權）
+
+- 把 Trip Editor 保存流程視為此集中調查的獨立第四條問題線，不併入 BUG039 Weather，也不併入 ADR-006 Route re-estimate。
+- 下一個必要證據應來自同一筆 Trip Editor 操作的階段化事件：submit start、dayCount／daysData 結構摘要（只記安全計數與日期 key 數，不記行程內容）、Lease verify／claim、version read、metadata update start／success／failure、post-metadata version、Save RPC start／success／error、readback version／data equality、Pending status transition、後續 cover/editor/list sync 及最終 UI outcome。每個階段須共用安全 opaque operation ID，並避免 Trip／Card／Place ID、行程內容、座標、token 或 Authorization。
+- 若既有診斷系統沒有這些事件，不可把 Route trace 假稱足夠；應先確認增加這類 Trip Editor 事件所需的授權，再執行最小重現。
+- 不重查 2026-11-28 的 43 次 Save RPC 歷史事件，不重跑 T0–T8，不重試已遭權限拒絕的 Supabase query_logs。未獲明確授權前，不修改程式、測試、DB、Secrets、部署或 Git。
+
+**目前狀態：** 本節建立 Trip Editor 增加天數首次保存失敗的獨立追蹤線；兩次重複現象已由使用者確認，但失敗階段與根因尚未確認。既有「卡片修改地點後 Route estimate 被 merge 清除」調查仍獨立維持前述狀態；本文件同時保留兩條與目前 route diagnostics／ADR-002 有關的調查紀錄。
+
+## 14. 集中調查主線總覽與跨對話入口（2026-12-01 更新）
+
+**本節是 `weather-map-workspace-investigation` 的 Repository 權威導航。** 本次定案的三條調查主線整合既有 Weather／Route／Workspace 歷史證據與未解問題；它們不是新增的平行工作。Trip Editor 增加天數首次保存失敗是額外獨立問題，保留專項追蹤，但不列入本次三條主線。跨對話恢復先讀 `docs/decisions/README.md`，再讀本節及指定證據主檔。
+
+| 主線 | 目前狀態 | 權威紀錄／證據位置 | 尚未完成事項／下一步 |
+|---|---|---|---|
+| **1. Weather：新增卡片儲存後天氣未立即顯示，切換旅程再返回才正常。** | **ACTIVE；完整因果鏈未確認。** 既有 Weather effect／writeback／Pending、cache 與 2026-12-01 trace 證據可互相引證，但 cache miss／Edge invoke 本身不代表 UI 已更新或顯示成功。 | 本文件 §8、§11 所載 Weather／Pending／effect 歷史分析；[BUG039 文件 117](../../117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)僅作 fresh-cache remount 對照證據，不是本主線的同一故障。 | 以同一張新卡為追蹤單位，連接保存與 rebase、前端 state 寫入／讀取、Effect setup／cleanup／取消、每個 target 的 Edge request／response、LocalStorage／DB cache 寫入與讀回，及切換 Trip 前後 UI state。逐段判定首次缺失發生在哪一層；先盤點 V3.11.14 現有 trace／Edge log 是否涵蓋，缺口才提出最小補證。 |
+| **2. Map：路段估算讀取、有效性判斷、重新規劃觸發、保存與重載持久化；背景呼叫是否異常。** | **ACTIVE；使用者已確認畫面不再出現反覆「規劃中／完成」閃跳。** 目前不再把可見閃跳當成現行故障，也不以重複 render validation 推定異常。3.11.14 操作紀錄是本輪主要新證據；須以事件與 Edge log 判定是否有背景重複估算／API 呼叫或其持久化異常。 | 本文件 §8、§11、§12 的舊事件與修正沿革；本次 V3.11.14 前端 route-debug JSON 及相同操作時間窗的 `travel-route` Edge Function 結構化紀錄（應以 session／trace／時間關聯，不能把單邊記錄當完整因果鏈）；[ADR-006](ADR-006-card-location-change-route-reestimate.md)僅是地點變更後相鄰路段重估的產品行為決策，獨立於背景呼叫異常歸因。 | 先分析已提供的 V3.11.14 前端紀錄並對照 Edge logs：每筆估算的觸發來源、target、cache hit／miss、request／response、重試、同 target 重複呼叫、估算有效性變化、保存寫入與重載讀回。使用者已回報畫面正常，不重做單純目視閃跳驗證；不重跑已 PASS 的新增卡片與刪除中間卡片案例。只有新紀錄再次顯示 estimate 被 merge 清除時，才針對該次三方 rebase 輸入追因。 |
+| **3. Workspace API 讀取：Trips、Participant Map RPC、Other Info，以及 Weather／Route 呼叫的讀取放大與重複 hydration。** | **ACTIVE（API 讀取觸發鏈追查）。** V3.11.8 `loadChecklistCopySources` N×N full-list hydration 與正式請求量吻合是既有已確認證據；44 輪 effect 的 state update 觸發入口仍未定位。這不等於已證明 PostgreSQL connection pool 耗盡。 | 本文件 §8、§11 的 Workspace／Other Info／Route caller 歷史紀錄；[文件 116](../../116_卡片編輯故障根因與旅程級編輯契約調查紀錄.md)的正式 Gateway／Realtime／PostgREST 證據；V3.11.14 前端診斷與對應 Edge Function logs。 | 以 V3.11.14 為目前版本基準，分別追查 Trips full-list、Participant Map RPC、Other Info、Weather Edge、Route Edge 的觸發入口及頻率；辨識 effect dependency／state update 是否造成重複 hydration，確認每次 API 呼叫是否必要、是否只是 LocalStorage cache 命中、是否仍重新要求 API。對比前端事件、Gateway／Edge log 時須用可用 correlation／時間窗，不能把 API request、RPC 次數與 PostgreSQL connection 數混為一談。 |
+
+### 額外獨立問題（不屬於上述三條定案主線）
+
+- **Trip Editor 增加天數後第一次保存失敗：ACTIVE，獨立追蹤於 §13。** 兩次使用者確認的操作順序與 V3.11.14 route-debug trace 缺口均保留；不得為了三主線整理而刪除或併入 Weather／Map／Workspace。
+- **BUG039 Weather fresh-cache remount：** 繼續由文件 117 獨立追蹤；只在比較快取命中、重新 invoke、Lease 與 reload/remount 行為時交叉引用，不與 Weather 新卡顯示問題合併成同一故障。
+
+### 共通限制與維護規則
+
+- 三條定案主線可以互相引證共同的 Workspace hydration、Effect lifecycle、cache 與 Edge request 證據；但每條仍須以自身症狀及驗收結果判定，不得以另一條的 PASS／FAIL 代替。
+- Map 的畫面閃跳已由使用者回報目前未再出現；後續焦點是 3.11.14 診斷紀錄與 Edge Function 紀錄中的背景請求行為、觸發與持久化，不再把「規劃中」視覺狀態當作待修故障。
+- 文件 116 保存既有正式 Gateway／Realtime／PostgREST 歷史證據，不是本次三線的即時階段日誌；文件 117 僅為 BUG039 專項證據。
+- `docs/decisions/README.md` 必須保留本節單一集中入口；主線狀態或下一步變更時同步更新本節與 README。專項證據保留於既有權威文件，不複製整份分析。
+- 本次三條主線及 §13 Trip Editor 目前均為唯讀調查；不因文件定案或下一步描述而授權修改程式、測試、DB、Secrets、部署或 Git。
