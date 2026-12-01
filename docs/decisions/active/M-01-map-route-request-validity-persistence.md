@@ -1,7 +1,7 @@
 # M-01 — Map 路段估算呼叫、有效性與持久化調查
 
 - **主線：** M（Map）
-- **狀態：** PLANNED（已建立計畫，尚未執行）
+- **狀態：** BLOCKED（A／B 已完成現有證據分類；C 的原始 Save／reload 歸屬無法由現存 logs、`private.itinerary_save_authorizations` 或 `private.itinerary_day_history` 恢復；需另行核准診斷程式補強或新的控制式驗證，M-02 不得開始）
 - **前置：** 無；M-01 PASS 後才可開始 M-02。
 - **基準：** V3.11.14 route-debug JSON 與同一操作時間窗的 travel-route Edge logs。
 - **既有決策：** ADR-006 只規範地點變更後相鄰路段重估行為，不作背景呼叫異常的根因證據。
@@ -80,12 +80,208 @@
 
 | 分片 | 狀態 | 實際檢查／證據 | 結果／未完成 |
 |---|---|---|---|
-| M-01-A | NOT STARTED | — | — |
-| M-01-B | NOT STARTED | — | — |
-| M-01-C | NOT STARTED | — | — |
-| M-01-D | NOT STARTED | — | — |
-| M-01-E | NOT STARTED | — | — |
+| M-01-A | IN PROGRESS | 三份 V3.11.14 route-debug、各自同窗 Supabase Edge logs、既有 PASS 案例與可用關聯鍵 | 三份 session 共 4 筆前端 `card-save-auto-route`，全部成功；另有 14 筆同窗 `travel-route` Edge POST，但前端 trace ID 未傳至後端，無法逐筆 join。Edge request_id 與其內部 PostgREST trace_id 可直接關聯；非 Route 的 gateway caller/action 統計仍由 S-02 負責 |
+| M-01-B | IN PROGRESS | estimate eligibility／validity、preferred mode、include 設定、expiry 清理、雲端序列化／反序列化及 merge | 4 筆新估算均由 `missing_estimate` 觸發並成功建立；後續可見驗證皆為 `valid`。第三份 session 共 159 次 validity 驗證，全部 `valid`；未觀察到 expiry、key mismatch 或 merge invalidation。頁面狀態有效不等於雲端讀回已證明 |
+| M-01-C | IN PROGRESS | 4 筆前端 invoke、14 筆同窗 Route Edge POST、內部 cache/reservation RPC 及 provider log 可用性 | 前端 4 筆全部 success，其中 3 筆 `cached=false`、1 筆 `cached=true`；Edge 同窗 POST 數量無法與前端逐筆對應。Edge logs 有 3 組完整 claim/query-slot/store/release，均 HTTP 200；provider outbound 無獨立正式 log，不能確認外部 provider 實際呼叫數 |
+| M-01-D | IN PROGRESS | `ItineraryPage` save path、`useTripWorkspace.saveItineraryTripDetail`、`tc_save_itinerary_days` 契約、三個時間窗 Save logs 與 DEBUG reload 證據 | 同窗可見多筆 `tc_save_itinerary_days` HTTP 200，但無 request payload／response body／estimate 專屬 operation ID，不能歸因到 4 筆 route estimate；三份 DEBUG 均無明確 save-completed、雲端 readback 或 reload event。第三份 159 次 `valid` 只能證明當時畫面持有有效 estimate，不能代替持久化證據 |
+| M-01-E | NOT STARTED | 三份 session 與同窗 Route Edge logs 的可證明範圍／未知項 | 尚不能判定 14 筆 Route Edge POST 中哪些對應本次 4 筆前端操作，也無 provider 次數及 estimate-specific persistence 證據；不判定 M-01 PASS，M-02 不得開始 |
 
-## 6. 下一步
+### 2026-12-01｜M-01 啟動與 A 初步證據盤點
 
-由 M-01-A 開始；M-01 未 PASS 前，不得開始 M-02。
+**環境與範圍**
+- 專案 `Travel-Companion`，分支 `develop`，啟動時 HEAD `d7a7a8e`，工作樹乾淨。
+- 僅讀取 repository、V3.11.14 route-debug 匯出及正式 Supabase logs；未執行程式修改、測試、資料庫寫入、Secrets、Edge Function 或部署操作。
+- 依 ADR-002 §14，M-01 可獨立於 W-01／S-01／T-01；未重跑既有新卡片新增與刪除中間卡片 A→C PASS 案例。
+
+**V3.11.14 前端診斷證據**
+- 檔案：`travel-companion-route-debug-2026-12-01T02-08-58-289Z.json`。
+- appVersion `3.11.14`；gitCommit `77923ec9a808b640ae2e99963e3abc504f5439ad`；session `0f110598-9685-4c02-a845-cff3d2954cd8`；時間 2026-12-01 02:08:58.289–02:11:12.045 UTC；115 events；`truncated=false`。
+- 本 session 僅觀察到 2 筆 `route_edge_request_started`、2 筆 `route_edge_response_received`、2 筆 `travel_estimate_created`，皆為 `card-save-auto-route`、drive：
+  - 02:09:52.860 UTC，card-1→card-2，前端 traceId `99dfe141-33dc-459c-8d03-b50c2bb65cfc`；前置 validity 為 `missing_estimate`，兩端 place 已確認；回應 success、`cached=false`、950ms；02:09:53.909 UTC render validation 為 `valid`。
+  - 02:10:33.022 UTC，card-2→card-3，前端 traceId `fb0ee91e-04f0-4d68-ac75-1377d1414371`；前置 validity 為 `missing_estimate`；回應 success、`cached=false`、943ms；02:10:34.035 UTC render validation 為 `valid`。
+- 此 session 未觀察到 `travel_estimate_invalidated` 或 `itinerary-sync-merge` event；未找到明確 save completed、database readback 或 reload event。因此目前只證明前端 request→estimate creation→render validity，不代表持久化 PASS。
+- trace 為 Windows Chrome 桌面瀏覽器，非 Android standalone。
+
+**正式 Supabase logs 與關聯限制**
+- 2026-12-01 02:08–02:12 UTC 的 `function_edge_logs` 有 4 筆 OPTIONS 與 8 筆 POST；其中 2 筆 POST content length 272，6 筆 POST content length 103／109／240。gateway request_id／execution_id 不等於前端診斷 UUID；M 僅記錄此證據來源與查詢時間窗，不負責 gateway／PostgREST 聚合，額外 caller/action 歸屬留由 S-02 處理。
+- `edge_logs` 的 PostgREST `trace_id` 可由 gateway `request_id` 去除連字號得到，已確認兩條 Edge 內部流程：
+  - `01a22f5d78dc7bc09bc9985ba72e70c7`：過期 cache DELETE、cache GET、`tc_claim_route_estimate_reservation`、`tc_claim_route_query_slot`、`tc_store_route_estimate_if_owner`、`tc_release_route_estimate_reservation`，各操作均為 2xx。
+  - `01a22f5e165072e08ee7c04ea4441461`：同樣的 cache／reservation／store／release 流程，各操作均為 2xx。
+- 以上是單一 Edge request 內部的快取與併發控制操作，不是額外前端 Route API 呼叫。gateway request_id 與 PostgREST trace_id 可直接關聯；但前端 route traceId 沒有傳入 `supabase.functions.invoke` headers/body，故前端 trace 與後端 request 不能以 ID 直接 join。前端事件時間與 gateway 時間亦有數秒差異，不以時間接近單獨判定一對一。
+- 此時間窗的 Edge/PostgREST logs 未提供可辨識的 Google Routes outbound request/response 記錄；不能將 `cached=false`、RPC 2xx 或 Edge 成功單獨當成 provider 直接 log 證據。
+
+**程式鏈路初核**
+- `getSavedTravelEstimate` 有效性依序檢查起終點 place confirmed、非 flight connection、estimate 存在、expiry 可解析且未過期、transit departure time basis 相符、origin／destination place key 相符。此函式本身不檢查 `includeInTravelCalculation`；該欄位在 `getTravelNodeIndexes` 建立相鄰節點前先過濾路段：餐飲預設納入（除非明確 false）、其他預設排除（只有明確 true 才納入）、其他類型一律納入。
+- `getPreferredTravelMode` 優先採 `travelModeToNext`，其次既有 estimate.mode，最後 fallback drive；`getTravelSegmentsNeedingEstimate` 只會對 changedIndex 涵蓋的相鄰節點、兩端已確認且不同 place、非 flight、且目前 estimate 無效的路段觸發。
+- `removeExpiredTravelEstimates` 會在本機 `tripStorage.readStoredTripRecords`、雲端序列化及反序列化三處執行；只處理 `content.days` 宣告的日別，當 estimate expiry 不可解析或已到期時刪除 `travelToNext` 並記錄 `travel_estimate_removed`。若 origin 的 preferred mode 與 `travelModeToNext` 不一致，則先將偏好正規化為 `getPreferredTravelMode` 的結果。此處理不會因 `includeInTravelCalculation` 單獨清除估算。
+- `tripCloudService.toTripRecord` 只驗證 `days` 與 `daysData` 的結構，之後保留 content 並套用上述 expiry 清理；沒有發現將有效 `travelToNext` 重新命名或序列化時刻意排除的欄位轉換。
+- `itinerarySync.mergeCardFields` 將 `travelToNext` 作為獨立欄位組合併；place／location／include calculation 依賴改變會 invalidation，若其他依賴有改變但保留 estimate.mode 與合併後 preferred mode 不符，也會刪除 estimate。
+- `ItineraryPage.tsx` 保存卡片時依 `getTravelSegmentsNeedingEstimate(savedEvents, changedIndex)` 取待估算路段，逐段以 `card-save-auto-route` 呼叫 `requestTravelEstimate`，將估算寫回 origin card 的 `travelModeToNext` 與 `travelToNext`，再呼叫 `onSaveTripDetail` 保存。
+- `travelRouteService.ts` 的前端診斷 traceId 只用於本機 `recordRouteDiagnosticEvent`；呼叫 `supabase.functions.invoke("travel-route")` 時未把該 ID 傳給伺服器。
+- `travel-route` Edge 程式在 cache miss、reservation 與 query slot 通過後，呼叫 `requestRoute` 發出 Google Compute Routes fetch，再以 `tc_store_route_estimate_if_owner` 寫入 cache 並 release reservation。此為程式路徑證據，尚非該次 provider 網路交換的獨立正式 log 證據。
+- `itinerarySync.ts` 在 base/local/cloud 的 place、location 或 travel mode 相依條件改變時會刪除 `travelToNext` 並記錄 `travel_estimate_invalidated_by_sync_merge`；本次 route-debug session 沒有觀察到該事件。
+
+**目前判讀**
+- 已確認：此 route-debug session 有 2 筆前端 auto-route invoke，對應兩個不同相鄰路段；兩筆均成功建立 estimate 且即時 render validity 通過，沒有觀察到前端重複 request 或 merge invalidation。
+- 已確認：兩條 Edge 內部流程完成 cache miss 後的 reservation、query slot、cache store 與 release；這些內部 RPC 不得重複計為 client Route request。
+- 尚未知：前端 trace 與 gateway request 的直接 ID 關聯、provider outbound 的獨立 log 證據、其他 6 筆 gateway POST 的 action/caller、保存後雲端讀回與 reload persistence。
+- 不得將 gateway 2xx、PostgREST RPC 2xx 或 render validity 當成 persistence PASS；本輪亦不據此判定異常重複呼叫。
+
+**分片判定**
+- A：COMPLETE（現有證據分類）。14 筆 Edge POST：3 筆有完整 Route cache miss／reservation/store 流程；5 筆有 Place Photo slot claim；1 筆只有 Route cache lookup、命中結果未知；5 筆 action unknown。未知項保留，不宣稱全部歸因。
+- B：COMPLETE（分層對照）。前端 4 筆 Route invoke 與 14 筆 Edge POST、內部 DB RPC 分欄；因無共同 request ID，不強制逐筆配對。前端沒有觀察到重複 invoke；provider 實際 HTTP attempt 數未知。
+- C：PARTIAL。唯讀確認目前 Trip 雲端仍有 4 筆對應前端操作時間區間的 drive estimate，四筆均具 mode、duration、distance、expiry、originKey、destinationKey、queriedAt；現行 itinerary version 為 17。Trip 在原始 Route traces 後已有更新，不能證明目前資料是未變更的原操作 snapshot；因此不執行 close/reopen。現況快照不是指定 Save 操作與 reload 前後同值證明。
+- D：BLOCKED。舊 logs 沒有 Save request body／RPC response 的 saved/version／operationId，也沒有 reload 前後相同 estimate 欄位的版本比對。現有 version 17 與四筆 estimate 不能補足該證據。
+- E：NOT STARTED。A/B 已完成現有資料分類；由於 5 筆 action unknown，不宣稱已排除所有 Edge 額外請求；無新增埋點授權，先不擴大調查。
+
+**目前結論**
+- 已確認（限本 route-debug session）：兩筆不同路段的 `card-save-auto-route` invoke 均成功建立 estimate，回應為 cache miss，render validation 均為 valid；session 內沒有觀察到重複 invoke、expiry removal 或 sync merge invalidation。
+- 已確認（後端 trace 層）：兩條 Edge request 各有完整 cache miss 後保護與 cache store 流程；PostgREST 內部 RPC 不應重複計為 Route API request。
+- 未確認：兩筆前端 trace 各自對應哪一筆 gateway request、Google provider 的獨立實際呼叫、其他 gateway POST 的 action/caller、兩筆 estimate 是否寫入同一張卡片並雲端讀回／重載仍有效。
+- 所以目前不能判定有異常重複 Route 呼叫，也不能判定保存／重載 PASS；這不是「沒有問題」的結論。
+
+### 2026-12-01｜三份額外 Route DEBUG 與同窗 Edge logs 交叉核對
+
+**證據範圍**
+- 使用者提供三份 V3.11.14 Route DEBUG：
+  - `travel-companion-route-debug-2026-12-01T06-43-51-082Z.json`，session `bfb5a269-4d7c-4adf-844c-8cbc95f41088`，06:43:51.082–06:45:15.661 UTC，43 events，未截斷。
+  - `travel-companion-route-debug-2026-12-01T06-45-25-400Z.json`，session `326556c0-db44-4d29-9e7e-a4537155daea`，06:45:25.400–06:46:55.646 UTC，234 events，未截斷。
+  - `travel-companion-route-debug-2026-12-01T06-53-29-410Z.json`，session `edf0b6bc-6fb5-438c-a375-40fbe44402a4`，06:53:29.410–06:54:14.388 UTC，176 events，未截斷。
+- 三份皆為 appVersion `3.11.14`、gitCommit `77923ec9a808b640ae2e99963e3abc504f5439ad`、Windows Chrome 一般瀏覽器，`standalone=false`。
+- 僅讀取三份 DEBUG 與 Supabase 專案 `omnnmpcbcicpltkkobae` 的三個相同操作時窗 Edge logs；未修改任何 Trip／DB 資料、程式、測試、Secrets 或 Edge Function，未部署、未執行 Git 寫入。
+
+**前端 Route DEBUG 結果**
+- 第一份 session：1 筆 `card-save-auto-route`，`card-1 → card-2`，06:44:50.551Z 開始；06:44:51.220Z 成功，669ms，`cached=false`，並記錄 `travel_estimate_created`。
+- 第二份 session：3 筆 `card-save-auto-route`，各自對應不同相鄰路段，均成功建立估算：
+  - 06:45:55.959Z，`card-2 → card-3`，672ms，`cached=false`。
+  - 06:46:15.778Z，`card-3 → card-4`，259ms，`cached=true`。
+  - 06:46:38.563Z，`card-4 → card-5`，1,382ms，`cached=false`。
+- 第三份 session：沒有 `route_edge_request_started`、`route_edge_response_received` 或 `travel_estimate_created`。共 159 筆 `saved_estimate_validation`，其中 156 筆為 `itinerary-card-render`、3 筆為 `estimate-eligibility`；159 筆的 `reason` 全部是 `valid`。可見路段的端點 key、時間基準及 expiry 均通過當時的前端有效性判斷。
+- 前兩份合計 4 筆新估算，四筆在觸發時均先記錄 `missing_estimate`，之後皆成功建立；可見後續 validity 驗證均為 `valid`。三份 DEBUG 沒有觀察到 `travel_estimate_invalidated` 或 `itinerary-sync-merge` 事件。
+- 使用者表示其中一筆有調整時間後重新規劃。DEBUG 確實記錄第二份 session 共有三筆不同路段的規劃請求；但事件 schema 沒有獨立的「時間已修改」事件、修改前後 departure value 或 replan reason，故不能從這三份資料確定哪一筆是時間調整直接觸發，也不能用時間基準匹配成功反推時間變更原因。
+
+**Route Edge／PostgREST logs 結果**
+- 依三份 session 各自時間窗查詢：前兩個時間窗合計有 14 筆 `travel-route` Edge function POST，均 HTTP 200；第三份時間窗沒有 `travel-route` POST。這 14 筆是 Edge 接收的實際 POST 數，不等同 14 次 Google provider 呼叫。
+- 前端 DEBUG 僅有 4 筆可見 Route invoke，而兩個時間窗的 Edge POST 合計 14 筆；現行前端 `traceId` 沒有傳入 `supabase.functions.invoke("travel-route")` 的 headers/body。兩層事件沒有可直接 join 的共同識別碼，且部分 Edge POST 時間早於 DEBUG 中相應操作事件，因此不能以時間接近或 payload 長度推定一對一歸屬，也不能把 14 筆全部認定為本次手動操作造成。
+- Edge/PostgREST 可確認三組完整內部 route cache transaction，每組均包含 `tc_claim_route_estimate_reservation`、`tc_claim_route_query_slot`、`tc_store_route_estimate_if_owner`、`tc_release_route_estimate_reservation`，四種 RPC 均 HTTP 200。各組 PostgREST `trace_id` 是其 Edge request_id 去除連字號後的值，證明這些 RPC 屬於該 Edge request 的內部流程，不是額外前端 Route invoke。
+- 前端 4 筆中 3 筆回報 `cached=false`、1 筆 `cached=true`。三組內部 reservation/query-slot/store/release 流程與前端四筆沒有直接共同 traceId；只能確認 Edge 內部有這三組成功流程，不能指定哪一組逐筆對應哪個前端 trace。`cached=true` 與沒有新增 cache-store 流程相容，但仍不以此作無 ID 情況下的逐筆配對。
+- 已查詢的正式 function logs 沒有可獨立辨識的 Google Routes provider request／response 記錄。程式分支可說明 cache miss 後會走 `requestRoute` provider path，但 `cached=false`、Edge HTTP 200 或內部 RPC 200 都不能單獨證明實際 provider outbound 次數。
+
+**保存／重載證據**
+- 三個時間窗均可見 `tc_save_itinerary_days` POST HTTP 200；但 gateway logs 沒有保存 payload、response body 中的 `saved`／version、estimate 專屬 operation ID，無法判斷哪一次 Save 包含上述四筆估算。
+- 三份 DEBUG 均沒有明確的 save-completed、雲端 readback 或 reload event。第三份的 159 次 `valid` 是前端當時的有效性驗證，不能單獨證明資料來自本次重新開啟後的雲端讀回。
+- 因此目前只證明前端 estimate 建立及有效性；不證明 estimate 已持久化，也不證明重新載入後仍由雲端恢復。
+
+**Weather／W-01 證據隔離**
+- 三份 DEBUG 同時含 Weather events，且各自使用 Weather trace／correlation ID；這些呼叫與 `travel-route` 是不同 Edge Function，不納入 M-01 Route request 數。
+- 第一份的 Weather trace 包含 `dbeb031b-58be-4b4e-90db-eba931248130`、`d36bda60-f9c9-4a88-89b3-9ee1be0c6975`；第二份包含 `89ea89e4-f12c-4dc4-a5c6-c96b2bcc22f5`、`6c8f3700-40d0-4597-b7c0-64362fdbb09b`、`dfb0f1c0-8dab-4b62-8a28-d49d665d1e43`；第三份為 `62658a50-eba1-4405-87f6-c1b6a8d215e4`。其 Weather provider／cache／retry 結果留給 W-01 使用，本文件不重複進行 Weather 根因分析，也未修改 W-01 文件。
+
+**本輪判定**
+- 已確認：四筆前端 route estimate 都成功；其中一筆前端回報 cache hit；第三份 session 內前端持有的估算均通過 validity check，且無新 Route invoke。
+- 已確認：同窗 Edge 有 14 筆 `travel-route` POST 200，以及三組完整且均為 2xx 的內部 cache reservation/store/release RPC 流程。
+- 尚未知：14 筆 Edge POST 與 4 筆前端 Route invoke 的逐筆關聯、超出前端事件的 Edge POST 來源、Google Routes provider 實際 outbound 次數、四筆 estimate 寫入哪次 Save payload，以及重開／重載後的雲端讀回結果。
+- 使用者所述「調整時間後重新規劃」已保留為操作背景；但 DEBUG 沒有時間變更前後值或明確 replan reason，現有證據不足以將某一筆 Route request 唯一歸因於時間變更。
+- **M-01 維持 BLOCKED；不得開始 M-02。** 本批資料沒有顯示前端重複 route invoke 或 estimate validity failure，但也不足以排除 Edge 端額外請求，或證明 persistence PASS。
+
+## 6. 排除計畫（2026-12-01；僅既有證據與最小安全驗證）
+
+### 目標與限制
+本計畫只排除兩個未決問題：同窗 14 筆 `travel-route` POST 的 action／Route estimate 歸屬，以及 estimate 是否經保存後能從雲端讀回。不得把 Edge POST 數、前端 Route invoke 數、Google provider HTTP 次數或 DB RPC 次數混為同一指標。不得改動正式 Trip、正式 DB、Secrets、Edge Function、部署、程式或測試；不得重做新增卡片／刪除中間卡片既有 PASS 案例，也不擴大到 W-01 Weather 歸因。
+
+### A. 先用現有 14 筆 Edge POST 排除非 Route request（不要求使用者重做操作）
+1. 以既有三份 DEBUG 的 UTC 時窗重新使用既有 Edge logs，不擴張時間窗；列出每筆 `travel-route` POST 的 `request_id`、`execution_id`、時間、HTTP status、content_length。不得輸出 JWT、apikey、使用者識別或 IP。
+2. 以 Edge Function 的 `execution_id` 將同一次 function invocation 的 log 聚合；對每筆 POST 僅判定以下類別：
+   - 非 200／驗證拒絕／失敗；
+   - 不是 `routeEstimate` action（由 action 分支的可驗證 RPC／log 證據排除；不得只依 content_length 猜 action）；
+   - `routeEstimate` cache hit（有 cache GET 命中、無 reservation／query-slot／store 流程）；
+   - `routeEstimate` cache miss（有 reservation／query-slot；若有 store 亦記錄）；
+   - 無足夠 invocation 內部證據，列為 unknown。
+3. 對 cache miss 再區分「Edge 進入 provider requestRoute 分支」及「provider 實際 HTTP attempt」。目前 Edge 程式在 transit 首次無結果時會 fallback 再呼叫一次 provider；因此一個 Route estimate invocation 可能對應 1 或 2 次 provider HTTP。除非既有 function log 有可識別 dispatch／response，否則只標記「程式分支可達，實際 attempt 數 unknown」，不由 `cached=false` 推斷實際數量。
+4. 以同一 execution 的所有 PostgREST request_id／trace_id 做內部 join；這是可驗證的直接關聯。前端 trace UUID 未送入 Edge request，現有 14 筆無法直接 join 至 4 筆前端 trace。時間相近、content_length 相同、同一使用者或同一 session 均不是充分配對依據。
+5. 完成後輸出分類總表：Edge POST 總數、可證明 Route estimate 數、可證明非 Route 數、cache hit、cache miss、失敗、unknown；另列內部 DB RPC 次數，不計入 Edge POST 次數。若既有 log 不足以分類，停止在 unknown，不新增埋點。
+
+**A 完成判準：** 每筆 Edge POST 有一個有證據支持的分類，或明確列 unknown；非 Route action、Route estimate、內部 RPC 三者分離。若仍有 unknown，A 可完成「現有證據分類」，但不能宣稱 14 筆已全部歸因。
+
+### B. 只用既有資料確認 Route estimate 分支，不再手動重跑已 PASS 案例
+1. 以前端 DEBUG 的 4 筆 request 及第三份 159 筆 validity events 作為唯一前端事件來源。
+2. 以 Edge invocation 的 cache／reservation／query-slot／store 內部記錄作後端分層來源；不嘗試以時間或 payload 長度強制配對。
+3. 將前端記錄的 `cached=false/true` 與 Edge 可證明狀態並列，不把它們當成同一 request 的證明。
+4. 時間調整情境只保留使用者操作敘述及現有三筆 route request；既有資料沒有記錄修改前後 departure time 與 replan reason，不再推斷是哪一筆。若後續自然取得此類證據再引用，不要求為此單獨重做時間調整。
+5. provider 數量若無 request-level dispatch／response log，維持 unknown；不另外查整體 Google 帳單或擴大到其他日期。
+
+**B 完成判準：** 已把前端 4 筆、Edge POST、cache hit/miss、provider 可證明範圍分欄呈現；清楚標示不可配對項目。
+
+### C. 以現有保存程式契約及人工一次性重載驗證持久化（只有在使用者確認可用現存原始 Trip 操作時才執行）
+1. 先從現有程式路徑確認保存結果的既有證據：`saveItineraryDaysDataCloud` 呼叫 `tc_save_itinerary_days` 時已有 `operationId=crypto.randomUUID()`、回傳 `saved/currentVersion/updatedAt`；`useTripWorkspace` 的錯誤分支會讀取 cloud version 與完整 Trip，再以 `sameItineraryDaysData` 比對。這些是程式具備能力，不代表三份舊操作已留下相關 trace。
+2. 不再用 Gateway 的 `POST 200` 充當 Save 完成；只接受同一次操作能對應的前端 save completion／RPC result，或能獨立確認版本與 `daysData` 內容相等的雲端 readback。
+3. 若使用者手上那筆現有操作仍保留原本卡片及 estimate，才做一次最小操作：不修改卡片、不重新規劃，只關閉該 Trip，再重新開啟一次；必要時使用一般瀏覽器重新整理一次。重新開啟後只檢查原 estimate 的 mode、duration／distance、expiry 與相鄰端點關係是否仍有效，不記錄 Trip/Card/Place ID 或完整行程內容。
+4. 匯出一份包含該次既有操作與重載的 Route DEBUG；只核對有無既有事件。若沒有 save completion／readback 記錄，UI 重開後仍看到 estimate 只能證明頁面恢復該值，不能單獨證明來自雲端（可能來自 LocalStorage）。
+5. 只有在 reload 前後可取得雲端 itinerary version，且重載後 `daysData` 的指定 estimate 欄位相等，才能判定 persistence PASS。若當前 DEBUG 沒有這些欄位，現行正式版本無法靠 UI／Edge logs 完成此證明；將 D 保持 BLOCKED，不臨時加埋點。
+6. 如現有原始 Trip 已經不存在或已被改動，不要求使用者重建／修改正式行程，也不對正式 DB 發出補查寫入；將本輪 persistence 証據缺口列明，等待未來正常工作中自然產生的合格讀回證據。
+
+**C 完成判準：** 取得估算特定的雲端保存版本及重載內容比對；否則清楚判定目前版本證據不足、維持 BLOCKED，不把 UI 可見性或 Save HTTP 200 當成持久化。
+
+### D. 最終排除判定
+1. 只有 A 完成後，才判斷 14 筆 Edge POST 有多少為 Route estimate、多少為其他 action、多少仍 unknown。
+2. 只有 B 完成後，才判斷 4 筆前端 Route invoke 是否有已知重複；不以 14 對 4 的差值直接判異常。
+3. 只有 C 取得估算特定 readback 證據，才判定 persistence PASS。
+4. 若 A 的 unknown 不影響「前端 4 筆沒有重複 invoke」的結論，可以保留該局部結論；但不得宣稱所有 Edge extra POST 已排除。若 C 無法取得雲端讀回證據，M-01 依既有 PASS 條件維持 BLOCKED，M-02 不得開始。
+
+### 本計畫不做
+- 不為了湊出 14 對 4 的一對一映射而靠時間猜測。
+- 不要求再次新增卡片、刪除中間卡片或重做已 PASS 情境。
+- 不因「調整時間後重新規劃」單獨重跑一輪操作；現有資料沒有時間變更事件。
+- 不查詢／修改正式 Trip 資料，不清 cache，不改資料庫 schema，不增加正式 log／telemetry，不部署。
+- 不把 Weather trace 或 W-01 的 Edge 請求納入 M-01 統計。
+
+### 2026-12-01｜排除計畫 A／B 執行結果與 C 雲端快照核對
+
+**A — 既有 14 筆 Edge POST 分類**
+- 使用原有時間窗 `2026-12-01T06:43:40Z`–`2026-12-01T06:47:05Z` 查詢 `function_edge_logs` 與 `edge_logs`，未擴張日期或時間範圍。14 筆 `POST /functions/v1/travel-route` 全為 HTTP 200；依 `execution_id` 分為兩組：`3e78ebf4-d18d-4bd3-92fc-2f80764af0d5` 共 5 筆（06:44:11.753–06:44:43.120 UTC），`a1fd3691-4968-4fc5-9540-331db1dd4049` 共 9 筆（06:45:43.472–06:46:31.847 UTC）。
+- 以每筆 gateway request_id 去除連字號後，對照 PostgREST `trace_id`，可將內部操作回連到特定 Edge POST。可直接證明：3 筆 POST 各自執行完整 route cache miss 路徑（過期 cache 清理／cache lookup、`tc_claim_route_estimate_reservation`、`tc_claim_route_query_slot`、`tc_store_route_estimate_if_owner`、`tc_release_route_estimate_reservation`，均 2xx）；5 筆 POST 各自出現 `tc_claim_place_photo_slots`，可確定其執行 Place Photo slot claim，不計為 route estimate；另 1 筆 POST 只有 route cache 清理與 lookup 記錄，無法從 HTTP GET status 確認 cache 是否命中；剩餘 5 筆沒有足以辨認 action 的內部事件，列 unknown。
+- 分類總表：14 Edge POST = 3 個有完整 Route cache miss 證據 + 5 個 Place Photo slot claim + 1 個 Route cache lookup（命中結果 unknown）+ 5 個 action unknown；14 筆 POST 全為 HTTP 200，失敗 0。內部 Route RPC 各 3 次 claim reservation、claim query slot、store、release，合計 12 次 RPC；另有 5 次 Place Photo slot claim。內部 RPC 是 Edge request 的子操作，不另算 Edge POST。
+- 上述只能證明 3 個 Edge POST 走過 route cache miss／reservation/store；沒有 request-level provider dispatch／response log，故 Google Routes provider 實際 HTTP attempt 數仍 unknown。程式路徑在 transit fallback 情境可能再次呼叫 provider，不由 cache miss 或 Edge 200 推算次數。
+- A 判定：**完成現有資料分類**。仍有 5 筆 action unknown，另 1 筆 cache lookup 不能確認 hit；不得宣稱 14 筆已全部歸因，也不得用 content_length 或時間強行分類。
+
+**B — 前端、Edge、cache/provider 分層**
+- 前端基準仍為三份 DEBUG 中 4 筆成功 Route invoke：3 筆 cached=false、1 筆 cached=true；第三份 session 159 筆 validity 全為 valid，沒有新 Route invoke。前端 traceId 未送入 Edge request，不能將四筆前端事件與上述三筆 cache miss POST 逐筆配對。
+- Edge 層可證明 3 筆 route cache miss transaction、5 筆 Place Photo slot claim、1 筆 route cache lookup 但命中結果不明、5 筆 unknown。故 14 與 4 的數量差不能直接判為多餘 Route request；目前沒有證據顯示前端四筆有重複 invoke。
+- Provider 實際 HTTP attempt 數仍 unknown。使用者所述時間調整後重新規劃仍無可識別的 edit-before/after 與 replan reason；不推斷是哪筆。
+- B 判定：**完成分層對照**；Edge action unknown 與 provider attempt unknown 保留，不宣稱全部排除。
+
+**C — 現有正式 Trip 雲端快照（唯讀）**
+- 以既有 Edge route cache log 所見 Trip 定位進行唯讀查詢，沒有讀取或輸出完整行程內容、卡片名稱或地點。`public.trips.content.daysData` 有第 1 天 5 張卡片，其中 4 張有非 null `travelToNext`；四筆皆為 drive，具備 duration、distance、expiry、originKey、destinationKey、queriedAt。四筆 expiry 在查詢時皆未到期。
+- 四筆目前雲端 estimate 的 `queriedAt` 分布為 `2026-12-01T06:44:51.220Z` 至 `2026-12-01T06:46:39.945Z`，與前端四筆 Route estimate 成功完成時間區間相符。此為高度一致的雲端現存快照佐證：**目前正式 Trip 雲端資料確有四筆對應時間區間的 drive estimates**。
+- `itinerary_trip_versions` 現行版本為 17，版本表 `updated_at=2026-12-01 06:53:56.427456+00`；`trips.updated_at=2026-12-01 06:53:56.410741+00`。同窗另可見多筆 `tc_save_itinerary_days` POST 200 及 Trip GET 200，但 logs 沒有 Save request body、RPC response body 的 `saved/currentVersion/updatedAt`，也沒有 estimate 專屬 operation ID 或 reload 前版本，因此無法證明哪次 Save 寫入這四筆、也無法從現存資料完成 reload 前後同一欄位的版本比對。
+- C 判定：**雲端現存資料快照已確認；指定四筆 estimate 的保存操作歸屬與 reload 前後同值仍未證明**。不得將現況存在、Save HTTP 200 或 Trip GET 200直接宣告為完整 persistence PASS。瀏覽器已可見同一測試 Trip，但 DB `updated_at` 為 `2026-12-01T06:53:56.410741Z`，晚於前兩份原始 Route 操作 trace，且亦是第三份 Weather DEBUG 操作時窗中的後續更新；目前無法證明原始 route 操作 snapshot 未被後續操作改動。因此依 C-6 不以目前 Trip 進行 close/reopen，避免把後續改動後的資料誤當成原始估算 persistence 驗證。未執行 UI 關閉／重開；未修改正式 Trip／DB。
+
+**本輪整體判定**
+- A、B 已依現有資料完成分類與分層；未知項目有明確保留。
+- C 已取得目前雲端現存 4 筆 estimate 與 version 17 證據；但目前瀏覽器顯示的 Trip 在原始 Route DEBUG 操作後仍有更新（`trips.updated_at=2026-12-01T06:53:56.410741Z`），因此不能證明它仍是未變更的原始操作快照。本輪未執行 UI 關閉／重開，避免把較晚更新後的現況冒充原始操作的 reload 驗證。缺少估算特定 operation／前後版本／reload 同值證據，因此 M-01 仍 **BLOCKED**，M-02 不得開始。
+- 本輪全程唯讀；未修改正式資料、程式、測試、Secrets、Edge Function 或部署；未執行 commit/push，未觸碰 W-01／T-01。
+
+## 7. 下一步與可執行改善方向
+
+### 7.1 原始時間窗的補查結果（2026-12-01；唯讀）
+- 以 Supabase `query_logs` 在原時間窗 `2026-12-01T06:43:40Z`–`2026-12-01T06:47:05Z` 重新查核 `POST /rest/v1/rpc/tc_save_itinerary_days`：共有 **9 筆 POST HTTP 200**，另有 2 筆 OPTIONS 200。POST 時間為 06:44:16.423、06:44:18.471、06:44:43.411、06:44:45.224、06:44:59.559、06:44:59.827、06:45:48.847、06:46:08.279、06:46:32.129 UTC。這只證明 RPC 請求成功到達並回應 HTTP 200，不證明每筆回傳 `saved=true` 或包含四筆 Route estimates。
+- 核對 `private.itinerary_save_authorizations` 欄位及資料：表目前 0 rows；原時間窗沒有可對應的 transaction／operation ID。
+- 核對 `private.itinerary_day_history`：原時間窗只有 1 筆快照，`captured_at=06:44:16.471443Z`、`source_updated_at=02:45:49.296106Z`、當日 `previous_items` 為空陣列；不能代表四筆估算保存前的內容，也無法連到九筆 Save RPC 中的任何一筆。
+- `private.tc_capture_itinerary_day_history()` 的實際函式定義使用 `ON CONFLICT (trip_id, day, bucket_start) DO NOTHING`，且每 Trip／day／hour 只保留一筆舊資料快照（每 day 最多 30 筆）。因此這份 history 本身不是逐次 Save audit log；在同一小時內不會保存每次完整前後狀態。該筆 history 的 `previous_items` 為空陣列，也不是四筆 estimate 的保存前快照。
+- 權限查核：目前 Supabase SQL 工具連線角色是 `postgres`，已具 `private` schema USAGE 及相關表 SELECT 權限；該角色亦有寫入類權限。`query_logs` 是 read-only。**不需要擴大任何資料庫權限；也不應為 M-01 再授予權限。** 本輪只執行 SELECT／read-only logs，未寫入資料。
+
+### 7.2 目前不要做的事
+1. 不要關閉／重開目前那筆 Trip 來冒充原始 Route 操作的 reload 驗證：其 `updated_at` 晚於原 Route traces，原始操作 snapshot 已無法證明未被後續操作改動。
+2. 不要求使用者重做新增卡片、刪除中間卡片或時間調整；也不為原始資料不足而建立新的正式 Trip 測試情境。這些都不是目前計畫授權的補證方式。
+3. 不擴大 DB 權限、不加查所有歷史 Trip、不查帳單、不推算 provider request 數，也不改正式資料。
+
+### 7.3 真正缺失的證據與最小診斷補強（需另行核准後才實作）
+- **前端 Route→Edge 關聯缺口：** `src/services/travelRouteService.ts:getRouteEstimate()` 產生的 `traceId` 只寫入本機診斷；`supabase.functions.invoke("travel-route")` 沒有傳送該 ID。需要未來由前端送出 opaque correlation ID，Edge 以相同 ID 記錄 ingress／action 分支，才能逐筆 join。不得記錄 Trip、Card、Place ID、座標、API key 或 provider body。
+- **Provider HTTP attempt 缺口：** `travel-route` 的 `requestRoute()` 可能在 Transit fallback 再呼叫一次；目前只有 Edge ingress、cache／RPC 事件，沒有每次 provider dispatch／response 的結構化事件。最小補強是在每次 provider fetch 前後記錄同一 opaque correlation ID、attempt 序號、mode、結果類別／HTTP status／耗時；不記錄 request body、response body 或 API key。
+- **Save／readback 缺口：** `src/services/itineraryCloudSaveService.ts:saveItineraryDaysDataCloud()` 已產生 `operationId`，RPC 亦回傳 `saved/current_version/updated_at`，但目前沒有將這些資料寫入 Route DEBUG；`src/hooks/useTripWorkspace.ts` 的成功路徑亦未留下對應的 readback evidence。最小補強是在 save completion 記錄 opaque operation ID、saved、currentVersion、updatedAt；在實際雲端讀回時記錄 observedVersion、updatedAt、estimate 欄位比對布林結果。不得輸出 daysData、Trip/card/place identifiers 或完整估算內容。
+- 上述需要修改前端診斷及 `travel-route` Edge logging，屬程式／Edge 診斷變更；**目前沒有授權實作、部署或修改任何程式**。若之後核准，先在本機測試驗證資料白名單及關聯，再由使用者另行核准正式發布／Edge 部署。
+- 2026-12-01 已完成獨立設計附件：[M-01 Route 端到端診斷補強設計](M-01-map-route-diagnostics-design.md)，並已依 DIAG-01 對齊共用 v2 event envelope、operationRef／correlationId／rpcOperationId、random opaque estimateRef、typed allowlist、10,000-event shared cap、Recorder integrity／partial export 及跨 reload 不可假配對規則。四份文件目前等待整體審查；不構成實作或部署授權。
+
+### 7.4 M-01 下一個實際動作
+- 原始 2026-12-01 操作的 Save 歸屬及 reload 同值證據，已由既有 logs、private save authorization 與 day history 的資料保留能力證明不可恢復；不再重查同一時間窗、不再重開已變動 Trip，也不再擴權。
+- **M-01 維持 BLOCKED**：原始案例的持久化驗證缺口無法由既有資料補齊；M-02 不得開始。
+- 若未來日常操作自然產生新的合格 Route／Save／readback trace，才可作為新的證據追加；若要主動重做控制式操作或補強診斷程式，必須先取得使用者對新驗證／診斷變更範圍的明確核准。
