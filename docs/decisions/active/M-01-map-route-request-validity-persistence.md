@@ -83,7 +83,7 @@
 | M-01-A | COMPLETE | 三份 V3.11.14 原始 route-debug、2026-12-02 兩份 V3.11.16 原始 route-debug、各自同窗 Supabase Edge／Function logs | 已確認 2026-12-02 第一份操作 10 筆 `travel-route` POST：2 筆 `routeEstimate`、4 筆 `placePhotos`、4 筆 `placeAutocomplete`（後者依前端呼叫順序及相應 trace 內部行為歸因；Gateway 未保留 body action）。第二份操作 1 筆 Route POST，與刪除後重估 correlation 一致。既有舊版 2026-12-01 14 筆 POST 的歷史未知項不回頭重查。 |
 | M-01-B | COMPLETE | 既有 `getSavedTravelEstimate`、preferred mode、include／節點過濾、expiry 清理、雲端序列化／反序列化及 2026-12-02 validity events | 既有四筆 V3.11.14 estimate 均由 missing_estimate 觸發並建立；159 次 validity 全 valid。2026-12-02 新增／刪除操作後，前端 invalidation 與新 estimate 建立均有記錄；未發現本次新 estimate 被 merge 清除。 |
 | M-01-C | COMPLETE（本次操作鏈） | V3.11.16 前端 correlation、`travel-route` Edge v23 Function logs、PostgREST trace、cache／reservation／Provider attempt | 新增高雄與屏東各一筆、刪除中間高雄後一筆，三筆皆有 Route estimate correlation；各自 Provider attemptIndex=1、HTTP 200、resultPresent=true；三筆皆 cached=false，cache reservation／query-slot／store／release 流程成功。第一筆 Session 額外 8 筆 POST 已分類為 4 組候選地點搜尋及照片取得，非額外 Route estimate。 |
-| M-01-D | BLOCKED | 2026-12-02 同窗 Gateway 的三筆 Save RPC／版本讀取／Trip GET、`private.itinerary_save_authorizations`、現行 Trip version／estimate snapshot | 觀察到三筆 `tc_save_itinerary_days` POST 200（06:01:08.970、06:01:57.598、06:02:51.791 UTC），其前後亦有 version／Trip GET 請求；2026-12-02 06:08:32.494 UTC 另有一筆 Save POST 200。惟缺少 Route estimate operationRef 到 Save operationId 的關聯，PostgREST 不暴露 response body，save authorization 表無可見 rows，現行雲端 version 27 的四筆 estimate queriedAt 均不在本輪時間窗。故無法證明本輪三筆 Route estimates 被保存及 readback；也不能把相鄰 Trip GET 直接當作 readback matched。 |
+| M-01-D | BLOCKED | V3.11.16 原始案例：同窗 Gateway 的三筆 Save RPC／版本讀取／Trip GET 無法直接連結至 estimate；現行 Trip version 27 的四筆 estimate queriedAt 均不在該時間窗。新增 V3.11.17 Android PWA Session `2452f067-f811-45ab-be4f-f8d489ea33c4`：4 筆 Route estimate save 均以相同 `operationRef` 對上 `trip_editor.save_rpc.started/result`，並取得 `rpcOperationId`；RPC 均 `saved=true`，版本 6→7、7→8、9→10、10→11。 | 新 Session 已補足 Route estimate→Save RPC 的 operationRef／rpcOperationId 關聯；但 4 筆 `readbackObserved=false`，沒有 `route_estimate_hydration_observed`，只證明 Save RPC 成功，未證明 estimate 雲端讀回同值。90 筆 `saved_estimate_validation`（86 valid、4 missing）另有 6 個 opaque ref 欄位遭 sanitizer 拒絕，無法逐卡歸屬。原始 V3.11.16 案例仍不可回溯證明；M-01-D 維持 BLOCKED。 |
 | M-01-E | BLOCKED | A–D 現有證據結論 | A／B／C 已完成；沒有發現本輪額外 Route estimate、retry 或 Provider attempt 重複。D 未達 estimate-specific save／readback 證據條件，M-01 不得 PASS，M-02 不得開始。 |
 
 ### 2026-12-01｜M-01 啟動與 A 初步證據盤點
@@ -293,3 +293,32 @@
 - 已新增 Route diagnostics 動態測試與靜態 wiring 驗證；已通過 Deno diagnostics tests、Edge deno check、前端 TypeScript、lint、production build、docs links。
 - Route Edge 完整 mocked handler integration、正式 Edge log coverage／retention、真實 Route／Save／reload session 仍未驗證；同一 runtime reload 以外的完整瀏覽器重啟無法延續記憶體 baseline。M-01 根因調查仍 BLOCKED，不得開始 M-02。
 - 未新增 DB／RPC／query／Provider fetch，未改變 Route 業務行為，未部署／修改 Secrets／Cron，未 commit／push。
+
+### 7.6 2026-12-02 V3.11.17 Android PWA Route／Save 實機證據
+
+- **來源：** `travel-companion-route-debug-2026-12-02T12-57-26-658Z.json`；Session `2452f067-f811-45ab-be4f-f8d489ea33c4`；appVersion `3.11.17`；gitCommit `d46f1367e08ca21cedc3160877af17515e699636`；Android／Chrome／standalone PWA；371 events，371 persisted，writeFailed=0、dropped=0、truncated=false、queueDrained=true；`rejectedFieldCount=764`，故 `integrityStatus=incomplete`。
+- **Route estimate→Save RPC 關聯：** 本 Session 有 4 筆 `route_estimate_save_cloud_result`。每筆 `operationRef` 均與同一操作的 `trip_editor.save_rpc.started/result` 相同，並可取得 `rpcOperationId`；4 次 RPC 均 `saved=true`。版本依序為 expected/current 6→7、7→8、9→10、10→11。`route_estimate_save_payload_prepared` 與 local save 階段的 `identityMatched=true`，證明估算在送出前的本地 payload 中存在。
+
+| Route correlationId | operationRef | rpcOperationId | Version |
+|---|---|---|---|
+| `92d0ea51-a4c9-41a1-8ec7-065d5a8ad153` | `4a71a870-e962-4baf-80c7-ad1ceee5d283` | `3a46f879-7977-49d4-b22d-80c28c192512` | 6→7 |
+| `91894bf9-26f1-4c29-9fc6-77cbf7460a22` | `d914671a-a24f-4dc6-8cd1-7479bd6b48dd` | `9935f309-6ae8-4e2f-81ae-9ab7a705186f` | 7→8 |
+| `766f48d6-8c25-4d2e-97a1-9b1c626bd0ec` | `d230630d-b072-4388-a5b3-5f901e38d1d9` | `5297c9d2-9e5b-4183-abaa-94e3307f13b8` | 9→10 |
+| `3790bedd-b464-4586-b1b3-6e4bb099fec3` | `0bde68ef-1a5e-4ac7-a53a-64eeaf8aecf1` | `23a4e118-43dc-475b-bc86-91ef318fe48a` | 10→11 |
+
+- **仍缺 estimate-specific readback：** 四筆 `route_estimate_save_cloud_result` 全為 `cloudSynced=true`、`readbackObserved=false`；本 Session 沒有 `route_estimate_hydration_observed` 或 `route_estimate_save_readback`。`trip_editor.version_read` 的 `stage=readback` 只讀取版本，不是 estimate 欄位讀回。故可確認 Save RPC 成功及 operation 關聯，不能宣稱四筆 estimate 已經雲端讀回同值。
+- **readback context 限制：** `useTripWorkspace.ts` 的 `routeEstimateReadbackContextRef.current` 在每次 Save 以 `routeEstimateDiagnostics` 覆寫；後續 `reloadCurrentTrip(true)` 只會比較當時仍保留的 context。連續完成四次 Save 後才做一次 Cloud reload，最多只能驗證最後一次 Save 的 estimate；若要逐筆驗證，需每次 Save 後各自觸發 readback，或另行核准調整診斷 context 保存方式。
+- **validity 診斷欄位丟失根因：** 本 Session 有 90 筆 `saved_estimate_validation`（86 `valid`、4 `missing_estimate`）。`getSavedTravelEstimate()` 每筆都傳入 `originCardRef`、`destinationCardRef`、`originPlaceRef`、`destinationPlaceRef`、`estimateOriginPlaceRef`、`estimateDestinationPlaceRef` 六個 opaque refs；雖列在 `SAFE_DIAGNOSTIC_KEYS`，但 `sanitizeTypedData()` 沒有 opaque-ref 字串型別分支，這六個欄位不在 `boundedStringKeys`，最後落入只接受 number／boolean 的 fallback 而被拒絕。因此此路徑預期造成 90×6=540 個 rejected fields；764 總數中其餘 224 個來源尚未拆解，不可歸因到特定 domain。這也解釋匯出 JSON 為何看不到 validation 的卡片／地點參照。
+- **判定：** 本 Session 已補足 Route estimate→Save RPC operationRef／rpcOperationId 關聯，但沒有 estimate-specific Cloud readback；M-01-D／E 維持 BLOCKED，M-02 不得開始。六個 opaque refs 原先放在 `data` 與 DIAG-01 §5.2／§11.1「opaque UUID／ref 一律放頂層 envelope」規則衝突；不可單純放寬 `boundedStringKeys` 讓 refs 留在 data。
+- **診斷修正（本機 develop，尚未部署）：** `recordRouteDiagnosticEvent` 現在可接收既有 envelope `refs`，並將 refs 納入 dedupe signature；`saved_estimate_validation` 改為將 estimate owner 的 `originCardRef`／`originPlaceRef` 放在頂層 `cardRef`／`placeRef`，從 domain data 移除六個 opaque refs，並自 data allowlist 移除這六個鍵。此處只保留 estimate owner（origin）識別；destination 的確認與 key-match 仍以既有 boolean 欄位表達，不保留 destination card/place 的 opaque refs，也沒有擴充共用 schema。此 legacy validation path 目前沒有可沿用的 runtime `estimateRef` handle，因此依設計的「estimateRef（可得時）」規則先不輸出；不得以 Card／Place ID 或 estimate content 推導 estimateRef。
+- **驗證：** 新增 recorder persistence/export regression，確認 `cardRef`、`placeRef`、`correlationId` 出現在 v2 envelope、domain data 不含 opaque refs，且有效 refs 不增加 `rejectedFieldCount`；更新 source contract verifier。使用 Node 22.23.2／npm 10.9.8 執行 `npm run build` 全鏈成功（含 Route diagnostics verifier、recorder tests、兩份 TypeScript noEmit、Vite production build 與 postbuild security/weather bundle checks）；`npm run verify:docs-links` 與 `git diff --check` 亦通過。尚未部署、commit 或 push。
+- **後續驗收界線：** 下一份含此修正的 Android/PWA 診斷匯出，應確認 90 筆 `saved_estimate_validation` 的 origin card/place refs 能出現在頂層，且不再由這六個 data 欄位造成約 540 次 rejected fields；其餘 224 個舊 Session rejected fields 來源仍未知。這項診斷修正不補足 estimate-specific Cloud readback，M-01-D／E 仍 BLOCKED。
+
+### 2026-12-03｜M-D1／M-D2／M-D4 修改範圍與 TDD 驗收計畫
+
+- **文件整理：** 新增 [M-01 Route Estimate 診斷缺口修改範圍與 TDD 驗收計畫](M-01-route-estimate-diagnostic-gap-plan.md)，狀態 Proposed，交由 DIAG-01 進行整合審查。
+- **修改包：** M-D1 endpoint opaque refs；M-D2 同一 runtime 內按 Trip／estimateRef 累積及隔離多筆未核對 context；M-D4 完整 Estimate content equality 與 expiry validity 分離。
+- **TDD 範圍：** endpoint envelope／匯出隱私、五種 Save caller 的起訖節點配對、多次 Save context 累積與 Trip 隔離、欄位 equality／unknown 狀態，以及既有 Route／Itinerary／Recorder regression。
+- **明確排除：** M-D3 跨完整 runtime reload baseline 持久化；成功 Save 後新增 Cloud readback；任何新增 RPC／DB query／Provider fetch／Trip reload；業務保存及 Route 行為修改。
+- **待 DIAG-01 決定：** `queriedAt`、`transitDaytimeFallback`、`transitVehicle` 是否屬於 equality 契約；endpoint event／context lifecycle／unknown 語意細節。
+- **狀態與限制：** 本次只整理文件，未修改程式或測試，未執行 TDD；M-01-D／E 及 M-01 整體仍 BLOCKED，M-02 不得開始。未 commit／push。
