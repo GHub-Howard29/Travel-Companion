@@ -13,7 +13,7 @@ const repository = readSource("src/services/tripRepository.ts");
 const cloudService = readSource("src/services/tripCloudService.ts");
 
 assert.match(repository, /updateTripWithVersionRecovery/);
-assert.match(repository, /getCloudTripRecord\(supabase, record\.meta\.id\)/);
+assert.match(repository, /getCloudTripRecord\(supabase, record\.meta\.id,\s*diagnostics\s*\?\s*\{/);
 assert.match(repository, /error instanceof TripVersionConflictError/);
 assert.match(cloudService, /export const getCloudTripRecord/);
 assert.match(cloudService, /\.eq\("id", tripId\)[\s\S]*?\.maybeSingle\(\)/);

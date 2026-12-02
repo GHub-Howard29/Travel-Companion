@@ -106,6 +106,7 @@ import {
 import { syncItineraryCoverOfflineCache } from "./services/itineraryCoverOfflineCache";
 import {
   createRouteDiagnosticOperationRef,
+  getCurrentDiagnosticOperationRef,
   getRouteDiagnosticTripRef,
   isRouteDiagnosticsActive,
   recordDiagnosticEvent,
@@ -433,6 +434,7 @@ function ConfiguredApp({
   const tripEditorLeaseInFlightRef = useRef(false);
   const tripEditorLeaseTripIdRef = useRef<string | null>(null);
   const tripEditorSubmitPromiseRef = useRef<Promise<void> | null>(null);
+  const tripEditorUiCommitRef = useRef<{ operationRef: string; tripId: string } | null>(null);
   const itineraryIdentityLeaveRef = useRef<(() => Promise<void>) | null>(null);
   const logoutInProgressRef = useRef(false);
   const [isSharedDataManageMode, setIsSharedDataManageMode] = useState(false);
@@ -465,6 +467,21 @@ function ConfiguredApp({
   useEffect(() => {
     void resumeDiagnosticSession();
   }, []);
+
+  useEffect(() => {
+    const pending = tripEditorUiCommitRef.current;
+    if (!pending || !isRouteDiagnosticsActive()) return;
+    const currentTripCommitted = currentTrip?.id === pending.tripId;
+    const tripOptionsCommitted = tripOptions.some((trip) => trip.id === pending.tripId);
+    if (!currentTripCommitted || !tripOptionsCommitted || isLoading || selectedTripId !== pending.tripId || isTripEditorOpen) return;
+    recordDiagnosticEvent({
+      domain: "trip_editor", event: "trip_editor.ui.state_commit",
+      refs: { operationRef: pending.operationRef, tripRef: getRouteDiagnosticTripRef(pending.tripId) ?? undefined },
+      data: { source: "trip-editor", stage: "ui_outcome", currentTripCommitted, tripOptionsCommitted, modalOpen: false, isLoading, selectedTripMatches: true },
+    });
+    tripEditorUiCommitRef.current = null;
+    setCurrentDiagnosticOperationRef(null);
+  }, [currentTrip?.id, tripOptions, isLoading, selectedTripId, isTripEditorOpen]);
 
   useEffect(() => {
     let timer = 0;
@@ -977,7 +994,7 @@ function ConfiguredApp({
   };
   const handleTripEditorSubmit = (input: TripEditorInput) => {
     const submit = (async () => {
-    const operationRef = createRouteDiagnosticOperationRef();
+    const operationRef = getCurrentDiagnosticOperationRef() ?? createRouteDiagnosticOperationRef();
     setCurrentDiagnosticOperationRef(operationRef);
     const diagnosticTripRef = getRouteDiagnosticTripRef(tripEditorMode === "edit" ? tripEditorTargetTripId : null);
     const recordSubmitEvent = (event: string, data?: Record<string, unknown>) => {
@@ -1046,6 +1063,7 @@ function ConfiguredApp({
       } else {
         await updateTrip(nextInput, canManageEditors, operationRef ?? undefined);
       }
+      if (editingTripId && operationRef) tripEditorUiCommitRef.current = { operationRef, tripId: editingTripId };
       recordSubmitEvent("trip_editor.submit_completed", { stage: "ui_outcome", resultPresent: true });
       if (editingTripId) await closeTripEditor();
       else setIsTripEditorOpen(false);
@@ -1069,7 +1087,9 @@ function ConfiguredApp({
       setIsLoading(false);
     }
     })();
-    void submit.finally(() => setCurrentDiagnosticOperationRef(null));
+    void submit.finally(() => {
+      if (!tripEditorUiCommitRef.current) setCurrentDiagnosticOperationRef(null);
+    });
     tripEditorSubmitPromiseRef.current = submit;
     const clearSubmitLock = () => {
       if (tripEditorSubmitPromiseRef.current === submit) {
@@ -1720,6 +1740,20 @@ function ConfiguredApp({
           isOpen={isTripEditorOpen}
           onClose={() => { void closeTripEditor(); }}
           onSubmit={handleTripEditorSubmit}
+          onDiagnosticSubmitStart={() => {
+            const operationRef = createRouteDiagnosticOperationRef();
+            setCurrentDiagnosticOperationRef(operationRef);
+            return operationRef;
+          }}
+          onDiagnosticEvent={(operationRef, event, data) => {
+            if (!isRouteDiagnosticsActive()) return;
+            recordDiagnosticEvent({
+              domain: "trip_editor", event,
+              refs: { operationRef, tripRef: getRouteDiagnosticTripRef(tripEditorTargetTripId) ?? undefined },
+              data: { source: "trip-editor", ...data },
+            });
+          }}
+          onDiagnosticSubmitEnd={() => setCurrentDiagnosticOperationRef(null)}
           onCreateFromExcel={handleTripExcelCreate}
           onDelete={
             tripEditorMode === "edit" && adminProfile?.role === ROLE.SUPER_ADMIN

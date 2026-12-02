@@ -2,8 +2,8 @@
 
 - **文件狀態：** 部分 Accepted（2026-12-01）：DIAG-01 已核准的共用格式、隱私、Recorder 完整性及既有診斷相容邊界適用於本文件；Weather 專屬診斷設計仍須依其明列範圍實作前另行核准。**本文件核准不代表 W-01 根因調查 PASS，也不授權實作或部署。**
 - **設計目的：** 建立可由使用者卡片新增／修改起始，逐 target 追蹤至 Weather 資料進入 React State、完成 DOM render 並符合顯示條件的診斷鏈。
-- **適用範圍：** Travel-Companion V3.11.14 現行 Weather 前端、`weather-forecast` Edge Function、LocalStorage／DB cache、Open-Meteo Provider、Trip 保存／rebase、Trip 切換與 PWA reload／restart。
-- **實作狀態：** 尚未實作。本文件只提出設計，不授權修改程式、測試、資料庫、RPC、Secrets、Edge Function、部署或 Git。
+- **起始盤點基準：** Travel-Companion V3.11.14 Weather 前端／Edge；後續依 V3.11.16 實際程式與 DEBUG 匯出更新缺口。涵蓋 LocalStorage／DB cache、Open-Meteo Provider、Trip 保存／rebase、Trip 切換與 PWA reload／restart。
+- **實作狀態：** 部分實作。V3.11.16 已有共用 Recorder／Session、Weather Effect／result／render 的初步事件及 Weather Edge Session gating；但 DIAG-01／本文件 §5–§8 的 Weather target end-to-end correlation、逐 target Edge result、Effect disposition、State／DOM proof 與 showWeather provenance 尚未完整落實。本文件只定義剩餘設計，不授權新增修改程式、測試、資料庫、RPC、Secrets、Edge Function、部署或 Git。
 - **既有診斷承載：** 優先沿用 `src/utils/temporaryRouteDiagnostics.ts` 的 Route Diagnostics Session／IndexedDB／JSON export，以及 Edge Function 現有結構化 log；不新增資料庫、RPC、遠端記錄服務或第二套診斷儲存。
 
 ---
@@ -553,8 +553,72 @@ React cleanup callback 本身不一定知道是 dependency change 還是 unmount
 
 實作授權、Edge 部署及其他跨線決策統一見 DIAG-01 §11.8；本文件不自行授權。
 
-## 15. 範圍排除與完成狀態
+## 15. DIAG-01 核對後的 W-01 實際缺口（待補實作／驗證）
 
+本節不是新增或重複定義診斷架構。共用契約以 [DIAG-01 §5–§12](DIAG-01-shared-diagnostics-architecture.md) 為準；Weather 專屬事件名稱、觸發位置及必要欄位以本文件 §5–§8 為準。本節只列出核對 DIAG-01、W-01 既有設計、目前程式及 V3.11.16 匯出後，仍未落實或尚未取得證據的項目。
+
+### 15.1 已由 DIAG-01 定案，不得重複當成新規格
+
+以下已是既有契約，後續實作只需遵循及驗收，不另造第二套：
+
+- v2 event envelope、頂層 `operationRef`／`correlationId`／`effectRef`／`generation`／`targetRef`／`providerGroupRef`、安全隨機 opaque refs 及 runtime scope：DIAG-01 §5–§6。
+- Weather target 建立／排除、Effect generation／cleanup、LocalStorage、逐 target Edge result／response mapping、Provider group、State commit／DOM render、showWeather 手動／自動／merge／readback：本文件 §5–§8，並由 DIAG-01 §7、§12.2 統合。
+- `diagnostic_target_ref` 由前端逐 target 傳入、Edge 驗證格式後原樣回傳；Edge 以 `providerGroupRef` 關聯實際 cache／Provider group：DIAG-01 §8.2。
+- 共用 typed allowlist、10,000 events cap、Recorder integrity／partial export、v1／v2 相容、隱私限制：DIAG-01 §9–§10。
+- Session gating、Weather Edge `WEATHER_DIAGNOSTICS_ENABLED` 與有效前端 correlation 的雙重條件，以及不改既有 error logs：DIAG-01 §11.5；Weather Edge gating 已於 V3.11.16 落地，不列為本輪待補項。
+- 不新增 DB／RPC／Provider fetch／成功後 Readback，不改業務 Eligibility／Cache／Retry／UI 行為：DIAG-01 §11.6、§14。
+
+### 15.2 已由程式與 V3.11.16 證據確認的實作缺口
+
+| 項目 | 現有程式／匯出證據 | 真正待補項（依既有契約） |
+|---|---|---|
+| Target 建立與跨層識別 | `ItineraryPage.tsx` 目前在收到 Edge 結果時才呼叫 `getRouteDiagnosticTargetRef()`；`weather_edge_invoke_started` 的 legacy wrapper 只把 `targetRefs` 第一筆提升到 envelope。V3.11.16 Edge request／response 沒有逐 target ref | 在 target 建立時產生並保存每個 targetRef；同一 ref 隨 request item 傳至 Edge、由 Edge 原樣回傳，再供前端 result／cache／State／DOM 事件沿用。批次事件不得假裝代表第一個 target |
+| Edge item validation／result | Edge 目前只有 `weather_request_received` 的批次 item count；候選驗證、batch limit、daily／interval mapping 沒有逐 item 的診斷事件，response 也未回傳 `diagnostic_target_ref` | 依 W-01 §5.4 實作既定 `weather_target_validation_result`、`weather_target_result_emitted` 及 response ref echo；不新增 request、RPC 或資料讀取 |
+| Eligibility reason | `getDestinationLocalEligibility()` 已計算具體 eligibility；`interval_cache_decision` 只輸出 cache hit/miss、refresh required/suppressed 等欄位。V3.11.16 14 筆無法區分 `long_range`／`date_passed`／`arrival_passed` | 在既有 cache decision event 補上 DIAG-01 typed allowlist 可接受的 eligibility enum／安全 reason 與必要 bucket；不改 Eligibility 判斷 |
+| Provider group 關聯 | Edge 已有 coordinate／daily／interval cache、lease、Open-Meteo dispatched／response／failed logs；目前沒有依 W-01 契約把實際 group 與 target refs 串起來 | 沿用既有 logs，補既定 `providerGroupRef` 及 targetRef 關聯；明確保留 `destination_timezone` 與 `daily`／`interval` forecast stage 區別，不重建 Provider logger |
+| 前端 result mapping | 已有 `weather_target_result_received`，但將 `ineligible`／`long_range` 合併成 `skipped`；result correlation 依賴 response 的 `trace_id`。V3.11.16 14 筆均為 skipped | 沿用／調整既有事件以保留原始安全 result enum、targetRef、providerGroupRef、identity match、result presence；不得把不同 Edge 結果折疊 |
+| Effect generation／response disposition | 有 `weather_effect_setup`／`cleanup`，但 setup 未記 generation／dependency；cleanup 固定記 `target_signature_changed`；response callback 在 cancelled 時直接 return，沒有 discard event | 依 W-01 §5.2／§6 補 generation、replacement reason、pending target 數及 response discarded／consumed 證據；`networkAbortRequested` 只能反映實際 AbortSignal，不可把 cleanup 說成網路取消 |
+| LocalStorage cache | 已有逐 item `weather_local_cache_reused`／`weather_local_cache_skipped` 事件，但未帶 targetRef／cardRef／placeRef；沒有獨立 write outcome | 沿用現有 lookup 事件並補既定 opaque refs；補 LocalStorage write 成功／失敗結果、payload presence／age bucket；不增加 cache read 或 DB query |
+| React State | 現有 `weather_state_write` 是 aggregate event，呼叫 setter 後即記 `stateCommitted=true`，沒有 React commit 後的逐 target 證據 | 依 W-01 §5.6 將 setter 前 request 與 React commit 後 state proof 分開，逐 target 關聯同一 targetRef |
+| DOM／UI proof | `weather_ui_render_consumed` 只在 weather state entry 存在時記錄；`resultPresent` 有檢查 forecast，但 `visible=true`、`hasWeather=true` 是固定值，且沒有 targetRef／DOM connected／rect／computed visibility proof | 依 W-01 §5.6／DIAG-01 §11.7、§12.2 記錄實際 payload、identity、DOM 與 visibility；不得以固定常數或 render function 執行代替 DOM commit |
+| showWeather provenance | 目前未見 Weather 專屬手動 toggle、save、auto-disable、merge field resolution、cloud readback 的診斷事件 | 依 W-01 §5.7 記錄既有保存／rebase 流程實際發生的來源與結果；只觀測既有流程，不增加 readback |
+| Trip／PWA lifecycle | 有一般 Session resumed 及 ItineraryPage mount/unmount 基礎事件；W-01 尚未能以 tripRef／mountRef／Effect generation 證明 Trip A→B→A、cache restore 與新 runtime | 依 W-01 §5.2、§8 補足 Weather 關聯欄位與 lifecycle evidence；不要求 pagehide 一定存在，也不修改 PWA 更新行為 |
+
+### 15.3 Recorder／allowlist 的既有契約與本次證據限制
+
+- DIAG-01 §9 已要求 typed allowlist、`rejectedFieldCount`、integrity 狀態及 partial export；目前程式已有總數計數及 `integrityStatus=incomplete` 判定。
+- V3.11.16 的 `rejectedFieldCount=2008` 只能證明欄位被拒絕，不能證明 2008 筆全屬 Weather。DIAG-01 沒有核准「按 domain／event／key 分類」作為共用 Export schema 的必要欄位，因此本節不把該分類擅自列為 Accepted 規格。
+- W-01 實作驗收必須先以既有 sanitizer／allowlist 測試，確認本節 §15.2 所需 Weather 欄位及 enum 可被接受，且不得把原始敏感值寫入事件。若仍無法判定 2008 筆來源，應將其列為 Recorder 層的獨立證據限制；若要擴充分類計數，另列 Proposed，不得混入本次既定 Weather 最小缺口。
+
+### 15.4 Edge logs 的責任邊界與驗證
+
+- 前端 JSON export 與 Supabase Edge structured logs 依 DIAG-01 §3.2／§8.1 是兩個獨立來源；JSON 不承諾包含 Edge logs，也不新增 aggregator。
+- 使用者只需提供既有本機 JSON。Edge logs 的查詢、`correlationId`／`edgeRequestId` 對照及 retention／sampling／query coverage 核對由工程端執行；不得要求使用者自行查 Dashboard、SQL 或人工 join。
+- 平台自動 invocation log、Function 自訂 log、`execution_id` 與 `correlation_id` 的可查閱性須分別驗證。DIAG-01 已確認單筆 execution detail 可顯示 Function logs，但尚未證明自訂 Weather events 在實際 Session 下可完整查閱，也未證明整段查詢窗口完整。
+- 缺少 Edge event 一律依 DIAG-01 §8.5 標示 `edge_ingress_not_observed`／`not_observed`；未證明 log coverage 前不得推論該階段沒有執行。
+
+### 15.5 W-01 最小完成條件
+
+診斷補強只需落實 §15.2 的既定缺口，並通過下列驗收；不得藉此新增診斷架構或業務行為：
+
+1. 每個 target 在建立時取得獨立隨機 targetRef，從前端 request item、Edge validation／result、response mapping、LocalStorage、State commit 到 DOM render 可逐筆對齊。
+2. Eligibility 的實際結果能由既有 Edge log 分辨；cache／lease／Provider 事件沿用現有紀錄並可按 providerGroupRef 關聯。
+3. Effect cleanup、response discard、State commit 與 DOM render 能分開判讀。
+4. showWeather 手動／自動／merge／既有 readback 的欄位來源可追溯。
+5. JSON export 的 integrity 與 Weather typed fields 通過既有 DIAG-01 驗收；Edge logs 由工程端獨立核對。資料缺失時明確標記 incomplete／not_observed。
+6. 不新增 DB、RPC、Provider fetch、成功後 Readback、遠端診斷儲存或匯出入口；不改 Weather 業務邏輯、Cache、Eligibility、Retry、showWeather 行為或 UI。
+
+### 15.6 補強完成後的使用者操作
+
+1. 在既有 VersionInfoModal 診斷入口開啟 Session。
+2. 在同一 Trip 依序新增／保存卡片，重現舊卡片天氣未立即顯示、後續新增卡片後才恢復的現象。
+3. 關閉診斷 Session，使用既有入口匯出 JSON，提供給工程端。
+
+使用者不需自行查 Dashboard、SQL、Edge logs 或整理多份資料。工程端依 JSON correlation 與 Edge execution 查詢既有 logs；若平台保留／查詢限制使證據不可得，明確回報 `not_observed` 與平台限制，不要求使用者補抓不存在的歷史資料。
+
+
+
+## 16. 範圍排除與完成狀態
 - 不重新調查 BUG039 文件 117 的 fresh-cache remount 去重；僅沿用其既有雙層診斷與 shared correlation 經驗。
 - 不將 W-01 擴大為全面 Weather 效能、Provider SLA、帳務或資料庫權限審查。
 - 不新增資料庫、RPC、table、遠端 log service、第三方監控平台或新的診斷匯出入口。

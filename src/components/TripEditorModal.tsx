@@ -48,6 +48,10 @@ interface TripEditorModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (input: TripEditorInput) => Promise<void>;
+  onDiagnosticSubmitStart?: () => string | null;
+  onDiagnosticEvent?: (operationRef: string, event: string, data: Record<string, unknown>) => void;
+  onDiagnosticSubmitEnd?: (operationRef: string) => void;
+  onDiagnosticValidation?: (operationRef: string, valid: boolean) => void;
   onCreateFromExcel: (
     workbook: ParsedTripExcel,
     requestId: string,
@@ -228,6 +232,10 @@ export const TripEditorModal = ({
   isOpen,
   onClose,
   onSubmit,
+  onDiagnosticSubmitStart,
+  onDiagnosticEvent,
+  onDiagnosticSubmitEnd,
+  onDiagnosticValidation,
   onCreateFromExcel,
   onDelete,
   historicalTripEndDate,
@@ -268,6 +276,21 @@ export const TripEditorModal = ({
     input: TripEditorInput;
     impacts: RemovedDayImpact[];
   } | null>(null);
+  const diagnosticOperationRef = useRef<string | null>(null);
+  const startDiagnosticSubmit = () => {
+    if (mode !== "edit" || diagnosticOperationRef.current) return diagnosticOperationRef.current;
+    const operationRef = onDiagnosticSubmitStart?.() ?? null;
+    diagnosticOperationRef.current = operationRef;
+    if (operationRef) onDiagnosticEvent?.(operationRef, "trip_editor.submit.started", { stage: "submit", source: "trip-editor" });
+    return operationRef;
+  };
+  const recordDiagnosticSubmit = (event: string, data: Record<string, unknown>) => {
+    if (diagnosticOperationRef.current) onDiagnosticEvent?.(diagnosticOperationRef.current, event, data);
+  };
+  const endDiagnosticSubmit = () => {
+    if (diagnosticOperationRef.current) onDiagnosticSubmitEnd?.(diagnosticOperationRef.current);
+    diagnosticOperationRef.current = null;
+  };
   const [shrinkConfirmationStep, setShrinkConfirmationStep] = useState<1 | 2>(1);
   const [creationMethod, setCreationMethod] = useState<"manual" | "excel">("manual");
   const [isExcelCancelHovered, setIsExcelCancelHovered] = useState(false);
@@ -570,7 +593,12 @@ export const TripEditorModal = ({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!title.trim() || !departureDate || dayCount < 1) return;
+    if (mode === "edit") startDiagnosticSubmit();
+    if (!title.trim() || !departureDate || dayCount < 1) {
+      recordDiagnosticSubmit("trip_editor.submit.validation_result", { stage: "validation", valid: false, reason: "unknown" });
+      endDiagnosticSubmit();
+      return;
+    }
 
     const participantRows = parseParticipantAssignments(participantAssignments);
     const nextParticipants = canManageEditors
@@ -637,6 +665,11 @@ export const TripEditorModal = ({
       return;
     }
 
+    if (mode === "edit" && diagnosticOperationRef.current) {
+      onDiagnosticValidation?.(diagnosticOperationRef.current, true);
+      recordDiagnosticSubmit("trip_editor.submit.validation_result", { stage: "validation", valid: true, result: "success" });
+    }
+
     const input: TripEditorInput = {
       title,
       departureDate,
@@ -658,22 +691,33 @@ export const TripEditorModal = ({
     setFormError("");
     releaseFocusedControl();
     if (impacts.length > 0) {
+      recordDiagnosticSubmit("trip_editor.submit.confirmation_required", { stage: "submit", removedDayCount: impacts.length, result: "pending" });
       setShrinkConfirmationStep(1);
       setPendingShrink({ input, impacts });
       return;
     }
 
+    recordDiagnosticSubmit("trip_editor.submit.confirmation_result", { stage: "submit", decision: "confirmed", result: "success" });
     setIsSaving(true);
-    await onSubmit(input);
-    setIsSaving(false);
+    try {
+      await onSubmit(input);
+    } finally {
+      setIsSaving(false);
+      endDiagnosticSubmit();
+    }
   };
 
   const confirmShrink = async () => {
     if (!pendingShrink) return;
 
+    recordDiagnosticSubmit("trip_editor.submit.confirmation_result", { stage: "submit", decision: "confirmed", result: "success" });
     setIsSaving(true);
-    await onSubmit(pendingShrink.input);
-    setIsSaving(false);
+    try {
+      await onSubmit(pendingShrink.input);
+    } finally {
+      setIsSaving(false);
+      endDiagnosticSubmit();
+    }
   };
 
   const handleDelete = async () => {
@@ -770,6 +814,8 @@ export const TripEditorModal = ({
             <button
               type="button"
               onClick={() => {
+                recordDiagnosticSubmit("trip_editor.submit.confirmation_result", { stage: "submit", decision: "cancelled", result: "cancelled" });
+                endDiagnosticSubmit();
                 setPendingShrink(null);
                 setShrinkConfirmationStep(1);
               }}

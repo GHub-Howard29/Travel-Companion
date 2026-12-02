@@ -80,11 +80,11 @@
 
 | 分片 | 狀態 | 實際檢查／證據 | 結果／未完成 |
 |---|---|---|---|
-| M-01-A | IN PROGRESS | 三份 V3.11.14 route-debug、各自同窗 Supabase Edge logs、既有 PASS 案例與可用關聯鍵 | 三份 session 共 4 筆前端 `card-save-auto-route`，全部成功；另有 14 筆同窗 `travel-route` Edge POST，但前端 trace ID 未傳至後端，無法逐筆 join。Edge request_id 與其內部 PostgREST trace_id 可直接關聯；非 Route 的 gateway caller/action 統計仍由 S-02 負責 |
-| M-01-B | IN PROGRESS | estimate eligibility／validity、preferred mode、include 設定、expiry 清理、雲端序列化／反序列化及 merge | 4 筆新估算均由 `missing_estimate` 觸發並成功建立；後續可見驗證皆為 `valid`。第三份 session 共 159 次 validity 驗證，全部 `valid`；未觀察到 expiry、key mismatch 或 merge invalidation。頁面狀態有效不等於雲端讀回已證明 |
-| M-01-C | IN PROGRESS | 4 筆前端 invoke、14 筆同窗 Route Edge POST、內部 cache/reservation RPC 及 provider log 可用性 | 前端 4 筆全部 success，其中 3 筆 `cached=false`、1 筆 `cached=true`；Edge 同窗 POST 數量無法與前端逐筆對應。Edge logs 有 3 組完整 claim/query-slot/store/release，均 HTTP 200；provider outbound 無獨立正式 log，不能確認外部 provider 實際呼叫數 |
-| M-01-D | IN PROGRESS | `ItineraryPage` save path、`useTripWorkspace.saveItineraryTripDetail`、`tc_save_itinerary_days` 契約、三個時間窗 Save logs 與 DEBUG reload 證據 | 同窗可見多筆 `tc_save_itinerary_days` HTTP 200，但無 request payload／response body／estimate 專屬 operation ID，不能歸因到 4 筆 route estimate；三份 DEBUG 均無明確 save-completed、雲端 readback 或 reload event。第三份 159 次 `valid` 只能證明當時畫面持有有效 estimate，不能代替持久化證據 |
-| M-01-E | NOT STARTED | 三份 session 與同窗 Route Edge logs 的可證明範圍／未知項 | 尚不能判定 14 筆 Route Edge POST 中哪些對應本次 4 筆前端操作，也無 provider 次數及 estimate-specific persistence 證據；不判定 M-01 PASS，M-02 不得開始 |
+| M-01-A | COMPLETE | 三份 V3.11.14 原始 route-debug、2026-12-02 兩份 V3.11.16 原始 route-debug、各自同窗 Supabase Edge／Function logs | 已確認 2026-12-02 第一份操作 10 筆 `travel-route` POST：2 筆 `routeEstimate`、4 筆 `placePhotos`、4 筆 `placeAutocomplete`（後者依前端呼叫順序及相應 trace 內部行為歸因；Gateway 未保留 body action）。第二份操作 1 筆 Route POST，與刪除後重估 correlation 一致。既有舊版 2026-12-01 14 筆 POST 的歷史未知項不回頭重查。 |
+| M-01-B | COMPLETE | 既有 `getSavedTravelEstimate`、preferred mode、include／節點過濾、expiry 清理、雲端序列化／反序列化及 2026-12-02 validity events | 既有四筆 V3.11.14 estimate 均由 missing_estimate 觸發並建立；159 次 validity 全 valid。2026-12-02 新增／刪除操作後，前端 invalidation 與新 estimate 建立均有記錄；未發現本次新 estimate 被 merge 清除。 |
+| M-01-C | COMPLETE（本次操作鏈） | V3.11.16 前端 correlation、`travel-route` Edge v23 Function logs、PostgREST trace、cache／reservation／Provider attempt | 新增高雄與屏東各一筆、刪除中間高雄後一筆，三筆皆有 Route estimate correlation；各自 Provider attemptIndex=1、HTTP 200、resultPresent=true；三筆皆 cached=false，cache reservation／query-slot／store／release 流程成功。第一筆 Session 額外 8 筆 POST 已分類為 4 組候選地點搜尋及照片取得，非額外 Route estimate。 |
+| M-01-D | BLOCKED | 2026-12-02 同窗 Gateway 的三筆 Save RPC／版本讀取／Trip GET、`private.itinerary_save_authorizations`、現行 Trip version／estimate snapshot | 觀察到三筆 `tc_save_itinerary_days` POST 200（06:01:08.970、06:01:57.598、06:02:51.791 UTC），其前後亦有 version／Trip GET 請求；2026-12-02 06:08:32.494 UTC 另有一筆 Save POST 200。惟缺少 Route estimate operationRef 到 Save operationId 的關聯，PostgREST 不暴露 response body，save authorization 表無可見 rows，現行雲端 version 27 的四筆 estimate queriedAt 均不在本輪時間窗。故無法證明本輪三筆 Route estimates 被保存及 readback；也不能把相鄰 Trip GET 直接當作 readback matched。 |
+| M-01-E | BLOCKED | A–D 現有證據結論 | A／B／C 已完成；沒有發現本輪額外 Route estimate、retry 或 Provider attempt 重複。D 未達 estimate-specific save／readback 證據條件，M-01 不得 PASS，M-02 不得開始。 |
 
 ### 2026-12-01｜M-01 啟動與 A 初步證據盤點
 

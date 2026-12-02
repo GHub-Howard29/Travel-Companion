@@ -1,11 +1,11 @@
 # T-01 Trip Editor 保存診斷補強設計
 
 - **主線：** T（Trip Editor）
-- **文件性質：** 診斷設計提案；供 W／T／M 三線統合審查
-- **狀態：** 部分 Accepted（2026-12-01）：DIAG-01 已核准的共用格式、隱私、Recorder 完整性、UI 階段語意及不新增診斷用遠端讀取適用於本文件；Trip Editor 專屬診斷實作仍須另行授權。
+- **文件性質：** T-01 Trip Editor 診斷設計與實作依據；共用契約由 DIAG-01 管理。
+- **狀態：** 部分 Accepted（2026-12-01）；T-01 專屬 diagnostics instrumentation 於 2026-12-02 經使用者明確授權並已完成本機實作／驗證。根因調查仍 BLOCKED，實機操作驗收未完成。
 - **適用基準：** Travel-Companion V3.11.14 Trip Editor／Workspace 保存鏈及目前 develop 原始碼
 - **範圍：** 既有 Trip 編輯（updateTrip）；新增旅程／Excel 建立不是本設計的保存主路徑
-- **授權邊界：** 本文件只提出觀測設計，不修改程式、測試、Lease、CAS、Pending、RPC、資料庫、Secrets、部署或 Git。
+- **授權邊界：** 本文件原為觀測設計；使用者於 2026-12-02 明確授權依本設計補齊既有流程的診斷事件與 Recorder allowlist，已完成本機程式／測試。授權不包含改變 Lease、CAS、Pending、RPC 業務行為，亦不包含新增遠端讀取、正式 DB／Secrets／Cron 變更或部署；後續新增範圍仍須另行授權。
 - **診斷 Session：** 開關開啟時須依 DIAG-01 §11.5 主動執行 `startDiagnosticSession`，建立 Session 並將 `diagnostic_session_started` 啟動事件送入 Recorder queue 後才開始記錄；關閉時執行 `stopDiagnosticSession`。診斷關閉不得產生本次新增事件，亦不得影響保存流程。
 
 ## 1. 設計目標與不可變更原則
@@ -653,16 +653,16 @@ C. 減少天數後保存成功。
 
 允許資料限於共用 envelope 頂層的隨機 opaque refs，以及 data 中依 domain typed allowlist 驗證的固定 enum、布林值、整數版本、數量、耗時及不含內容的資料結構摘要。未知 key／錯誤型別／超長字串／超界數值均拒絕並計入 rejectedFieldCount。
 
-## 15. T-01 專屬待確認事項
+## 15. 實作核對與仍待驗收事項
 
-共用 Session、v2 event envelope、operationRef／rpcOperationId／pendingRevisionId 欄位位置、typed allowlist、10,000-event cap、Recorder integrity、partial export 與 v1／v2 相容性均依 DIAG-01，不在本文件重複提出不同版本。T-01 專屬待確認事項如下：
+共用 Session、v2 event envelope、operationRef／rpcOperationId／pendingRevisionId 欄位位置、typed allowlist、10,000-event cap、Recorder integrity、partial export 與 v1／v2 相容性均依 DIAG-01，不在本文件重複提出不同版本。T-01 專屬核對結果如下：
 
-1. **Readback 的證明邊界：** 維持目前只在 RPC throw／saved=false 等既有分支執行 Readback，不新增正常 saved=true 後讀取；RPC error 且 Readback 失敗只能標為 outcome_unknown。若未來要求在此情況確證已寫入，必須另有既有伺服器證據來源，否則需另行核准改變讀取策略。
-2. **Participant hydration context：** 是否允許以診斷 context 向 getCloudTripRecord／hydratePrivateParticipantEmails 傳遞 stage，確保每次 hydration 都能分辨來源？不改 RPC 次數及執行條件。
-3. **Trip Editor UI commit：** 是否接受新增僅觀測 React state／Modal close／alert commit 的事件，以區分 setState dispatch 與實際 UI commit？不以 DOM／內容截圖作診斷；共用 UI proof 原則見 DIAG-01 §11.7。
-4. **實機測試範圍：** 三種重現是否使用同一個手動啟動的診斷 Session，並在每輪完成後停止匯出；不需任何正式 DB query_logs 權限。
+1. **Readback 的證明邊界（維持不變）：** 只在 RPC throw／saved=false 等既有分支執行 Readback，不新增正常 saved=true 後讀取；RPC error 且 Readback 失敗只能標為 outcome_unknown。
+2. **Participant hydration context（已實作）：** 診斷 context 已傳遞至既有 cloud snapshot／metadata CAS 後 hydration，分別記錄 session lookup、無 Session、RPC 與 mapping outcome；不改 RPC 次數及執行條件。
+3. **Trip Editor UI commit（已實作）：** 已補充 Modal／App 的 submit、validation、state commit 與 completion 診斷事件；事件在實際 state／Modal lifecycle 完成後記錄，不以 setState dispatch 代替 commit。沒有新增截圖或 DOM 內容紀錄。
+4. **實機測試（待驗收）：** 使用同一個手動啟動的有效診斷 Session，依序重現增加天數首次失敗、同目標重試成功、減少天數成功；停止 Session 後匯出 JSON。無須正式 DB query_logs 權限。
 
-實作授權與其他跨線問題統一見 DIAG-01 §11.8。
+實作授權及跨線權限邊界見 DIAG-01 §11.8；本次實作細節與測試結果見 DIAG-01 §16 及 T-01 階段主檔。
 
 ## 16. 來源與程式定位
 
@@ -691,5 +691,5 @@ C. 減少天數後保存成功。
 
 - 完成：呼叫鏈、兩種保存路徑、流程圖、狀態圖、事件契約、operationRef／rpcOperationId／pendingRevisionId 關聯、Lease、Metadata CAS、Participant hydration、Save RPC、Readback、Pending、UI、測試案例、驗收條件及隱私白名單。
 - 已依 DIAG-01 對齊 schemaVersion 2 event envelope、頂層 operationRef／rpcOperationId／pendingRevisionId／retryOfOperationRef、typed allowlist、10,000-event shared cap、Recorder integrity／partial export；原有保存、Lease、CAS、Pending、Readback 行為不變。
-- 尚待四份文件整體審查確認的項目統一列於 DIAG-01 §11；T-01 專屬待確認事項僅保留 Participant hydration context、UI commit 與實機測試範圍。
-- 本文件不構成程式修改、診斷埋點、測試執行、部署或正式資料操作授權。T-01 根因調查仍維持 BLOCKED；T-02／T-03 不得啟動。
+- 原先需另行核對的 Participant hydration context 與 Trip Editor UI commit 已納入本次 instrumentation；目前仍待有效登入 Session 下三種操作的端到端事件鏈驗收。
+- 使用者於 2026-12-02 已明確授權並完成本文件所述範圍的本機診斷埋點與測試；此紀錄不擴張為部署、正式資料操作或其他主線程式修改授權。T-01 根因調查仍維持 BLOCKED；T-02／T-03 不得啟動。

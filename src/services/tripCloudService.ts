@@ -240,19 +240,62 @@ const toTripRecord = (row: CloudTripRow): StoredTripRecord | null => {
 /** A private RPC supplies participant email mappings only to authorized Trip editors.
  * Guest/public Trip rows never contain this map in their content JSON.
  */
+export type TripEditorHydrationDiagnostic = {
+  record: (event: string, data: Record<string, unknown>) => void;
+  stage: string;
+};
+
 const hydratePrivateParticipantEmails = async (
   supabase: SupabaseClient,
   record: StoredTripRecord | null,
+  diagnostic?: TripEditorHydrationDiagnostic,
 ): Promise<StoredTripRecord | null> => {
   if (!record) return null;
-  const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData.session) return record;
-  const { data, error } = await supabase.rpc("tc_read_trip_participant_email_map", {
-    target_trip_id: record.meta.id,
+  const startedAt = Date.now();
+  let sessionPresent = false;
+  let sessionLookupErrorPresent = false;
+  let rpcWillRun = false;
+  const emit = (result: string, errorCode = "unknown") => diagnostic?.record("trip_editor.participant_hydration.result", {
+    stage: diagnostic.stage, sessionPresent, sessionLookupErrorPresent, rpcWillRun,
+    result, durationMs: Date.now() - startedAt, errorCode,
   });
-  if (error) throw error;
-  if (data === null) return record;
-  const mapping = toParticipantEmailMap(data);
+  try {
+    const sessionResult = await supabase.auth.getSession();
+    sessionPresent = Boolean(sessionResult.data.session);
+    sessionLookupErrorPresent = Boolean(sessionResult.error);
+  } catch {
+    sessionLookupErrorPresent = true;
+  }
+  rpcWillRun = sessionPresent;
+  diagnostic?.record("trip_editor.participant_hydration.started", { stage: diagnostic.stage, sessionPresent, rpcWillRun });
+  if (!sessionPresent) {
+    emit(sessionLookupErrorPresent ? "session_lookup_error_skipped" : "skipped_no_session");
+    return record;
+  }
+
+  let data: unknown;
+  try {
+    const rpcResult = await supabase.rpc("tc_read_trip_participant_email_map", {
+      target_trip_id: record.meta.id,
+    });
+    if (rpcResult.error) throw rpcResult.error;
+    data = rpcResult.data;
+  } catch (error) {
+    emit("rpc_error");
+    throw error;
+  }
+  if (data === null) {
+    emit("rpc_success_null");
+    return record;
+  }
+  let mapping;
+  try {
+    mapping = toParticipantEmailMap(data);
+  } catch {
+    emit("mapping_invalid");
+    throw new Error("Participant mapping response invalid");
+  }
+  emit("rpc_success_mapping");
   return {
     ...record,
     meta: { ...record.meta, participantEmailMap: mapping },
@@ -299,19 +342,52 @@ export const getCloudTripRecordsStrict = async (
 export const getCloudTripRecord = async (
   supabase: SupabaseClient,
   tripId: string,
+  diagnostic?: TripEditorHydrationDiagnostic,
 ): Promise<StoredTripRecord | null> => {
-  if (!navigator.onLine) return null;
+  const startedAt = Date.now();
+  if (!navigator.onLine) {
+    diagnostic?.record("trip_editor.metadata.snapshot", { stage: diagnostic.stage, found: false, hydrationStatus: "skipped", durationMs: Date.now() - startedAt });
+    return null;
+  }
 
-  const { data, error } = await supabase
-    .from("trips")
-    .select(
-      "id, title, departure_date, is_public, participants, currency_config, sidebar_config, content, updated_at",
-    )
-    .eq("id", tripId)
-    .maybeSingle();
+  let responseData: CloudTripRow | null;
+  try {
+    const response = await supabase
+      .from("trips")
+      .select(
+        "id, title, departure_date, is_public, participants, currency_config, sidebar_config, content, updated_at",
+      )
+      .eq("id", tripId)
+      .maybeSingle();
+    if (response.error) throw response.error;
+    responseData = response.data as CloudTripRow | null;
+  } catch (error) {
+    diagnostic?.record("trip_editor.metadata.snapshot", { stage: diagnostic.stage, found: false, hydrationStatus: "unknown", durationMs: Date.now() - startedAt, errorCode: "unknown" });
+    throw error;
+  }
 
-  if (error) throw error;
-  return hydratePrivateParticipantEmails(supabase, data ? toTripRecord(data as CloudTripRow) : null);
+  if (!responseData) {
+    diagnostic?.record("trip_editor.metadata.snapshot", { stage: diagnostic.stage, found: false, hydrationStatus: "skipped", durationMs: Date.now() - startedAt });
+    return null;
+  }
+  let hydrationResult: string = "unknown";
+  const scopedDiagnostic = diagnostic ? {
+    stage: diagnostic.stage,
+    record: (event: string, eventData: Record<string, unknown>) => {
+      if (event === "trip_editor.participant_hydration.result" && typeof eventData.result === "string") hydrationResult = eventData.result;
+      diagnostic.record(event, eventData);
+    },
+  } : undefined;
+  try {
+    const record = await hydratePrivateParticipantEmails(supabase, toTripRecord(responseData), scopedDiagnostic);
+    const hydrationStatus = hydrationResult === "rpc_error" || hydrationResult === "mapping_invalid" ? "error" : hydrationResult.startsWith("rpc_success") ? "success" : "skipped";
+    diagnostic?.record("trip_editor.metadata.snapshot", { stage: diagnostic.stage, found: true, hydrationStatus, durationMs: Date.now() - startedAt });
+    return record;
+  } catch (error) {
+    const hydrationStatus = hydrationResult === "rpc_error" || hydrationResult === "mapping_invalid" ? "error" : "unknown";
+    diagnostic?.record("trip_editor.metadata.snapshot", { stage: diagnostic.stage, found: true, hydrationStatus, durationMs: Date.now() - startedAt, errorCode: "unknown" });
+    throw error;
+  }
 };
 
 export const getTripDeletionTombstones = async (
@@ -379,10 +455,12 @@ export const updateCloudTripRecord = async (
   supabase: SupabaseClient,
   record: StoredTripRecord,
   expectedUpdatedAt: string,
+  diagnostic?: TripEditorHydrationDiagnostic & { operationRef?: string; tripRef?: string },
 ): Promise<StoredTripRecord> => {
   // Generic Trip metadata updates must never change daysData. Preserve the latest
   // Cloud snapshot explicitly; itinerary changes are saved only by the RPC.
-  const latest = await getCloudTripRecord(supabase, record.meta.id);
+  const preflightDiagnostic = diagnostic ? { ...diagnostic, stage: "metadata_cas_preflight_snapshot" } : undefined;
+  const latest = await getCloudTripRecord(supabase, record.meta.id, preflightDiagnostic);
   if (!latest) throw new Error("無法取得最新雲端旅程資料，非行程更新已停止。");
   const payload = toCloudTripInsert(record);
   const safePayload = {
@@ -392,20 +470,49 @@ export const updateCloudTripRecord = async (
       daysData: latest.detail.content.daysData,
     },
   };
-  const { data, error } = await supabase
-    .from("trips")
-    .update(safePayload)
-    .eq("id", record.meta.id)
-    .eq("updated_at", expectedUpdatedAt)
-    .select(
-      "id, title, departure_date, is_public, participants, currency_config, sidebar_config, content, updated_at",
-    )
-    .maybeSingle();
+  const startedAt = Date.now();
+  diagnostic?.record("trip_editor.metadata.cas_started", {
+    stage: "metadata", attempt: 1,
+    expectedUpdatedAtPresent: Boolean(expectedUpdatedAt), snapshotUpdatedAtPresent: Boolean(latest.updatedAt),
+  });
+  let data: unknown;
+  let error: unknown;
+  try {
+    const response = await supabase
+      .from("trips")
+      .update(safePayload)
+      .eq("id", record.meta.id)
+      .eq("updated_at", expectedUpdatedAt)
+      .select(
+        "id, title, departure_date, is_public, participants, currency_config, sidebar_config, content, updated_at",
+      )
+      .maybeSingle();
+    data = response.data;
+    error = response.error;
+  } catch (cause) {
+    diagnostic?.record("trip_editor.metadata.cas_result", {
+      stage: "metadata", result: "db_error", affectedRows: 0, durationMs: Date.now() - startedAt, errorCode: "unknown",
+    });
+    throw cause;
+  }
 
-  if (error) throw error;
-  if (!data) throw new TripVersionConflictError();
+  if (error) {
+    diagnostic?.record("trip_editor.metadata.cas_result", {
+      stage: "metadata", result: "db_error", affectedRows: 0, durationMs: Date.now() - startedAt, errorCode: "unknown",
+    });
+    throw error;
+  }
+  if (!data) {
+    diagnostic?.record("trip_editor.metadata.cas_result", {
+      stage: "metadata", result: "no_row_conflict", affectedRows: 0, durationMs: Date.now() - startedAt, errorCode: "unknown",
+    });
+    throw new TripVersionConflictError();
+  }
+  diagnostic?.record("trip_editor.metadata.cas_result", {
+    stage: "metadata", result: "updated", affectedRows: 1, durationMs: Date.now() - startedAt, errorCode: "unknown",
+  });
 
-  const updatedRecord = await hydratePrivateParticipantEmails(supabase, toTripRecord(data as CloudTripRow));
+  const updatedRecord = await hydratePrivateParticipantEmails(supabase, toTripRecord(data as CloudTripRow), diagnostic);
   if (!updatedRecord) {
     throw new Error("雲端回傳的旅程資料格式不正確");
   }

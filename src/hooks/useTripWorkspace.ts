@@ -43,7 +43,7 @@ import {
 } from "../services/tripRepository";
 import { ROLE, type Role } from "../permissions/roles";
 import { startTripWorkspaceRecoveryLifecycle } from "../utils/tripWorkspaceRecoveryLifecycle";
-import { createDiagnosticRef, getRouteDiagnosticTripRef, isRouteDiagnosticsActive, recordDiagnosticEvent } from "../utils/temporaryRouteDiagnostics";
+import { createDiagnosticRef, createRouteDiagnosticOperationRef, getRouteDiagnosticTripRef, isRouteDiagnosticsActive, recordDiagnosticEvent } from "../utils/temporaryRouteDiagnostics";
 import {
   readStoredTripRecords,
   readTripCacheState,
@@ -60,7 +60,7 @@ import {
   TripVersionConflictError,
 } from "../services/tripCloudService";
 import { decideTripReconciliation } from "../services/tripReconciliation";
-import { readItineraryCloudVersion, saveItineraryDaysDataCloud, ItineraryCasConflictError } from "../services/itineraryCloudSaveService";
+import { readItineraryCloudVersion, saveItineraryDaysDataCloud, ItineraryCasConflictError, ItineraryCloudVersionConflictError } from "../services/itineraryCloudSaveService";
 import { ITINERARY_EDIT_CLIENT_ID, claimItineraryCardEditLease, releaseItineraryCardEditLease, isManagedItineraryTripLeaseActive, isLocallyHeldTripEditorLease } from "../services/itineraryCardEditLeaseService";
 import { clearSharedTripDataAfterAccessLoss } from "../storage/sharedTripDataStorage";
 import { isProtectedSeedTripId, isStaticSeedTripId } from "../constants/appConstants";
@@ -794,24 +794,64 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
     async (input: TripEditorInput, syncEditors = true, diagnosticOperationRef?: string) => {
       const diagnosticsActive = Boolean(diagnosticOperationRef && isRouteDiagnosticsActive());
       const diagnosticTripRef = getRouteDiagnosticTripRef(selectedTripId);
+      let operationErrorStage = "cloud_snapshot";
       let pendingRevisionId: string | null = null;
+      let metadataCasResult: string | null = null;
+      let participantHydrationResult: string | null = null;
+      let saveRpcStarted = false;
       const recordTripEvent = (event: string, data: Record<string, unknown>, refs: { rpcOperationId?: string; pendingRevisionId?: string } = {}) => {
+        if (typeof data.stage === "string" && event !== "trip_editor.operation.completed") operationErrorStage = data.stage;
+        if (event === "trip_editor.metadata.cas_result" && typeof data.result === "string") metadataCasResult = data.result;
+        if (event === "trip_editor.participant_hydration.result" && typeof data.result === "string") participantHydrationResult = data.result;
+        if (event === "trip_editor.save_rpc.started") saveRpcStarted = true;
         if (diagnosticsActive && isRouteDiagnosticsActive()) recordDiagnosticEvent({
           domain: "trip_editor", event,
           refs: { operationRef: diagnosticOperationRef, tripRef: diagnosticTripRef ?? undefined, pendingRevisionId: refs.pendingRevisionId ?? pendingRevisionId ?? undefined, rpcOperationId: refs.rpcOperationId },
           data: { source: "trip-editor", ...data },
         });
       };
+      const operationStartedAt = Date.now();
+      const recordSaveRpcNotStarted = (reason: string) => recordTripEvent("trip_editor.save_rpc.not_started", { stage: "save", reason, dispatch: false });
+      const recordOperationCompleted = (outcome: string, errorStage: string, errorCode: string) => {
+        recordTripEvent("trip_editor.operation.completed", {
+          stage: "ui_outcome", outcome, errorStage: operationErrorStage || errorStage, errorCode,
+          localRecordStatus: metadataCasResult === "updated" ? "updated" : "unknown",
+          metadataStatus: metadataCasResult === "updated" ? "cas_saved" : metadataCasResult === "no_row_conflict" || metadataCasResult === "db_error" ? "failed" : "unknown",
+          participantHydrationStatus: participantHydrationResult === "rpc_error" || participantHydrationResult === "mapping_invalid" ? "error" : participantHydrationResult?.startsWith("rpc_success") ? "success" : "unknown",
+          itineraryVersionStatus: "unknown", saveRpcStatus: saveRpcStarted ? "started" : "not_started",
+          readbackStatus: "unknown", pendingStatus: pendingRevisionId ? "pending" : "unknown",
+          leaseStatus: "unknown", postSaveStatus: "unknown", uiStatus: outcome,
+          durationMs: Date.now() - operationStartedAt, eventChainComplete: false,
+        });
+      };
       recordTripEvent("trip_editor.update_started", { stage: "cloud_snapshot" });
-      if (!selectedTripId || !selectedTripMeta || !currentTrip) return;
-      if (!canWriteSelectedTripNow()) throw new HistoricalTripLockedError();
+      if (!selectedTripId || !selectedTripMeta || !currentTrip) {
+        recordSaveRpcNotStarted("other");
+        recordOperationCompleted("blocked", "cloud_snapshot", "unknown");
+        return;
+      }
+      if (!canWriteSelectedTripNow()) {
+        recordSaveRpcNotStarted("permission_or_logout");
+        recordOperationCompleted("blocked", "validation", "unknown");
+        throw new HistoricalTripLockedError();
+      }
 
-      const cloudSnapshot = navigator.onLine ? await getCloudTripRecord(supabase, selectedTripId) : null;
+      const cloudSnapshotStartedAt = Date.now();
+      recordTripEvent("trip_editor.cloud_snapshot.started", { stage: "cloud_snapshot", online: navigator.onLine });
+      let cloudSnapshot: Awaited<ReturnType<typeof getCloudTripRecord>>;
+      try {
+        cloudSnapshot = navigator.onLine ? await getCloudTripRecord(supabase, selectedTripId, diagnosticsActive ? { stage: "editor_initial_snapshot", record: recordTripEvent } : undefined) : null;
+        recordTripEvent("trip_editor.cloud_snapshot.result", { stage: "cloud_snapshot", tripFound: Boolean(cloudSnapshot), durationMs: Date.now() - cloudSnapshotStartedAt, result: cloudSnapshot ? "success" : "not_found" });
+      } catch (error) {
+        recordTripEvent("trip_editor.cloud_snapshot.error", { stage: "cloud_snapshot", errorCode: "unknown", durationMs: Date.now() - cloudSnapshotStartedAt });
+        throw error;
+      }
       const record = updateTripRecord(selectedTripId, input, cloudSnapshot ?? undefined) ??
         createTripRecordFromExisting(selectedTripMeta, currentTrip, input);
       const desiredDaysData = record.detail.content.daysData;
       const cloudDaysData = cloudSnapshot?.detail.content.daysData ?? currentTrip.content.daysData;
       const daysDataChanged = !sameItineraryDaysData(desiredDaysData, cloudDaysData);
+      recordTripEvent("trip_editor.submit.path_decided", { stage: "submit", path: daysDataChanged ? "itinerary_changed" : "metadata_only", daysDataChanged, inputDayCount: input.dayCount, resultDayCount: record.detail.content.days.length });
       const expectedUpdatedAt = cloudSnapshot?.cloudUpdatedAt ?? cloudSnapshot?.updatedAt;
       let finalRecord = record;
 
@@ -826,83 +866,213 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
           pendingRevisionId = createDiagnosticRef();
           recordTripEvent("trip_editor.pending_created", { stage: "pending", pendingStatus: pending.status, localRevision: pending.revision }, { pendingRevisionId });
         }
-        saveTripRecord({ ...record, cloudUpdatedAt: cloudSnapshot?.updatedAt ?? record.cloudUpdatedAt });
-        writeItinerarySyncState(pending);
+        recordTripEvent("trip_editor.local_record.save_started", { stage: "local_record" });
+        try {
+          saveTripRecord({ ...record, cloudUpdatedAt: cloudSnapshot?.updatedAt ?? record.cloudUpdatedAt });
+          recordTripEvent("trip_editor.local_record.save_result", { stage: "local_record", result: "success", localRecordUpdated: true });
+        } catch (error) {
+          recordTripEvent("trip_editor.local_record.save_result", { stage: "local_record", result: "failed", localRecordUpdated: false, errorCode: "unknown" });
+          recordSaveRpcNotStarted("other");
+          throw error;
+        }
+        recordTripEvent("trip_editor.pending.write_started", { stage: "pending", pendingStatus: pending.status, localRevision: pending.revision });
+        try {
+          writeItinerarySyncState(pending);
+          recordTripEvent("trip_editor.pending.write_result", { stage: "pending", result: "success", pendingStatus: pending.status, localRevision: pending.revision });
+        } catch (error) {
+          recordTripEvent("trip_editor.pending.write_result", { stage: "pending", result: "failed", pendingStatus: "pending", localRevision: pending.revision, errorCode: "unknown" });
+          recordSaveRpcNotStarted("other");
+          throw error;
+        }
         refreshItinerarySyncState(selectedTripId);
         setCurrentTrip(record.detail);
+        recordTripEvent("trip_editor.local_record.current_trip_dispatch", { stage: "local_record", stateDispatched: true, localRecordUpdated: true });
         if (navigator.onLine && cloudSnapshot) {
           const ownsEditorLease = isLocallyHeldTripEditorLease(selectedTripId);
           if (!ownsEditorLease) {
-            const lease = await claimItineraryCardEditLease(supabase, selectedTripId, "__trip__");
-            if (!lease.acquired || lease.ownerClientId !== ITINERARY_EDIT_CLIENT_ID) throw new Error("另一個裝置持有旅程編輯權；本機天數及卡片修改已保留待同步。");
+            try {
+              const lease = await claimItineraryCardEditLease(supabase, selectedTripId, "__trip__");
+              if (!lease.acquired || lease.ownerClientId !== ITINERARY_EDIT_CLIENT_ID) throw new Error("另一個裝置持有旅程編輯權；本機天數及卡片修改已保留待同步。");
+              recordTripEvent("trip_editor.lease.claim_result", { stage: "lease", acquired: true, ownerClientMatches: true, result: "success" });
+            } catch (error) {
+              recordTripEvent("trip_editor.lease.claim_result", { stage: "lease", acquired: false, ownerClientMatches: false, result: "failed", errorCode: "unknown" });
+              recordSaveRpcNotStarted("lease_failed");
+              throw error;
+            }
           }
           try {
-            const baseVersion = await readItineraryCloudVersion(supabase, selectedTripId);
+            let baseVersion: Awaited<ReturnType<typeof readItineraryCloudVersion>>;
+            try {
+              baseVersion = await readItineraryCloudVersion(supabase, selectedTripId, { purpose: "base", record: recordTripEvent });
+            } catch (error) {
+              recordSaveRpcNotStarted("version_read_failed");
+              throw error;
+            }
             recordTripEvent("trip_editor.base_version_read", { stage: "version", version: baseVersion.version });
             const metadataRecord = {
               ...record,
               detail: { ...record.detail, content: { ...record.detail.content, daysData: cloudDaysData } },
             };
             recordTripEvent("trip_editor.metadata_update_started", { stage: "metadata", version: baseVersion.version });
-            await saveTripRecordWithCloudSync(supabase, metadataRecord, expectedUpdatedAt, true);
+            try {
+              await saveTripRecordWithCloudSync(supabase, metadataRecord, expectedUpdatedAt, true, {
+                stage: "metadata_cas_post_update",
+                operationRef: diagnosticOperationRef,
+                tripRef: diagnosticTripRef ?? undefined,
+                record: recordTripEvent,
+              });
+            } catch (error) {
+              const reason = metadataCasResult === "updated" && ["rpc_error", "mapping_invalid"].includes(participantHydrationResult ?? "")
+                ? "hydration_failed"
+                : metadataCasResult === "no_row_conflict" || metadataCasResult === "db_error"
+                  ? "metadata_failed"
+                  : "other";
+              if (!saveRpcStarted) recordSaveRpcNotStarted(reason);
+              throw error;
+            }
             recordTripEvent("trip_editor.metadata_update_completed", { stage: "metadata", resultPresent: true });
-            const saveVersion = await readItineraryCloudVersion(supabase, selectedTripId);
-            if (saveVersion.version !== baseVersion.version) throw new Error("非行程 metadata update 意外改變 itinerary version，已停止 Save。");
+            let saveVersion: Awaited<ReturnType<typeof readItineraryCloudVersion>>;
+            try {
+              saveVersion = await readItineraryCloudVersion(supabase, selectedTripId, { purpose: "post_metadata", record: recordTripEvent });
+            } catch (error) {
+              recordSaveRpcNotStarted("version_read_failed");
+              throw error;
+            }
+            if (saveVersion.version !== baseVersion.version) {
+              recordSaveRpcNotStarted("version_changed");
+              throw new Error("非行程 metadata update 意外改變 itinerary version，已停止 Save。");
+            }
             recordTripEvent("trip_editor.pre_save_version_verified", { stage: "version", version: saveVersion.version });
-            let savedVersion;
+            let savedVersion: Awaited<ReturnType<typeof readItineraryCloudVersion>>;
             try {
               savedVersion = await saveItineraryDaysDataCloud(supabase, selectedTripId, baseVersion.version, desiredDaysData, { operationRef: diagnosticOperationRef, pendingRevisionId: pendingRevisionId ?? undefined });
             } catch (saveError) {
-              const readbackVersion = await readItineraryCloudVersion(supabase, selectedTripId);
-              const readback = await getCloudTripRecord(supabase, selectedTripId);
+              const trigger = saveError instanceof ItineraryCloudVersionConflictError ? "saved_false" : "rpc_error";
+              recordTripEvent("trip_editor.readback.started", { stage: "readback", trigger }, { pendingRevisionId: pendingRevisionId ?? undefined });
+              let readbackVersion: Awaited<ReturnType<typeof readItineraryCloudVersion>>;
+              try {
+                readbackVersion = await readItineraryCloudVersion(supabase, selectedTripId, { purpose: "readback", record: recordTripEvent });
+              } catch (readbackError) {
+                recordTripEvent("trip_editor.readback.error", { stage: "readback", failedStep: "version", errorCode: "unknown" }, { pendingRevisionId: pendingRevisionId ?? undefined });
+                throw readbackError;
+              }
+              let readback;
+              try {
+                readback = await getCloudTripRecord(supabase, selectedTripId, diagnosticsActive ? { stage: "save_rpc_readback", record: recordTripEvent } : undefined);
+              } catch (readbackError) {
+                const hydrationFailed = participantHydrationResult === "rpc_error" || participantHydrationResult === "mapping_invalid";
+                recordTripEvent("trip_editor.readback.error", { stage: "readback", failedStep: hydrationFailed ? "participant_hydration" : "trip_select", errorCode: "unknown" }, { pendingRevisionId: pendingRevisionId ?? undefined });
+                throw readbackError;
+              }
               const readbackMatched = Boolean(readback && readbackVersion.version > baseVersion.version && sameItineraryDaysData(readback.detail.content.daysData, desiredDaysData));
+              recordTripEvent("trip_editor.readback.trip_result", {
+                stage: "readback", tripFound: Boolean(readback),
+                hydrationResult: participantHydrationResult ?? "unknown",
+                daysDataMatchesDesired: Boolean(readback && sameItineraryDaysData(readback.detail.content.daysData, desiredDaysData)),
+                result: readbackMatched ? "matched" : readback ? "mismatch" : "unknown",
+              }, { pendingRevisionId: pendingRevisionId ?? undefined });
               recordTripEvent("trip_editor.readback_completed", { stage: "readback", readbackMatched, versionAdvanced: readbackVersion.version > baseVersion.version, version: readbackVersion.version }, { pendingRevisionId: pendingRevisionId ?? undefined });
               if (readbackMatched) savedVersion = readbackVersion;
               else throw saveError;
             }
             finalRecord = { ...record, cloudUpdatedAt: savedVersion.updatedAt, updatedAt: savedVersion.updatedAt };
-            saveTripRecord(finalRecord);
+            try {
+              saveTripRecord(finalRecord);
+              recordTripEvent("trip_editor.local_convergence.result", { stage: "local_record", localRecordUpdated: true, cloudUpdatedAtPresent: Boolean(savedVersion.updatedAt), result: "success" }, { pendingRevisionId: pendingRevisionId ?? undefined });
+            } catch (error) {
+              recordTripEvent("trip_editor.local_convergence.result", { stage: "local_record", localRecordUpdated: false, cloudUpdatedAtPresent: Boolean(savedVersion.updatedAt), result: "failed", errorCode: "unknown" }, { pendingRevisionId: pendingRevisionId ?? undefined });
+              throw error;
+            }
             const latestPending = readItinerarySyncState(selectedTripId);
             if (latestPending?.revision === pending.revision) {
               writeItinerarySyncState(createSyncedItineraryState(selectedTripId, savedVersion.updatedAt, desiredDaysData, savedVersion.version));
+              recordTripEvent("trip_editor.pending.settle_result", { stage: "pending", expectedRevisionMatches: true, transition: "written_synced", finalStatus: "synced" }, { pendingRevisionId: pendingRevisionId ?? undefined });
               recordTripEvent("trip_editor.pending_synced", { stage: "pending", pendingStatus: "synced", localRevision: pending.revision, currentVersion: savedVersion.version }, { pendingRevisionId: pendingRevisionId ?? undefined });
             } else {
+              recordTripEvent("trip_editor.pending.settle_result", { stage: "pending", expectedRevisionMatches: false, transition: "skipped_newer_revision", finalStatus: latestPending?.status ?? "unknown" }, { pendingRevisionId: pendingRevisionId ?? undefined });
               recordTripEvent("trip_editor.pending_revision_changed", { stage: "pending", pendingStatus: latestPending?.status ?? "unknown", localRevision: latestPending?.revision ?? 0, currentVersion: savedVersion.version }, { pendingRevisionId: pendingRevisionId ?? undefined });
             }
             refreshItinerarySyncState(selectedTripId);
           } finally {
             if (!ownsEditorLease) {
-              try { await releaseItineraryCardEditLease(supabase, selectedTripId, "__trip__"); }
-              catch (releaseError) { console.warn("Trip editor Lease release failed", releaseError); }
+              try {
+                await releaseItineraryCardEditLease(supabase, selectedTripId, "__trip__");
+                recordTripEvent("trip_editor.lease.release_result", { stage: "lease", released: true, result: "success" });
+              } catch (releaseError) {
+                recordTripEvent("trip_editor.lease.release_result", { stage: "lease", released: false, result: "failed", errorCode: "unknown" });
+                console.warn("Trip editor Lease release failed", releaseError);
+              }
             }
           }
         }
       } else {
+        recordSaveRpcNotStarted("metadata_only");
         if (!navigator.onLine || !cloudSnapshot) {
           throw new Error("旅程基本資料更新需要連線並取得最新雲端資料，已停止保存。");
         }
         const ownsEditorLease = isLocallyHeldTripEditorLease(selectedTripId);
         if (!ownsEditorLease) {
-          const lease = await claimItineraryCardEditLease(supabase, selectedTripId, "__trip__");
-          if (!lease.acquired || lease.ownerClientId !== ITINERARY_EDIT_CLIENT_ID) {
-            throw new Error("另一個裝置持有旅程編輯權，旅程基本資料未保存。");
+          const leaseStartedAt = Date.now();
+          try {
+            const lease = await claimItineraryCardEditLease(supabase, selectedTripId, "__trip__");
+            const acquired = lease.acquired && lease.ownerClientId === ITINERARY_EDIT_CLIENT_ID;
+            recordTripEvent("trip_editor.lease.claim_result", { stage: "lease", acquired, ownerClientMatches: acquired, result: acquired ? "success" : "failed", durationMs: Date.now() - leaseStartedAt });
+            if (!acquired) throw new Error("另一個裝置持有旅程編輯權，旅程基本資料未保存。");
+          } catch (error) {
+            recordTripEvent("trip_editor.lease.claim_result", { stage: "lease", acquired: false, ownerClientMatches: false, result: "failed", durationMs: Date.now() - leaseStartedAt, errorCode: "unknown" });
+            recordSaveRpcNotStarted("lease_failed");
+            throw error;
           }
         }
         try {
-          await saveTripRecordWithCloudSync(supabase, record, expectedUpdatedAt);
+          await saveTripRecordWithCloudSync(supabase, record, expectedUpdatedAt, true, diagnosticsActive ? {
+            stage: "metadata_cas_post_update",
+            operationRef: diagnosticOperationRef,
+            tripRef: diagnosticTripRef ?? undefined,
+            record: recordTripEvent,
+          } : undefined);
           finalRecord = record;
         } finally {
           if (!ownsEditorLease) {
-            try { await releaseItineraryCardEditLease(supabase, selectedTripId, "__trip__"); }
-            catch (releaseError) { console.warn("Trip metadata Lease release failed", releaseError); }
+            try {
+              await releaseItineraryCardEditLease(supabase, selectedTripId, "__trip__");
+              recordTripEvent("trip_editor.lease.release_result", { stage: "lease", released: true, result: "success" });
+            } catch (releaseError) {
+              recordTripEvent("trip_editor.lease.release_result", { stage: "lease", released: false, result: "failed", errorCode: "unknown" });
+              console.warn("Trip metadata Lease release failed", releaseError);
+            }
           }
         }
       }
+      const coverCleanupStartedAt = Date.now();
       try {
         await scheduleItineraryCoverDeletion(supabase, getUnusedItineraryCoverPaths(currentTrip, finalRecord.detail));
-      } catch (error) { console.warn("Failed to remove unused itinerary covers", error); }
-      if (syncEditors) await syncTripEditorEmails(supabase, finalRecord.meta.id, finalRecord.editorEmails);
-      const nextTrips = await getTripMetas(supabase, getBasePath());
+        recordTripEvent("trip_editor.post_save.cover_cleanup", { stage: "post_save", cleanupSucceeded: true, durationMs: Date.now() - coverCleanupStartedAt, result: "success" });
+      } catch (error) {
+        recordTripEvent("trip_editor.post_save.cover_cleanup", { stage: "post_save", cleanupSucceeded: false, durationMs: Date.now() - coverCleanupStartedAt, result: "warning", errorCode: "unknown" });
+        console.warn("Failed to remove unused itinerary covers", error);
+      }
+      if (syncEditors) {
+        const editorSyncStartedAt = Date.now();
+        try {
+          await syncTripEditorEmails(supabase, finalRecord.meta.id, finalRecord.editorEmails);
+          recordTripEvent("trip_editor.post_save.editor_sync", { stage: "post_save", editorSyncAttempted: true, durationMs: Date.now() - editorSyncStartedAt, result: "success" });
+        } catch (error) {
+          recordTripEvent("trip_editor.post_save.editor_sync", { stage: "post_save", editorSyncAttempted: true, durationMs: Date.now() - editorSyncStartedAt, result: "warning", errorCode: "unknown" });
+          throw error;
+        }
+      } else {
+        recordTripEvent("trip_editor.post_save.editor_sync", { stage: "post_save", editorSyncAttempted: false, result: "skipped" });
+      }
+      const listRefreshStartedAt = Date.now();
+      let nextTrips: TripMeta[];
+      try {
+        nextTrips = await getTripMetas(supabase, getBasePath());
+        recordTripEvent("trip_editor.post_save.trip_list_refresh", { stage: "final_trip_list_refresh", listRefreshSucceeded: true, tripCount: nextTrips.length, durationMs: Date.now() - listRefreshStartedAt, result: "success" });
+      } catch (error) {
+        recordTripEvent("trip_editor.post_save.trip_list_refresh", { stage: "final_trip_list_refresh", listRefreshSucceeded: false, durationMs: Date.now() - listRefreshStartedAt, result: "failed", errorCode: "unknown" });
+        throw error;
+      }
       setTripOptions(nextTrips);
       setCurrentTrip(finalRecord.detail);
       setCurrentScreen("itinerary");
@@ -1390,18 +1560,51 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
     if (prepared.unresolved.length) {
       throw new Error(`還有 ${prepared.unresolved.length} 筆衝突尚未選擇處理方式。`);
     }
+    const recoveryOperationRef = createRouteDiagnosticOperationRef();
+    const recoveryStartedAt = Date.now();
+    const recoveryStatusRef: { current: string } = { current: state.status };
+    const recordPendingRecoveryEvent = (event: string, data: Record<string, unknown>) => {
+      if (!recoveryOperationRef || !isRouteDiagnosticsActive()) return;
+      recordDiagnosticEvent({
+        domain: "trip_editor", event: `trip_editor.${event}`,
+        refs: { operationRef: recoveryOperationRef, tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined },
+        data: { source: "trip-editor", stage: "pending", ...data },
+      });
+    };
+    recordPendingRecoveryEvent("pending.recovery_started", { trigger: "conflict_resolution", statusBefore: state.status, localRevision: state.revision });
+    const recordPendingRecoveryCheckpoint = (nextStatus: string, sourceRevisionMatches: boolean, result: string) => {
+      recoveryStatusRef.current = nextStatus;
+      recordPendingRecoveryEvent("pending.recovery_checkpoint", {
+        trigger: "conflict_resolution", statusBefore: state.status, statusAfter: nextStatus,
+        sourceRevisionMatches, recoveryError: false, result,
+      });
+    };
+    const finishRecovery = (statusAfter: string, result: string, recoveryError: boolean, sourceRevisionMatches: boolean) => {
+      recordPendingRecoveryEvent("pending.recovery_result", {
+        trigger: "conflict_resolution", statusBefore: recoveryStatusRef.current, statusAfter,
+        sourceRevisionMatches, recoveryError, result, durationMs: Date.now() - recoveryStartedAt,
+      });
+    };
     // 決策已先持久化；離線可完成預選，但不得宣告同步成功。
-    if (!navigator.onLine) return false;
+    if (!navigator.onLine) {
+      finishRecovery(state.status, "not_run", false, true);
+      return false;
+    }
     const ownsExistingLease =
       isManagedItineraryTripLeaseActive(tripId) ||
       isLocallyHeldTripEditorLease(tripId);
     let leaseAcquired = false;
     if (!ownsExistingLease) {
-      const lease = await claimItineraryCardEditLease(supabase, tripId, "__trip__");
-      if (!lease.acquired || lease.ownerClientId !== ITINERARY_EDIT_CLIENT_ID) {
+      try {
+        const lease = await claimItineraryCardEditLease(supabase, tripId, "__trip__");
+        if (!lease.acquired || lease.ownerClientId !== ITINERARY_EDIT_CLIENT_ID) {
+          throw new Error("目前另一個裝置持有旅程編輯權；原衝突資料保留。");
+        }
+        leaseAcquired = true;
+      } catch {
+        finishRecovery(state.status, "failed", true, readItinerarySyncState(tripId)?.revision === state.revision);
         throw new Error("目前另一個裝置持有旅程編輯權；原衝突資料保留。");
       }
-      leaseAcquired = true;
     }
     try {
     const cloudVersion = await readItineraryCloudVersion(supabase, tripId);
@@ -1431,6 +1634,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
         resolutionChoices: [],
         lastError: "雲端資料在衝突確認後又有變更；所有選擇已重設，請檢視最新版本。",
       });
+      recordPendingRecoveryCheckpoint(refreshedReconciliation.state.status, readItinerarySyncState(tripId)?.revision === state.revision, "cloud_snapshot_changed");
       refreshItinerarySyncState(tripId);
       setCurrentTrip((current) => current?.id === tripId
         ? { ...current, content: { ...current.content, daysData: refreshedReconciliation.state.pendingDaysData } }
@@ -1449,6 +1653,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
         ...latestMerge.state,
         lastError: "最新版本未能重建原衝突，請重新檢視行程。",
       });
+      recordPendingRecoveryCheckpoint(latestMerge.state.status, readItinerarySyncState(tripId)?.revision === state.revision, "conflict_rebuilt_as_non_conflict");
       refreshItinerarySyncState(tripId);
       throw new Error("衝突狀態已改變，請重新檢視行程後再試。");
     }
@@ -1506,7 +1711,18 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
     setCurrentTrip((current) => current?.id === tripId
       ? { ...current, content: { ...current.content, daysData: savedDaysData } }
       : current);
+    recoveryStatusRef.current = "synced";
+    finishRecovery("synced", "success", false, true);
     return true;
+    } catch (error) {
+      const latestRecoveryState = readItinerarySyncState(tripId);
+      finishRecovery(
+        latestRecoveryState?.status ?? "unknown",
+        "failed",
+        true,
+        latestRecoveryState?.revision === state.revision,
+      );
+      throw error;
     } finally {
       if (
         leaseAcquired &&

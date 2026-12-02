@@ -75,6 +75,7 @@ interface UpdateTripWithVersionRecoveryOptions<
   update: (expectedUpdatedAt: string) => Promise<TRecord>;
   loadLatestCloudRecord: () => Promise<TRecord | null>;
   isVersionConflict: (error: unknown) => boolean;
+  diagnostic?: (event: string, data: Record<string, unknown>) => void;
 }
 
 export const updateTripWithVersionRecovery = async <
@@ -85,19 +86,21 @@ export const updateTripWithVersionRecovery = async <
   update,
   loadLatestCloudRecord,
   isVersionConflict,
+  diagnostic,
 }: UpdateTripWithVersionRecoveryOptions<TRecord>): Promise<TRecord> => {
   try {
     return await update(expectedUpdatedAt);
   } catch (error) {
     if (!isVersionConflict(error) || !currentStoredRecord) throw error;
 
+    diagnostic?.("trip_editor.metadata.recovery_started", { stage: "metadata", attempt: 1, conflictDetected: true });
     const latestCloudRecord = await loadLatestCloudRecord();
-    if (
-      !latestCloudRecord ||
-      !canRecoverStaleTripVersion(currentStoredRecord, latestCloudRecord)
-    ) {
-      throw error;
-    }
+    const cloudFound = Boolean(latestCloudRecord);
+    const comparable = Boolean(latestCloudRecord && canRecoverStaleTripVersion(currentStoredRecord, latestCloudRecord));
+    diagnostic?.("trip_editor.metadata.recovery_result", {
+      stage: "metadata", cloudFound, comparable, retryAttempted: comparable, result: comparable ? "retry" : "not_comparable",
+    });
+    if (!latestCloudRecord || !comparable) throw error;
 
     return update(latestCloudRecord.updatedAt);
   }

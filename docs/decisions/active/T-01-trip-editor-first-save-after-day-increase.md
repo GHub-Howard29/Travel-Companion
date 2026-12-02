@@ -1,9 +1,9 @@
 # T-01 — Trip Editor 增加天數後首次儲存失敗調查
 
 - **主線：** T（Trip Editor）
-- **狀態：** BLOCKED（已完成唯讀程式鏈盤點；缺少 T 專屬操作階段證據，無法定位正式首次失敗點）
+- **狀態：** BLOCKED（程式鏈盤點與診斷 instrumentation 已完成；尚缺有效登入 Session 下三種 T-01 操作的事件鏈證據，無法定位正式首次失敗點）
 - **前置：** 無；T-01 PASS 後才可開始 T-02。
-- **基準：** V3.11.14 source；ADR-002 階段紀錄 §13 及本次已知兩份操作 trace。
+- **基準：** 問題操作與原始 trace 以 V3.11.14 為基準；診斷 instrumentation 以 2026-12-02 本機補齊的 V3.11.16 DEBUG source 為基準；ADR-002 階段紀錄 §13 及兩份原始操作 trace。
 - **獨立性：** T-01 是 Trip Editor 保存流程的獨立調查，可與 W／M／S 平行進行，不等待其他主線。
 - **不配合事項：** 不等待 Route／Weather trace，也不得將 W／M／S API 數據當成 Trip Editor Save 階段證據；只使用 T 專屬操作與保存階段資料。
 
@@ -26,7 +26,7 @@
 - 不重試已遭權限拒絕的 Supabase query_logs。
 - 不將 Route debug JSON 當 Trip Editor save phase trace。
 - 不將 UI「網路錯誤」訊息當成真實故障階段。
-- 不修改程式、測試、DB、Secrets、部署或 Git；若缺少階段化證據，先記錄精確缺口與所需授權，不自行增加埋點。
+- 本次 Trip Editor 診斷埋點與 Recorder allowlist 已依使用者 2026-12-02 明確授權完成；後續不得擴張至非 T-01 範圍或新增遠端讀取。未另行授權，不修改正式 DB、Secrets、Cron 或部署。
 
 ## 3. 固定分片與執行順序
 
@@ -73,7 +73,7 @@
 - 能解釋第二次同目標重送為何成功，並比較增加／減少天數的 daysData 差異。
 - 區分 Metadata CAS、Save RPC、readback、Pending 收斂及 UI sync 的不同成功／失敗狀態。
 - 不使用無關 Route trace、已關閉歷史 Save RPC 或 T0–T8 代替本問題證據。
-- 不新增埋點、不修改程式或資料庫，不超出唯讀授權。
+- 診斷埋點僅觀察既有流程，不改變業務保存、Lease、CAS、Pending 或 UI 行為；不新增 DB／RPC／Provider fetch／成功後 Readback。
 
 ## 5. 執行紀錄
 
@@ -97,7 +97,7 @@
 
 兩份原始 Route JSON 已取得及核對，不再列為缺件；它們只有 Route validation/page lifecycle events，無法補充以上 Trip Editor 操作證據。正式 query_logs 權限拒絕，不存在可由此途徑補取的資料。
 
-**限制：** 不重查 2026-11-28 43 次 Save RPC、不重跑 T0–T8、不重試 query_logs；不新增埋點、不改程式／測試／DB／Secrets／部署／Git。若上述階段事件並不存在，需另行核准最小安全診斷事件，並於新操作中捕捉，不能回溯推定舊操作。
+**限制：** 不重查 2026-11-28 43 次 Save RPC、不重跑 T0–T8、不重試 query_logs。本次已核准的診斷埋點以目前實作範圍為限，不再自行擴張；不修改正式 DB／Secrets／Cron 或部署，不新增遠端讀取。若實際操作後仍有事件缺口，記錄具體欄位與來源限制，新增埋點須另行取得授權；不得回溯推定舊操作。
 
 ## 7. T-01 診斷設計交付（2026-12-01）
 
@@ -105,8 +105,8 @@
 
 設計明確維持既有 Lease、CAS、Pending、Save RPC 與 Readback 策略，不新增遠端診斷資料庫；優先沿用 temporaryRouteDiagnostics 的 IndexedDB Session／events、writeQueue 與 Version Info 匯出入口。另明確揭露 RPC error 後 Readback 也失敗時只能判為 outcome_unknown；在不增加成功後 Readback 或既有伺服器證據來源的前提下，不可宣稱雲端已保存。
 
-**交付狀態：DESIGN COMPLETE，已依 DIAG-01 對齊共用 v2 event envelope、operationRef／rpcOperationId／pendingRevisionId、typed allowlist、10,000-event shared cap、Recorder integrity／partial export 與 v1／v2 相容性；四份文件等待整體審查。** 根因調查仍 BLOCKED。本文件及設計提案不構成程式修改、診斷埋點、測試執行、部署或正式資料操作授權。
+**交付狀態：診斷設計與本地 instrumentation 均已完成。** 2026-12-02 依使用者明確授權，已將既有 Trip Editor submit／Lease／CAS／Participant hydration／Version／Save RPC／Readback／Pending／UI 流程補上診斷事件，並擴充 Recorder typed allowlist／enum；operationRef 從 Modal 延續至 App／Workspace，rpcOperationId 對應實際傳入 Save RPC 的 UUID，pendingRevisionId 獨立關聯。沒有新增遠端 RPC／DB query／Provider fetch／成功後 Readback，也未改變業務保存流程。`npm run lint`、Recorder persistence／export／privacy test、Trip version recovery regression 及完整 `npm run build` 均在 Node 22.23.2／npm 10.9.8 下 PASS。以上為本機驗證，尚未以有效登入 Session 完成三種操作的實際事件鏈驗收；本次 T-01 診斷埋點尚未另行部署。根因調查仍 BLOCKED。
 
 ## 8. 下一步
 
-T-01 根因調查仍維持 BLOCKED；T-02／T-03 不得啟動。W-01、M-01、T-01 三份領域設計及 DIAG-01 共用架構已完成直接統合修訂，下一步是四份文件整體審查及使用者核准；未核准前不得開始實作。根因定位仍需在獲准實作並啟用診斷後，執行增加天數首次失敗、同目標重試成功、減少天數成功三種操作重現；不重查 2026-11-28 43 次 Save RPC、不重跑 T0–T8、不重試 query_logs。
+T-01 根因調查仍維持 BLOCKED；T-02／T-03 不得啟動。下一步是在已含本次診斷埋點的版本部署並啟用有效登入 Session 後，依序重現增加天數首次失敗、同目標重試成功、減少天數成功三種操作，匯出 JSON 並核對 CAS／hydration／Save RPC／Readback／Pending／UI 狀態。若事件鏈仍有缺口，只記錄具體缺失欄位及來源，不推定根因；不重查 2026-11-28 43 次 Save RPC、不重跑 T0–T8、不重試 query_logs。

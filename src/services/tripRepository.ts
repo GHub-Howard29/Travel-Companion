@@ -27,6 +27,7 @@ import {
   TripVersionConflictError,
   updateCloudTripRecord,
   updateCloudTripNonItineraryFields,
+  type TripEditorHydrationDiagnostic,
 } from "./tripCloudService";
 export { TripVersionConflictError } from "./tripCloudService";
 import { getCloudOtherInfoItems } from "./otherInfoCloudService";
@@ -853,6 +854,7 @@ export const saveTripRecordWithCloudSync = async (
   record: StoredTripRecord,
   expectedUpdatedAt?: string,
   enforceVersion = true,
+  diagnostics?: TripEditorHydrationDiagnostic & { operationRef?: string; tripRef?: string },
 ): Promise<boolean> => {
   if (isStaticSeedTripId(record.meta.id)) {
     throw new Error("靜態 SEED 行程由 JSON 管理，不可寫入動態 TRIP 資料庫");
@@ -888,9 +890,10 @@ export const saveTripRecordWithCloudSync = async (
   const syncedRecord = await updateTripWithVersionRecovery({
     currentStoredRecord,
     expectedUpdatedAt: currentUpdatedAt,
-    update: (version) => updateCloudTripRecord(supabase, record, version),
-    loadLatestCloudRecord: () => getCloudTripRecord(supabase, record.meta.id),
+    update: (version) => updateCloudTripRecord(supabase, record, version, diagnostics),
+    loadLatestCloudRecord: () => getCloudTripRecord(supabase, record.meta.id, diagnostics ? { ...diagnostics, stage: "metadata_version_recovery" } : undefined),
     isVersionConflict: (error) => error instanceof TripVersionConflictError,
+    diagnostic: diagnostics ? (event, data) => diagnostics.record(event, data) : undefined,
   });
   upsertStoredTripRecord({
     ...syncedRecord,

@@ -97,7 +97,7 @@ type RouteDiagnosticsStatus = {
 };
 
 const SAFE_DIAGNOSTIC_KEYS = new Set([
-  "source", "reason", "mode", "cardRef", "originCardRef", "destinationCardRef", "originPlaceRef", "destinationPlaceRef",
+  "source", "reason", "result", "mode", "cardRef", "originCardRef", "destinationCardRef", "originPlaceRef", "destinationPlaceRef",
   "estimateOriginPlaceRef", "estimateDestinationPlaceRef", "previousDestinationRef", "nextDestinationRef", "hasEstimate", "hasTravelEstimate",
   "originPlaceConfirmed", "destinationPlaceConfirmed", "flightConnection", "expiryValid", "expired", "expiresInMs",
   "departureTimeBasisMatches", "originKeyMatches", "destinationKeyMatches", "preferredModeChanged", "dependencyFieldsChanged", "isRouteLoading",
@@ -116,6 +116,25 @@ const SAFE_DIAGNOSTIC_KEYS = new Set([
   "refreshRequired", "transition", "effectPhase", "effectCleanupReason", "stateSource", "cacheSource", "cloudReadSource",
   "cardType", "includeInTravelCalculation", "tripMode", "isFlightConnection", "hasDepartureTime", "hasArrivalTime",
   "permissionAllowed", "version", "operationCount", "cloudReadCount", "readbackCount", "metadataUpdateCount", "leaseCheckCount",
+  "mode", "purpose", "path", "trigger", "scope", "outcome", "blockReason", "errorClass", "failedStep", "decision",
+  "transition", "owner", "validationCode", "interruptionType", "lastKnownStage", "readbackOutcome", "previousStatus", "nextStatus",
+  "statusBefore", "statusAfter", "hydrationStatus", "hydrationResult", "finalStatus", "localRecordStatus", "metadataStatus",
+  "participantHydrationStatus", "itineraryVersionStatus", "saveRpcStatus", "readbackStatus", "pendingStatus", "leaseStatus",
+  "postSaveStatus", "uiStatus", "errorStage", "pendingRevisionState", "reasonCode",
+  "online", "allowed", "found", "sessionPresent", "sessionLookupErrorPresent", "validationPending", "rpcWillRun", "dispatch", "released", "cleanupSucceeded", "editorSyncAttempted", "listRefreshSucceeded",
+  "acquired", "renewed", "leaseFound", "ownerUserMatches", "ownerClientMatches", "daysDataChanged", "revisionMatched",
+  "expectedRevisionMatches", "daysDataMatchesDesired", "localRecordUpdated", "stateDispatched", "stateCommitted", "modalOpen",
+  "isLoading", "rpcMayBeInFlight", "submitLockPresent", "overlapSuspected", "logoutInProgress", "editPermission",
+  "remoteUpdatedAtChanged", "syncEditors", "localMarkerPresent", "expectedUpdatedAtPresent", "snapshotUpdatedAtPresent",
+  "currentVersionValid", "updatedAtPresent", "cloudUpdatedAtPresent", "tripFound", "versionRead", "sourceRevisionMatches",
+  "baseVersionPresent", "selectedTripMatches", "cloudFound", "comparable", "retryAttempted", "conflictDetected",
+  "recoveryError", "lastErrorPresent", "currentTripCommitted", "tripOptionsCommitted", "attempted", "shapeEquivalent",
+  "dispatchMayHaveReachedServer", "eventChainComplete", "diagnosticWriteHealthy", "truncated", "queueDrained",
+  "expectedVersion", "affectedRows", "inputDayCount", "resultDayCount", "dayCountDelta", "addedDayCount", "removedDayCount",
+  "addedEmptyDayCount", "emptyRemovedDayCount", "removedCardCount", "dayKeyCount", "dayKeyCountBefore", "dayKeyCountAfter",
+  "emptyDayCount", "cardCount", "cardCountBefore", "cardCountAfter", "participantRowCount", "invalidRowCount",
+  "duplicateCount", "attempt", "inFlightCount", "readbackVersion", "tripCount", "pendingDayCount",
+  "pendingEmptyDayCount", "pendingCardCount", "conflictCount", "resolutionChoiceCount",
 ]);
 
 const tripRefs = new Map<string, string>();
@@ -398,13 +417,48 @@ type DiagnosticEventInput = {
 };
 
 const domainForLegacyEvent = (event: string): DiagnosticDomain =>
-  event.startsWith("weather_") ? "weather" :
-  event.startsWith("trip_editor_") || event.startsWith("trip-editor-") ? "trip_editor" :
-  event.startsWith("diagnostic_session_") ? "diagnostics" : "route";
+  event.startsWith("weather_") || event.startsWith("weather.") ? "weather" :
+  event.startsWith("trip_editor_") || event.startsWith("trip-editor-") || event.startsWith("trip_editor.") ? "trip_editor" :
+  event.startsWith("diagnostic_session_") || event.startsWith("diagnostic_session.") ? "diagnostics" : "route";
 
 const stringEnums: Record<string, readonly string[]> = {
+  purpose: ["base", "post_metadata", "readback", "cas_preflight", "recovery", "unknown"],
+  result: ["updated", "no_row_conflict", "db_error", "skipped_no_session", "session_lookup_error_skipped", "rpc_success_null", "rpc_success_mapping", "rpc_error", "mapping_invalid", "unchanged", "changed", "error", "matched", "mismatch", "unknown", "success", "failed", "conflict", "not_run", "retry", "not_comparable", "not_found", "pending", "cancelled", "skipped", "warning", "cloud_snapshot_changed", "conflict_rebuilt_as_non_conflict"],
+  path: ["itinerary_changed", "metadata_only", "unknown"],
+  scope: ["trip", "unknown"],
+  outcome: ["success", "failed", "conflict", "unknown"],
+  blockReason: ["permission_or_logout", "remote_change_detected", "lease_lost", "offline", "unknown"],
+  errorClass: ["network", "database", "conflict", "response", "unknown"],
+  failedStep: ["version", "trip_select", "participant_hydration", "unknown"],
+  decision: ["confirmed", "cancelled"],
+  transition: ["written_synced", "skipped_newer_revision", "write_failed", "unknown"],
+  owner: ["modal", "temporary_update", "unknown"],
+  validationCode: ["valid", "invalid", "unknown"],
+  interruptionType: ["pagehide", "unmount", "unknown"],
+  lastKnownStage: ["submit", "lease", "cloud_snapshot", "metadata", "hydration", "version", "save", "readback", "pending", "ui_outcome", "unknown"],
+  readbackOutcome: ["matched", "mismatch", "unknown", "not_run"],
+  previousStatus: ["pending", "synced", "conflict", "unknown"],
+  nextStatus: ["pending", "synced", "conflict", "unknown"],
+  statusBefore: ["pending", "synced", "conflict", "unknown"],
+  statusAfter: ["pending", "synced", "conflict", "unknown"],
+  hydrationStatus: ["success", "skipped", "error", "unknown"],
+  hydrationResult: ["skipped_no_session", "session_lookup_error_skipped", "rpc_success_null", "rpc_success_mapping", "rpc_error", "mapping_invalid", "unknown"],
+  finalStatus: ["pending", "synced", "conflict", "unknown"],
+  localRecordStatus: ["updated", "unchanged", "unknown"],
+  metadataStatus: ["cas_saved", "unchanged", "failed", "unknown"],
+  participantHydrationStatus: ["success", "skipped", "error", "unknown"],
+  itineraryVersionStatus: ["unchanged", "advanced", "failed", "unknown"],
+  saveRpcStatus: ["not_started", "started", "saved", "failed", "conflict", "unknown"],
+  readbackStatus: ["matched", "mismatch", "failed", "not_run", "unknown"],
+  pendingStatus: ["pending", "synced", "conflict", "unknown"],
+  leaseStatus: ["ready", "lost", "failed", "unknown"],
+  postSaveStatus: ["success", "warning", "skipped", "unknown"],
+  uiStatus: ["success", "failed", "unknown"],
+  errorStage: ["validation", "submit_preflight", "cloud_snapshot", "lease", "metadata_snapshot", "metadata_cas", "participant_hydration", "itinerary_version", "save_rpc", "readback", "pending", "local_record", "post_save", "ui", "unknown"],
+  pendingRevisionState: ["available", "not_available", "sentinel", "unknown"],
+  reasonCode: ["metadata_only", "lease_failed", "metadata_failed", "hydration_failed", "version_changed", "version_read_failed", "other", "unknown"],
   source: ["itinerary-card-render", "estimate-eligibility", "card-save-auto-route", "route-panel", "time-adjustment", "order-change", "sync-merge", "local-read", "cloud-read", "version-info", "weather-effect", "weather-local-cache", "weather-edge", "trip-editor", "unknown"],
-  reason: ["valid", "missing_estimate", "origin_place_unconfirmed", "destination_place_unconfirmed", "flight_connection", "invalid_expiry", "expired", "transit_time_basis_mismatch", "origin_key_mismatch", "destination_key_mismatch", "stale_generation", "panel_closed", "segment_changed", "online_changed", "trip_changed", "target_signature_changed", "permission_or_logout", "remote_change_detected", "lease_lost", "version_conflict", "unknown", "not_observed"],
+  reason: ["valid", "missing_estimate", "origin_place_unconfirmed", "destination_place_unconfirmed", "flight_connection", "invalid_expiry", "expired", "transit_time_basis_mismatch", "origin_key_mismatch", "destination_key_mismatch", "stale_generation", "panel_closed", "segment_changed", "online_changed", "trip_changed", "target_signature_changed", "permission_or_logout", "remote_change_detected", "lease_lost", "version_conflict", "metadata_only", "lease_failed", "metadata_failed", "hydration_failed", "version_changed", "version_read_failed", "other", "unknown", "not_observed"],
   mode: ["drive", "walk", "transit", "unknown"],
   triggerReason: ["itinerary_weather_effect", "manual_refresh", "target_changed", "cache_missing", "cache_stale", "online_changed", "unknown"],
   cacheDecision: ["invoke_required", "reused_fresh", "reused_stale", "skipped", "hit", "miss", "refresh_suppressed", "unknown"],
@@ -415,17 +469,16 @@ const stringEnums: Record<string, readonly string[]> = {
   disposition: ["adopted", "ignored", "not_observed", "unknown"],
   action: ["routeEstimate", "placeAutocomplete", "placePhotos", "commonsPhotoSearch", "commonsPhotoCategories", "commonsCategoryPhotos", "commonsPrecisionSearch", "unknown"],
   provider: ["google_routes", "open_meteo", "unknown"],
-  stage: ["daily", "interval", "coordinates", "route", "readback", "save", "submit", "lease", "cloud_snapshot", "pending", "version", "metadata", "hydration", "ui_outcome", "unknown"],
-  pendingStatus: ["pending", "synced", "conflict", "unknown"],
+  stage: ["daily", "interval", "coordinates", "route", "readback", "save", "submit", "lease", "submit_preflight", "validation", "cloud_snapshot", "editor_initial_snapshot", "metadata_snapshot", "metadata", "metadata_cas", "cas_post_update", "cas_preflight", "metadata_cas_preflight_snapshot", "metadata_cas_post_update", "metadata_version_recovery", "pending", "version", "itinerary_version", "hydration", "save_rpc_readback", "final_trip_list_refresh", "local_record", "post_save", "ui_outcome", "recovery", "unknown"],
 };
-const booleanKeys = new Set(["hasEstimate", "hasTravelEstimate", "originPlaceConfirmed", "destinationPlaceConfirmed", "flightConnection", "expiryValid", "expired", "departureTimeBasisMatches", "originKeyMatches", "destinationKeyMatches", "preferredModeChanged", "dependencyFieldsChanged", "isRouteLoading", "previewEstimatePresent", "routeErrorPresent", "activeSegmentPresent", "cached", "transitDaytimeFallback", "resultPresent", "eventLimitReached", "cacheHit", "cacheMiss", "refreshRequired", "refreshSuppressed", "leaseAcquired", "providerDispatched", "responseOk", "correlationMatched", "standalone", "hasWeather", "showWeather", "identityMatched", "stateCommitted", "domConnected", "visible", "online", "cancelled", "abortRequested", "cloudSynced", "localSaved", "saved", "valid", "readbackMatched", "versionAdvanced"]);
+const booleanKeys = new Set(["hasEstimate", "hasTravelEstimate", "originPlaceConfirmed", "destinationPlaceConfirmed", "flightConnection", "expiryValid", "expired", "departureTimeBasisMatches", "originKeyMatches", "destinationKeyMatches", "preferredModeChanged", "dependencyFieldsChanged", "isRouteLoading", "previewEstimatePresent", "routeErrorPresent", "activeSegmentPresent", "cached", "transitDaytimeFallback", "resultPresent", "eventLimitReached", "cacheHit", "cacheMiss", "refreshRequired", "refreshSuppressed", "leaseAcquired", "providerDispatched", "responseOk", "correlationMatched", "standalone", "hasWeather", "showWeather", "identityMatched", "stateCommitted", "domConnected", "visible", "online", "cancelled", "abortRequested", "cloudSynced", "localSaved", "saved", "valid", "readbackMatched", "versionAdvanced", "permissionAllowed", "validationPending", "sessionPresent", "sessionLookupErrorPresent", "rpcWillRun", "dispatch", "allowed", "found", "acquired", "renewed", "leaseFound", "ownerUserMatches", "ownerClientMatches", "daysDataChanged", "revisionMatched", "expectedRevisionMatches", "daysDataMatchesDesired", "localRecordUpdated", "stateDispatched", "modalOpen", "isLoading", "rpcMayBeInFlight", "submitLockPresent", "overlapSuspected", "logoutInProgress", "editPermission", "remoteUpdatedAtChanged", "syncEditors", "localMarkerPresent", "expectedUpdatedAtPresent", "snapshotUpdatedAtPresent", "currentVersionValid", "updatedAtPresent", "cloudUpdatedAtPresent", "tripFound", "versionRead", "sourceRevisionMatches", "baseVersionPresent", "selectedTripMatches", "cloudFound", "comparable", "retryAttempted", "conflictDetected", "recoveryError", "lastErrorPresent", "currentTripCommitted", "tripOptionsCommitted", "attempted", "shapeEquivalent", "dispatchMayHaveReachedServer", "eventChainComplete", "diagnosticWriteHealthy", "truncated", "queueDrained"]);
 const numberBounds: Record<string, { min: number; max: number }> = {
   generation: { min: 0, max: 1_000_000 }, httpStatus: { min: 100, max: 599 }, durationMs: { min: 0, max: 3_600_000 },
-  version: { min: 0, max: 2_147_483_647 }, currentVersion: { min: 0, max: 2_147_483_647 }, baseVersion: { min: 0, max: 2_147_483_647 }, localRevision: { min: 0, max: 2_147_483_647 },
+  version: { min: 0, max: 2_147_483_647 }, currentVersion: { min: 0, max: 2_147_483_647 }, baseVersion: { min: 0, max: 2_147_483_647 }, expectedVersion: { min: 0, max: 2_147_483_647 }, localRevision: { min: 0, max: 2_147_483_647 }, affectedRows: { min: 0, max: 1 }, inputDayCount: { min: 0, max: 3650 }, resultDayCount: { min: 0, max: 3650 }, dayCount: { min: 0, max: 3650 }, previousDayCount: { min: 0, max: 3650 }, dayCountDelta: { min: -3650, max: 3650 }, addedDayCount: { min: 0, max: 3650 }, removedDayCount: { min: 0, max: 3650 }, addedEmptyDayCount: { min: 0, max: 3650 }, emptyRemovedDayCount: { min: 0, max: 3650 }, removedCardCount: { min: 0, max: 100000 }, dayKeyCount: { min: 0, max: 3650 }, dayKeyCountBefore: { min: 0, max: 3650 }, dayKeyCountAfter: { min: 0, max: 3650 }, emptyDayCount: { min: 0, max: 3650 }, cardCount: { min: 0, max: 100000 }, cardCountBefore: { min: 0, max: 100000 }, cardCountAfter: { min: 0, max: 100000 }, participantRowCount: { min: 0, max: 100000 }, invalidRowCount: { min: 0, max: 100000 }, duplicateCount: { min: 0, max: 100000 }, attempt: { min: 0, max: 1000 }, inFlightCount: { min: 0, max: 1000 }, readbackVersion: { min: 0, max: 2_147_483_647 }, tripCount: { min: 0, max: 100000 }, pendingDayCount: { min: 0, max: 3650 }, pendingEmptyDayCount: { min: 0, max: 3650 }, pendingCardCount: { min: 0, max: 100000 }, conflictCount: { min: 0, max: 100000 }, resolutionChoiceCount: { min: 0, max: 100000 },
   expiresInMs: { min: -31_536_000_000, max: 31_536_000_000 }, batchIndex: { min: 0, max: 10_000 }, batchCount: { min: 0, max: 10_000 },
   retryAttempt: { min: 0, max: 20 }, requestCount: { min: 0, max: 10_000 }, resultCount: { min: 0, max: 10_000 }, attemptIndex: { min: 1, max: 100 },
 };
-const boundedStringKeys = new Set(["source", "reason", "mode", "triggerReason", "cacheDecision", "cacheReason", "requestStatus", "forecastType", "errorCode", "disposition", "action", "provider", "stage"]);
+const boundedStringKeys = new Set(["source", "reason", "mode", "path", "stage", "purpose", "action", "trigger", "scope", "outcome", "blockReason", "triggerReason", "cacheDecision", "cacheReason", "requestStatus", "forecastType", "errorCode", "errorClass", "failedStep", "decision", "transition", "owner", "validationCode", "interruptionType", "lastKnownStage", "readbackOutcome", "previousStatus", "nextStatus", "statusBefore", "statusAfter", "hydrationStatus", "hydrationResult", "finalStatus", "localRecordStatus", "metadataStatus", "participantHydrationStatus", "itineraryVersionStatus", "saveRpcStatus", "readbackStatus", "pendingStatus", "leaseStatus", "postSaveStatus", "uiStatus", "errorStage", "pendingRevisionState", "reasonCode", "disposition", "provider"]);
 
 const sanitizeTypedData = (input?: Record<string, unknown>): DiagnosticData => {
   const safe: DiagnosticData = {};
@@ -450,6 +503,10 @@ const sanitizeTypedData = (input?: Record<string, unknown>): DiagnosticData => {
       const allowed = stringEnums[key];
       if (typeof value === "string" && value.length <= 64 && allowed?.includes(value)) safe[key] = value;
       else sessionCounters.rejectedFieldCount += 1;
+      continue;
+    }
+    if (key === "result" && typeof value === "string" && value.length <= 64 && /^[a-z][a-z0-9_]*$/.test(value)) {
+      safe[key] = value;
       continue;
     }
     if (typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 31_536_000_000) safe[key] = value;
