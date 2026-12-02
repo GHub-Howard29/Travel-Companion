@@ -109,4 +109,115 @@
 
 ## 8. 下一步
 
-T-01 根因調查仍維持 BLOCKED；T-02／T-03 不得啟動。下一步是在已含本次診斷埋點的版本部署並啟用有效登入 Session 後，依序重現增加天數首次失敗、同目標重試成功、減少天數成功三種操作，匯出 JSON 並核對 CAS／hydration／Save RPC／Readback／Pending／UI 狀態。若事件鏈仍有缺口，只記錄具體缺失欄位及來源，不推定根因；不重查 2026-11-28 43 次 Save RPC、不重跑 T0–T8、不重試 query_logs。
+T-01 根因調查仍維持 BLOCKED；T-02／T-03 不得啟動。下一步先由 DAGI-01 整合審查 §9 的競爭寫入判斷、修改範圍、保存順序與 TDD 驗收條件；審查結論及必要調整完成後，再由使用者決定是否授權實作。未經授權不得修改程式、部署或變更資料庫。若後續核准實作，須先完成 §9 所列 TDD 與既有回歸，再於有效登入 Session 重現增加天數首次保存、同目標重試及減少天數三種操作，核對完整事件鏈、雲端資料及最終 UI 結果，才可評估 T-01 Exit PASS。不重查 2026-11-28 43 次 Save RPC、不重跑 T0–T8、不重試 query_logs。
+
+## 9. 具體修改範圍與 TDD 驗收條件（交 DAGI-01 整合審查；Proposed）
+
+### 9.1 本輪證據與判斷邊界
+
+本節依目前 develop 工作目錄程式、既有 T-01 診斷資料及 2026-12-02 Gateway 時序整理，供 DAGI-01 審查；**不是已核准的程式修改，也不代表 T-01 根因調查 PASS**。
+
+已確認的程式事實：
+- `src/hooks/useTripWorkspace.ts` 的 `updateTrip()` 是 Trip Editor 基本資料／天數保存路徑；增加天數時會先建立 Pending、寫入本機 Trip，再呼叫 `setCurrentTrip(record.detail)`，之後才進入 Lease／version／Metadata CAS／Save RPC。
+- 同檔的 `saveItineraryTripDetail()` 是 Pending autosync 路徑；`itinerarySavePromisesRef` 只合併此 autosync 函式自身的呼叫，Trip Editor 的 `updateTrip()` 沒有使用同一個 per-trip 寫入協調器。
+- Pending autosync effect 會在 Pending 存在且 `currentTrip` 更新時觸發；目前 Editor Lease 可被同一瀏覽器的 autosync 沿用。Lease 是跨裝置寫入授權，不是同一瀏覽器兩條寫入路徑的互斥鎖。
+- `waitForPendingItinerarySaves()` 只等待呼叫當下已登記的 Promise，不能阻止等待期間新增另一筆寫入，不能單獨作為互斥保證。
+- `src/services/tripCloudService.ts` 的 `isTripContent()` 要求 `content.days` 每一天在 `daysData` 都有陣列；Metadata CAS 會保留當時雲端舊 `daysData`。若先將 `days` 擴大而新日期的 `daysData` 尚未寫入，CAS 回傳列可能無法通過 `toTripRecord()` 的內容檢查。
+- `tc_save_itinerary_days` 會更新 `daysData` 並使 itinerary version／Trip `updated_at` 前進；Metadata CAS 使用 `updated_at` 比對。兩條路徑交錯時，可能互相改變對方使用的版本基準。
+
+已取得的事件時序支持兩種競爭順序：
+1. **Autosync 先完成：** autosync 的 Save RPC 先更新 `daysData` 與 `updated_at`；Editor 隨後使用舊 Cloud Snapshot 的 `expectedUpdatedAt` 做 Metadata CAS，可能得到 no-row conflict，因而未啟動 Editor Save RPC。
+2. **Editor Metadata CAS 先完成：** Editor 先把增加後的 `days` 寫入，但 Metadata payload 保留舊 `daysData`；回傳內容可能在 `toTripRecord()`／`isTripContent()` 檢查失敗，Editor Save RPC 尚未啟動。其後 autosync 寫入新增日期的 `daysData`，第二次 Editor 保存便可能成功。
+
+Gateway 時序摘要：
+- 2026-12-02 09:21 操作：2 天組合先見 Metadata PATCH 200（09:21:31.883Z），其後 `tc_save_itinerary_days` 200（09:21:33.917Z；診斷鏈歸屬 autosync）；3 天組合先見 autosync RPC 200（09:21:58.401Z），再見 Metadata PATCH（09:21:58.492Z）。
+- 2026-12-02 09:29 操作：4 天組合先見 Metadata PATCH 200（09:29:37.271Z），再見 autosync RPC 200（09:29:42.454Z）；5 天組合先見 autosync RPC 200（09:29:57.025Z），再見 Metadata PATCH（09:29:57.042Z）。
+- 兩份 Session 中第一次保存均未觀察到 Editor 自己的 Save RPC 啟動；同目標重試以 metadata_only 成功。這與上述競爭路徑相符，但**不能單憑 Gateway HTTP 200 或靜態程式碼宣稱正式根因已完全定位**。
+
+### 9.2 建議修改目標
+
+建立同一 Trip、同一瀏覽器內 Editor 與 Pending autosync 共用的 per-trip 寫入協調，並依天數變化採用不會產生無效中間雲端內容的保存順序。
+
+**A. 共用 per-trip 寫入協調**
+- 由 `src/hooks/useTripWorkspace.ts` 擁有單一 per-trip coordinator；Editor 保存與 `saveItineraryTripDetail()` autosync 必須使用同一協調入口。
+- Editor 必須在寫入本機正式 Trip／Pending、以及 dispatch `currentTrip` 之前取得該 Trip 的協調權，避免自己的 Pending effect 在 Editor 保存尚未完成時插入第二條寫入。
+- Autosync 取得協調權後，必須重新讀取最新 Pending 狀態及 revision；若觸發它的 source revision 已過期或已 settled，直接略過，不可使用先前捕捉的舊 snapshot 寫入。
+- 協調範圍以 Trip ID 為單位；不同 Trip 不互相阻塞。所有成功、拒絕、例外及取消路徑均須釋放協調權。
+- 避免巢狀取得同一把鎖造成死鎖：區分「負責取得／釋放鎖的外層流程」與「已持鎖的內部保存函式」。不可只把 `waitForPendingItinerarySaves()` 改成更多等待時間。
+
+**B. 依天數增減採不同寫入順序**
+- **增加天數：** 先以原始 Cloud Snapshot 的 itinerary version 執行 `tc_save_itinerary_days`，將新增日期及其空陣列一併寫入 `daysData`；取得 Save RPC 回傳的 `updated_at`／version 後，再以該最新 `updated_at` 執行 Metadata CAS，更新 `days`／dayCount。Metadata CAS 不得再使用 RPC 前的舊 `expectedUpdatedAt`。
+- **減少天數：** 先執行 Metadata CAS，縮小 `days`／dayCount，但暫時保留雲端多出的舊 `daysData` keys；再執行 Save RPC 移除超出日期的 keys。因 `isTripContent()` 只要求目前 `days` 所列日期均有陣列，保留多餘 keys 不會造成缺少必要日期的中間內容。
+- **純基本資料／metadata-only：** 維持不呼叫 `tc_save_itinerary_days` 的既有路徑。
+- 任何一步失敗都不得把 Pending 標成 synced；保留可恢復的本機 Pending 與原始雲端版本基準，並讓下次重試重新讀取最新 Cloud Snapshot。
+
+**C. Recovery、Pending 與錯誤語意**
+- Recovery 必須以不可變的操作起始 Cloud Snapshot 作為比較基準；不可拿已經被本次操作改寫的本機 desired record 冒充原始雲端 baseline。
+- Metadata CAS conflict、Lease denied、Save RPC rejected、RPC outcome unknown、readback mismatch、內容解析／participant hydration failure、Pending revision changed、post-save ancillary failure 必須可區分；不得全部轉成一般網路錯誤。
+- Save RPC 發生錯誤或回應不確定時，只能依既有授權的 readback 判斷：version 確實前進且雲端 `daysData` 與本次 desired payload 完全一致，才可視為已保存；readback 無法取得或不相符時標示 outcome unknown／保留 Pending，不得盲目重送同一 RPC。
+- Pending settle 前再次確認 revision 與本次操作一致；舊操作不得清除新 revision。
+- 保留現有跨裝置 Lease、Metadata CAS、Save RPC 權限／版本檢查、Pending merge／conflict 保護與隱私規則。
+
+### 9.3 預計檢視／修改檔案
+
+| 檔案 | 預計責任 | 修改必要性 |
+|---|---|---|
+| `src/hooks/useTripWorkspace.ts` | Editor／autosync 共用 per-trip coordinator；Editor 寫入 Pending 前取得協調權；autosync 持鎖後重讀 Pending revision；依增減天數安排保存順序 | 核心必要 |
+| `src/App.tsx` | 確認 Editor submit promise／Lease／Modal 的生命週期與 coordinator 呼叫邊界；若 hook 已完整承擔協調，不應為了轉接而擴大修改 | 視介面需要 |
+| `src/services/tripCloudService.ts` | 驗證 Metadata CAS／`isTripContent()` 對中間 payload 的要求；保留現有內容驗證，不以放寬 parser 掩蓋無效雲端狀態 | 以測試確認，必要才改 |
+| `src/services/itineraryCloudSaveService.ts` | 沿用 Save RPC 回傳的 version／updatedAt 作後續 Metadata CAS 基準；補足結果型別／錯誤分類若現有介面不足 | 視介面需要 |
+| `src/services/tripRepository.ts`、`src/utils/tripVersionRecovery.ts` | 核對 Metadata CAS 與 Recovery 是否保留操作起始 Cloud Snapshot；避免用已變更本機資料作錯誤自癒比較 | 視 Recovery 實際呼叫鏈需要 |
+| `src/services/itinerarySync.ts`、`src/storage/itinerarySyncStorage.ts` | 沿用 Pending revision、merge、conflict、settle guard；只有測試證明現有契約不足才修改 | 預設不改 |
+| `scripts/test-p0-pending-autosync-idempotency.mjs`、`scripts/verify-v398-trip-version-recovery.mjs`、`scripts/verify-v31012-itinerary-sync.mjs` | 擴充既有重複 autosync、版本 Recovery、Pending merge／conflict 回歸 | 必須回歸 |
+| `scripts/test-t01-trip-editor-save-coordination.mjs`（建議新增） | 以可控制的 deferred Promise／stub RPC 重現 Editor 與 autosync 的兩種交錯順序、增減天數保存順序及失敗恢復 | 建議新增專項測試 |
+
+**預設不修改：** Supabase migration、`tc_save_itinerary_days` RPC／SQL、Lease schema／RPC、正式 DB、Secrets、Cron、Provider、診斷 Recorder／allowlist。只有 DAGI-01 證明現有介面無法滿足驗收條件時，才提出獨立變更理由及授權需求；不可先行擴張。
+
+### 9.4 TDD 驗收條件
+
+以下每項均須先建立會失敗的回歸測試，再實作最小修正，最後確認測試通過。測試不得只以 source regex／靜態字串存在作為行為驗收。
+
+| ID | 測試情境 | 必須成立的結果 |
+|---|---|---|
+| TDD-01 | 同一 Trip 的 Editor 與 Pending autosync 同時開始 | 兩者進入同一 per-trip coordinator；任一時間最多一條雲端寫入流程執行，不得交錯 CAS／Save RPC |
+| TDD-02 | Editor 開始增加天數保存 | 在 Editor 寫入 Pending／更新 currentTrip 觸發 effect 前，已取得協調權；autosync 不得搶先消費該 Pending |
+| TDD-03 | 舊 Pending autosync 等待協調權期間產生新 revision | 取得協調權後重新讀取狀態，舊 source revision 被拒絕；新 revision 不被舊 snapshot 覆蓋或 settle |
+| TDD-04 | 保存流程內部呼叫已持鎖 helper | 不會重複 acquire 同一把鎖或死鎖；正常、throw、return、Lease denied 等路徑都會釋放鎖 |
+| TDD-05 | 增加天數（例如 2 天→3 天） | Save RPC 先寫入包含第 3 天陣列的完整 daysData；其回傳 updatedAt／version 成為後續 Metadata CAS 基準；雲端任何可讀中間狀態均符合 isTripContent |
+| TDD-06 | 增加天數時 Save RPC 失敗／回應不確定 | Metadata CAS 不執行；Pending 保留；若 readback version 前進且 daysData 完全相同才確認已保存，否則 outcome unknown，不重送相同 RPC |
+| TDD-07 | 增加天數時 Save RPC 成功、後續 Metadata CAS 失敗 | 不將 Pending 標為 synced；保留可恢復狀態；重試重新取得 Cloud Snapshot，不以舊 updatedAt 強制更新 |
+| TDD-08 | 減少天數（例如 5 天→4 天） | Metadata CAS 先更新 days／dayCount，保留舊 daysData；之後 Save RPC 才刪除第 5 天 key；每個中間雲端 payload 均可解析 |
+| TDD-09 | 減少天數時 Metadata CAS 失敗 | Save RPC 不執行；雲端 daysData 不被提前刪除；Pending／本機修改保留 |
+| TDD-10 | 減少天數時 Metadata CAS 成功、Save RPC 失敗 | 雲端 metadata 已減少但多餘 daysData 暫存；Pending 不 settle，重試可安全完成清理，不丟失仍有效日期資料 |
+| TDD-11 | 純 metadata-only 編輯 | 不呼叫 Save RPC；原本的 Metadata CAS／Lease 行為維持 |
+| TDD-12 | 同一 Trip 兩次不同 Pending revision | 舊操作完成時不得清除、覆寫或標記新 revision 為 synced |
+| TDD-13 | Save RPC 回應遺失但雲端已提交 | readback 僅在 version 前進且 daysData 完全相符時確認成功；不重播原 operation |
+| TDD-14 | Save RPC 未提交／readback 不相符／readback 失敗 | 保留 Pending 並回報 outcome unknown 或明確 conflict；不得假稱已保存、不得盲目重試 |
+| TDD-15 | 跨裝置 Lease 被拒絕或 Metadata CAS 發生真正遠端修改衝突 | 不繞過 Lease／CAS；不覆蓋遠端修改；保留本機可恢復資料並呈現明確衝突 |
+| TDD-16 | 不同 Trip 同時保存 | 各自獨立協調，不因單一 Trip 的鎖而互相阻塞 |
+| TDD-17 | 保存成功後 Pending settle | 僅在雲端資料確認成功且 revision 仍相同時轉為 synced；最終 days、daysData、dayCount、version／updatedAt 一致 |
+| TDD-18 | Metadata CAS 後內容解析／participant hydration 失敗 | 能區分「CAS 已更新」與「後續讀取／hydration 失敗」；不可誤報為 CAS 未寫入，也不可把無法確認的內容標成已完成 |
+| TDD-19 | Editor／autosync 任一階段失敗後再次提交相同目標 | 第二次操作使用最新 Cloud Snapshot／Pending revision，能完成必要剩餘階段；不得重複套用舊 payload 或重複刪除資料 |
+| TDD-20 | 現有 Pending merge、跨裝置衝突與版本 Recovery 測試 | 既有非重疊欄位合併、同欄位衝突、舊版本保護、revision guard 均維持原行為，不因新增 coordinator 退化 |
+
+### 9.5 驗證層級與 T-01 Exit Gate
+
+1. **單元／純函式層：** coordinator acquire／release、同 Trip 排隊、不同 Trip 並行、過期 Pending revision、保存順序決策及錯誤分類。
+2. **服務整合層：** 使用 deferred Supabase stub 控制 Metadata CAS、Save RPC、readback 的完成順序；斷言 RPC 次數、CAS expectedUpdatedAt、payload days／daysData 及 Pending settle。
+3. **Hook／流程整合層：** 以真實 `useTripWorkspace` effect／state 生命週期重現 Editor 更新 currentTrip 後 Pending autosync 觸發，驗證不再出現兩條寫入交錯。
+4. **既有回歸：** 執行本節列出的三支既有驗證腳本；另執行受影響測試、TypeScript／lint／production build（依實際修改範圍決定）。
+5. **實際登入 Session：** 仍須依 T-01 原定流程完成增加天數首次保存、同目標重試、減少天數三種實際操作，並確認事件鏈、雲端資料及最終 UI 結果一致。
+
+**T-01 Exit PASS 必要條件：** TDD-01～TDD-20 全部通過；沒有同一 Trip Editor／autosync 競爭寫入；增加／減少天數均不產生無效雲端中間內容；Pending／Lease／CAS／跨裝置衝突保護維持；三種有效登入 Session 操作完成；雲端 readback 與 UI 結果相符。任一項缺證據即維持 BLOCKED，不得開始 T-02／T-03。
+
+### 9.6 DAGI-01 整合審查待確認
+
+1. per-trip coordinator 的唯一 owner 與鎖定生命週期，是否放在 `useTripWorkspace.ts`，以及 Editor／autosync 是否可共用而不引入 hook re-entrancy。
+2. 增加天數採 Save RPC→Metadata CAS、減少天數採 Metadata CAS→Save RPC 的順序，是否與現有 DB trigger、version／updated_at 更新及 Accepted ADR-001／ADR-002 契約完全相容。
+3. Recovery 的 immutable Cloud Snapshot 應如何沿 `updateTrip()` → `saveTripRecordWithCloudSync()` 傳遞，避免使用已變更的 local desired record 比較。
+4. Save RPC 成功但後續 Metadata CAS 失敗時，如何安全保留 Pending 並讓重試完成，不重複寫入或錯誤清除資料。
+5. 是否需要修改 `isTripContent()`／`toTripRecord()`；原則上應先由保存順序避免無效中間 payload，不得只放寬 parser 來掩蓋資料不完整。
+6. 現有三支測試腳本應如何分配新增案例；是否採新增 T-01 專項整合測試檔，避免只做 source regex 驗證。
+7. 是否有必要變更 SQL／RPC／Lease 契約；目前沒有證據要求變更，預設不納入。
+
+**交付狀態：** 本節已整理具體修改提案、檔案責任、20 項 TDD 驗收條件及 Exit Gate，狀態為 Proposed／待 DAGI-01 審查。未修改程式、資料庫、診斷設定或部署；未啟動 DAGI-01；T-01 根因調查仍 BLOCKED；T-02／T-03 不得開始。
