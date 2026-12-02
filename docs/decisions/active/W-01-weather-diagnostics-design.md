@@ -692,3 +692,83 @@ React cleanup callback 本身不一定知道是 dependency change 還是 unmount
 5. 不新增 DB／RPC／query／Provider fetch／成功後 readback，不改 Weather eligibility、cache、retry、showWeather 業務行為或 UI。
 
 **狀態：** §18 為 Proposed diagnostic refinement，需依使用者明確授權才可進行程式／測試變更。W-01 根因調查仍 BLOCKED；不得開始 W-02。
+
+### 18.5 具體修改工作包與檔案邊界（Proposed）
+
+本節把 §18.2 的缺口轉成可執行的最小修改範圍。列出的程式／測試檔是審查與未來實作的預定落點，不代表已修改或取得實作授權。正式實作前仍須依 DIAG-01 Accepted 契約及 dagi-01 整合審查結果確認。
+
+| 工作包 | 優先級 | 預定檔案 | 允許的最小修改 | 不得順帶修改 |
+|---|---|---|---|---|
+| WP-01 Typed refs | P0 | `src/utils/temporaryRouteDiagnostics.ts`；`scripts/test-weather-diagnostic-recorder.mjs` | 將 v2 envelope refs 由一律 UUID 驗證改為依欄位型別驗證；opaque refs 仍須 UUID v4；`generation`／`previousGeneration`／`nextGeneration` 以既有 bounds 驗證整數；持久化及 export 保留原值 | 不改 schemaVersion、Session lifecycle、event cap、partial export、其他 Route／Map refs 語意 |
+| WP-02 Parent operation continuity | P0 | `src/components/ItineraryPage.tsx`；必要時 `src/App.tsx` save callback 邊界；`src/hooks/useTripWorkspace.ts`；`src/services/weatherForecastService.ts`；對應前端測試 | 卡片 create/edit 操作建立一個 parent operationRef；manual toggle、Save start／completion、已存在的最終 tripRef／cardRef、Weather target_created 沿用同一 ref。新卡在取得正式 card identity 前不得假造 cardRef；在 Save 後補上 | 不增加 Save RPC、遠端 readback、資料欄位或新的儲存通道；不改 Save／rebase／Pending 行為 |
+| WP-03 Effect-to-target context | P0/P1 | `src/components/ItineraryPage.tsx`；`src/services/weatherForecastService.ts`；`scripts/test-weather-request-diagnostics.mjs` | 將已存在的 effectRef、generation、tripRef 透過 Weather request context 傳到 target_created／target_dispatched；同一 targetRef 延續至 response、LocalStorage、State commit、DOM render；UI render 補既有 effectRef | 不另建 Effect、不得改 dependencies、cleanup、request cancellation、cache lifetime 或 State 更新流程 |
+| WP-04 Edge validation subreason | P0 | `supabase/functions/weather-forecast/index.ts`；`supabase/functions/weather-forecast/diagnostics.test.ts` | 把既有單次 Trip snapshot 驗證結果改為「候選值＋安全 reason」；至少區分 day_missing、card_missing、invalid_card_data、show_weather_false、place_missing、place_mismatch、forecast_date_mismatch，另保留 time_snapshot_mismatch；日誌僅記安全 enum | 不新增 Trip SELECT／DB read、RPC、表欄位；不改 accepted/rejected 結果、HTTP response 業務語意或 forecast dispatch |
+| WP-05 Per-POST edgeRequestId | P1 | `src/services/weatherForecastService.ts`；`supabase/functions/weather-forecast/index.ts`；`supabase/functions/weather-forecast/diagnostics.test.ts`；`scripts/test-weather-request-diagnostics.mjs` | 每次實際 functions.invoke POST 產生一個 edgeRequestId；同一 POST 的 batch items／Edge ingress／structured log／response event 共用；retry POST 使用新 ID，logical correlationId 仍保持不變 | 不增加 HTTP POST，不將每張 target 誤作獨立 POST；不取代 correlationId 或 Supabase execution_id |
+| WP-06 showWeather provenance | P1 | `src/components/ItineraryPage.tsx`；`src/hooks/useTripWorkspace.ts`；`src/utils/temporaryRouteDiagnostics.ts`；相關 Recorder／Hook regression | manual change 記 previous／next；merge 只記現有 base／local／cloud(latest)／resolved 布林、實際選擇來源及 conflict；既有 readback 記 expected／actual、已取得的 version 及 operationRef | 不增加 readback query；不得記錄完整 Trip/Card payload、名稱、地點或使用者資料 |
+| WP-07 Auto-disable save outcome | P2 | `src/components/ItineraryPage.tsx`；前端測試 | 對既有 `onSaveTripDetail` 回傳值記錄 `localSaved`／`cloudSynced`，區分 Promise resolved 與實際保存結果 | 不增加保存或查詢；不改 auto-disable 條件及 showWeather 業務行為 |
+| WP-08 Viewport observation | Conditional P2 | 僅在 R1 證實 DOM connected／computed visible 但實際畫面仍不可見時，才評估 `src/components/ItineraryPage.tsx` 及 DOM 測試 | 如確有必要，使用一次性 viewport intersection 證據 | 不列入第一輪必做；不以此擴成 UI 重構或長期 observer |
+
+**依賴順序：** WP-01 先完成，避免後續事件再遺失 generation；WP-02 與 WP-03 共用 parent／Effect context，先由 dagi-01 確認 operationRef scope 與 save callback 傳遞方式，再實作；WP-04 可獨立使用同一份已讀 Trip snapshot；WP-05 接續既有 DIAG-01 edgeRequestId 契約；WP-06／WP-07 只補既有值。WP-08 僅由 R1 結果決定。這些工作包不是新增主線編號，也不改變 W-01／W-02 的先後規則。
+
+### 18.6 TDD 驗收規格（RED → GREEN → REGRESSION）
+
+每個工作包必須先增加／調整測試並確認測試在舊行為下以預期原因 RED，再做最小實作至 GREEN；不得先改程式再補一個只驗證新程式的測試。
+
+| 工作包 | RED：先寫入的失敗測試 | GREEN：實作後必須成立 |
+|---|---|---|
+| WP-01 | Recorder 測試輸入有效 UUID refs 加上 `generation=1`、`previousGeneration=0`、`nextGeneration=1`；現況應證明 numeric refs 被拒絕；另測負數、小數、超界值及 UUID 格式錯誤 | 有效 generation 以 number 保存在 event envelope、IndexedDB 及匯出 JSON；合法 opaque refs 仍通過；非法 numeric/ref 依 typed contract 被拒絕；有效欄位不增加 rejectedFieldCount；無敏感值洩漏 |
+| WP-02 | 前端整合測試由未保存 draft 開始，切換 showWeather 後保存；先驗證目前 toggle operationRef 無法出現在同一操作的 Save／target 事件；另測兩張卡並行操作 | 同一卡片操作的 toggle、Save started/completed、target_created 使用相同 parent operationRef；保存後的 tripRef/cardRef 正確；新卡在身份未建立前 ref 可缺省、建立後補齊；兩個操作不互相污染 |
+| WP-03 | request-service 測試建立 Effect generation N target，並讓 Effect 替換或 callback 延遲；驗證 target_created／dispatch 及最終 UI 事件目前缺 context 或世代錯置 | 同一 targetRef 的 create／dispatch／response／cache／State／DOM 事件帶相同 effectRef、generation、tripRef、cardRef；替換後舊 callback 依原有 stale guard 被捨棄且記錄正確 disposition；不得把 cleanup 誤記成實際 network abort |
+| WP-04 | Edge 單次 snapshot fixture 分別建立 day missing、card missing、invalid card、showWeather=false、place missing／mismatch、date mismatch、time mismatch、valid；先驗證現況 broad reason 無法區分 | 各拒絕 case 回報指定安全 enum，valid 仍 accepted；驗證判斷與 response status 與舊業務邏輯等價；同一請求的 Trip read 次數不增加；日誌／錯誤不得含 raw trip/card/place ID 或內容 |
+| WP-05 | 前端 invoke mock 設定首次 POST 回傳需 retry 的結果，再讓 retry 成功；斷言兩次 POST 目前沒有不同 per-POST ID | 每次實際 POST 有唯一 edgeRequestId；同一 POST 內所有 batch items、Edge event、response mapping 對應同一 ID；retry ID 不同、logical correlationId 相同；targetRef 不因 retry 而重建；不增加 POST 數 |
+| WP-06 | Hook／component 測試分別安排 manual toggle、local/cloud merge 衝突、既有 readback match／mismatch；先驗證輸出事件缺少比較兩側的欄位或操作關聯 | 事件完整保留已存在的 boolean provenance：manual previous/next、merge base/local/latest/resolved 與 chosen source/conflict、readback expected/actual/version/operationRef；未發生的 readback 不得補造事件 |
+| WP-07 | auto-disable 測試讓既有 save callback 分別回傳成功同步、僅本機保存、保存失敗；驗證目前事件無法區分 | 事件精確記錄既有回傳的 localSaved/cloudSynced，且保存呼叫次數、auto-disable 條件與使用者可見行為不變 |
+| WP-08 | 僅在 R1 有明確 viewport 證據缺口時才新增測試 | 有 IntersectionObserver 時可分辨 intersects／not-intersecting；不支援／未觸發時標示 not_observed；不影響 DOM visibility 原有判定 |
+
+**共通 negative／regression 測試：**
+- 診斷 Session 未啟動或診斷停用時，不產生新增的 diagnostic-only events；Weather request、cache、retry、UI 結果與 Edge response contract 不變。
+- typed allowlist 對敏感 key／值維持拒絕；不得記錄 raw tripId、cardId、placeId、place name、地址、座標、token、authorization、request body 或天氣 payload。
+- 已有 Route／Map／Trip Editor v2 event refs、v1 匯出相容性、event cap、partial export、queue drain／integrity、BUG039 fresh-cache 行為均需回歸，不可因修正 generation sanitizer 而破壞。
+- Edge validation 僅允許增加安全診斷 reason；拒絕／接受結果、cache、lease、provider dispatch 次數及 Weather response 業務資料不得改變。
+
+### 18.7 預定測試檔與執行命令
+
+先沿用既有測試位置，不另建重複測試架構：
+
+| 測試範圍 | 預定測試檔 | 已存在的 package script |
+|---|---|---|
+| Recorder typed refs／persistence／export | `scripts/test-weather-diagnostic-recorder.mjs` | `npm run test:weather-diagnostic-recorder` |
+| Front-end target／effect／operation／POST correlation | `scripts/test-weather-request-diagnostics.mjs`，必要時擴充既有 component／Hook harness | `npm run test:weather-request-diagnostics` |
+| Edge validation subreason／edgeRequestId／privacy | `supabase/functions/weather-forecast/diagnostics.test.ts` | `npm run test:weather-edge-diagnostics` |
+| 現有 Weather 行為與相容性 | 既有 Weather regression suites | `npm run test:weather-request-dedupe`、`npm run test:weather-timezone-eligibility`、`npm run verify:weather-request-diagnostics`、`npm run verify:v3101-weather-forecast` |
+
+TDD GREEN 後的整合閘門：`npx tsc --noEmit`、`npm run lint`、`npm run build`、`npm run verify:docs-links`，並執行上述相關 Weather tests。Edge 型別檢查須依專案既有 Deno cache／權限環境執行，至少覆蓋 `supabase/functions/weather-forecast/index.ts` 及其 diagnostics tests。命令結果需附實際 exit code／摘要；未執行不得標示 PASS。完整 `npm run build` 已涵蓋大量專案驗證，若因既有工作樹的其他主線變更失敗，需分清失敗來源，不得擅自修改其他主線修復。
+
+### 18.8 Android PWA 實機驗收（程式測試通過後）
+
+- **R1：** 單一 Session、單張新卡、showWeather=true、儲存後靜置 5 秒；若天氣仍未出現，只執行一次 Trip A→B→A。按 targetRef／operationRef／effectRef／generation／edgeRequestId 找出最早斷裂階段；若症狀未重現，記錄 not_reproduced，不以人工重複操作製造其他干擾。
+- **R2：** 全新獨立 Session，先建立並確認第一張卡 Weather 正常，再新增第二張卡；檢查 signature 改變後第一張卡仍能沿原 target 正常 cache reuse／State commit／render。不得與 R1 的 Trip switch 混在同一 Session。
+- 若後續確有 PWA restart 驗收需求，另建立明確操作步驟，核對同 sessionId／new bootRef；不得把一般頁面 unmount 當作 PWA restart。
+- 端到端證據需包含 JSON integrity、target／operation／effect／POST 關聯完整度，以及工程端可取得的同窗 Edge structured logs。Edge coverage 未確認時，缺少事件標為 `not_observed`，不得當成未執行。
+
+### 18.9 整體驗收／完成定義
+
+本輪 Proposed instrumentation refinement 只有在以下全部成立時才可標記 implementation PASS：
+1. WP-01 至 WP-06 的必要 P0／P1 測試 RED→GREEN，WP-07 依核准範圍完成；WP-08 只有符合觸發條件才納入。
+2. 所有有效 generation／opaque refs 可在 JSON persistence/export 還原；預期欄位不再造成 rejectedFieldCount；Recorder integrity／queue 狀態如實反映。
+3. Weather target 的 parent operation、Effect 世代及每次 POST 可分別追溯，retry 不會覆用 edgeRequestId，也不會更換邏輯 targetRef。
+4. Edge validation subreason 由同次 Trip snapshot 計算，沒有新增 DB read；安全 enum 可區分拒絕原因但不改既有業務結果。
+5. showWeather provenance 僅取自既有流程中的已知值；未執行的 readback 不造事件。
+6. 所列 TypeScript、lint、相關 Recorder／Weather／Edge tests、整合 build 均以實際結果 PASS。
+7. Android R1／R2 分開驗收；原始 Trip-return 症狀若未重現，W-01 仍不能因 instrumentation PASS 而結案。
+
+**W-01 根因完成條件仍獨立於本節程式測試：** 必須取得能判定原始故障第一個未通過階段的 R1 證據，並完成同窗 Edge logs／lifecycle 核對。診斷工具補強 PASS 不等於根因已確認；W-01 在根因證據不足時仍 BLOCKED，不開始 W-02。
+
+### 18.10 實作邊界、審查要求與授權狀態
+
+- 本文件僅提出 Proposed 工作包；在 dagi-01 整合審查及使用者後續明確授權前，不修改任何程式、測試、Edge Function 或部署元件。
+- 不新增資料庫 schema／migration／RPC／table／遠端 log service／Provider fetch／成功後 readback；不改 Weather eligibility、cache、retry、showWeather 行為、UI 文案或 BUG039 的既有行為。
+- 不將 DIAG-01 已 Accepted 的 v2 envelope、opaque refs、edgeRequestId、typed allowlist、Session gating 重新定義；本節只落實 W-01 目前程式與已 Accepted 契約的落差。
+- dagi-01 應優先審查：WP-02 parent operationRef 穿越 save callback 的生命週期及併發隔離；WP-03 Effect context 是否可在不改 Effect dependencies 的前提傳遞；WP-04 validation subreason 是否完整且只用同一 Trip snapshot；WP-05 edgeRequestId 與實際 Edge execution 的關聯方式；WP-06 僅使用既有 merge/readback 值是否足夠。
+- 審查若要求擴大範圍、改變 DIAG-01 Accepted 契約或新增遠端讀取，應退回重新決策，不可直接併入本次工作包。
+- **目前狀態：Proposed／待 dagi-01 整合審查／未授權實作。** W-01 根因調查仍 BLOCKED；本節完成文件化不構成實作 PASS，也不授權開始 W-02。

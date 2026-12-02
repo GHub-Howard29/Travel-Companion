@@ -196,3 +196,11 @@
 5. 以每張卡第一個未通過階段定因：未建 target＝showWeather／target eligibility；Edge rejected＝stored snapshot／保存競態；Edge accepted 但無前端 mapping＝response／generation；mapping 成功但無 cache write＝LocalStorage；cache 成功但無 State commit＝React state；State 成功但無 UI render＝selector／identity／DOM；只有 Trip remount 後恢復＝比較 cache restore 與新 Effect request 的第一個差異。
 
 **W-01 判定：** 本 Session 將新卡保存競態從推測提升為兩次重現的強證據；也確認本 Session 最終 UI 正常，不能冒充原始 Trip-return 問題已重現。generation sanitizer、operation continuity、stored-card mismatch subreason 與 Trip A→B→A 實機證據是下一輪最高價值補強。W-01 仍 BLOCKED，不開始 W-02。以上僅為 W-01 評估與文件紀錄，未修改程式／測試／Edge／DB／Secrets，未部署、commit 或 push。
+
+### 2026-12-03 W-01 修改範圍與 TDD 驗收方案整理
+
+- 已依目前 develop 程式落點，把 §18 的 Proposed 診斷缺口展開為 WP-01～WP-08，包含優先級、預定檔案、最小允許修改與禁止擴張項目；詳見 [W-01 Weather 診斷補強設計 §18.5–§18.10](W-01-weather-diagnostics-design.md)。
+- 已列出各工作包 RED／GREEN 測試、既有 package scripts、共通 privacy／disabled-session／BUG039 regression、整合品質閘門，以及 Android PWA R1／R2 分離驗收。這些是未來實作驗收要求，不代表本次已執行任何測試。
+- WP-01 至 WP-06 屬 Proposed P0／P1 核心工作包；WP-07 為 P2；WP-08 只有在 R1 證實 viewport 證據缺口時才評估。須先交 dagi-01 檢視 operationRef scope、Effect context 傳遞、Edge snapshot subreason、per-POST edgeRequestId 及 showWeather provenance。
+- 本次僅整理文件；未修改程式、測試、Edge Function、DB、Secrets／Cron，未部署、commit 或 push。未執行 TDD 測試，因此不得標記 implementation PASS。
+- **狀態：** 文件方案已備妥，待 dagi-01 整合審查；W-01 根因調查仍 BLOCKED，不開始 W-02。
