@@ -136,4 +136,12 @@
 - **程式證據確認的真實缺口：** targetRef 尚未於 target 建立時建立並跨 Edge request／response；batch event 只將第一筆 targetRef 提升至 envelope；Edge 無逐 item validation／result ref echo；eligibility enum 未進入 cache decision log；現有 cache／Provider logs 缺 providerGroupRef 關聯；前端 result status 合併分類；Effect generation／late response disposition 缺證；LocalStorage、React State commit、DOM render 尚非逐 target 證據；showWeather 操作／rebase provenance 尚未記錄。
 - **2008 rejected fields：** DIAG-01 已要求 rejectedFieldCount 與 incomplete integrity；現有實作僅提供總數。尚不能將 2008 歸因於 Weather。按 domain／event/key 分類不是 DIAG-01 已核准 schema，本次已從必要規格移除；先以既有 sanitizer／allowlist 測試驗證 Weather 必要欄位，若仍需擴充計數再另提 Proposed。
 - **責任邊界：** DIAG-01 明定前端 JSON export 與 Edge structured logs 是獨立來源，不新增 aggregator。使用者只需提供本機 JSON；Edge logs、execution／correlation 對照及平台 retention／query coverage 由工程端查核。尚未證實的 log coverage 一律 `not_observed`。
-- **狀態與授權：** 已修訂診斷設計 §15 及 README；W-01 仍 BLOCKED。此核對不代表使用者已核准診斷補強實作；本輪未修改程式、測試、DB、Secrets、Edge Function、部署或 Git。
+- **狀態與授權（本輪核對紀錄）：** 已修訂診斷設計 §17 及 README；當時 W-01 仍 BLOCKED，且尚未取得診斷補強實作核准；該輪未修改程式、測試、DB、Secrets、Edge Function、部署或 Git。後續授權與實作狀態另記於下節。
+
+### 2026-12-02 診斷補強實作（使用者核准）
+- 使用者明確核准 W-01／M-01 本機診斷缺口補齊；本次僅限程式、動態／靜態測試及權威文件更新。
+- 已補齊 target 建立前識別、Edge per-target validation／echo／result、providerGroupRef、eligibility reason、LocalStorage cache decision/write result、Effect generation／cleanup／discard、React post-commit State、DOM visibility evidence。
+- 已補齊 showWeather manual toggle、auto-disable save result、merge/rebase resolution 與既有 Cloud readback 欄位比較。
+- 已新增 Weather Edge per-target integration test 與前端 targetRef echo 驗證；已通過 Weather／Route diagnostics tests、TypeScript、lint、production build 及 docs links。
+- 正式 Edge log coverage／retention、React UI 真實使用者 Session、showWeather 實際 rebase／readback 仍待真實操作證據；W-01 根因調查仍 BLOCKED，不得開始 W-02。
+- 未新增 DB／RPC／Provider fetch，未改變 Weather 業務行為，未部署／修改 Secrets／Cron，未 commit／push。

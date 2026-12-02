@@ -550,8 +550,12 @@ action enum 至少涵蓋 routeEstimate、placeAutocomplete、placePhotos、commo
 2. **Correlation 傳遞（已核准）：** 預設使用既有 JSON body 的診斷專用欄位；只有診斷 Session 有效時附加，關閉時 body 不變，不使用 header、不修改 CORS。
 3. **Provider attempt 與 Billing（已核准）：** 診斷 Session 有效時，每次實際 Google Routes fetch 都記錄獨立 providerAttemptId；這只代表程式端 fetch 次數，不代表實際計費。診斷開啟不主動查詢 Google Cloud Usage／Monitoring／Billing，不新增 BigQuery export、不擴大 GCP 權限。若使用者另行提供既有帳務彙總資料才進行 UTC 時間桶聚合核對；沒有資料時 billable count 標示 UNKNOWN。
 4. **Hydration version read：** 已核准不新增 targeted `tc_read_itinerary_version`，也不增加任何診斷用遠端讀取。若正常 Trip load 沒有可用 version，reload persistence 保留 unknown／not verified。
+
+
 5. **Edge log 保留／完整性：** 官方文件說明 Edge invocation 與 console logs 的內容，但本專案實際保留期限、sampling／查詢完整度仍未確認；API／Database log retention 不可直接套用至 Edge Function logs。未證明完整前，缺失 ingress event 只能標記 `not_observed`。
 6. **部署邊界：** 前端本機診斷與 Edge Function log 改動分開驗收；正式 Edge Function 部署仍須獨立核准。
+
+
 
 ## 14. 設計結論與狀態
 
@@ -562,4 +566,22 @@ action enum 至少涵蓋 routeEstimate、placeAutocomplete、placePhotos、commo
 - 本設計不改變 Route 計算及 Cache 策略；新增觀測事件只用於診斷。依 2026-12-01 已核准決策，不新增 targeted version read，也不為診斷增加任何遠端讀取。
 - 本文件已依 DIAG-01 對齊 v2 event envelope、`operationRef`／`correlationId`／`rpcOperationId` 語意、random opaque estimateRef、typed allowlist、共用 Recorder integrity 及跨 reload 不可假配對規則；Route 因果鏈、Provider 計數與保存分層保持不變。
 - 共用 event budget、partial export、診斷 Session 開關及其他 Recorder 規範引用 DIAG-01，不在本文件另訂版本；targeted version read 已明確排除。POST action log、JSON body correlation、Provider attempt 記錄與不主動查詢 Billing 均已核准；Edge log 保留／完整性仍待實際核對，缺失記錄維持 not_observed。
-- **目前狀態：部分 Accepted／僅 Edge log 可用性待核對。** M-01 根因調查仍維持 BLOCKED；不得開始 M-02，不得實作或部署。
+- **目前狀態：** Route 診斷程式及本機測試已補齊；正式 Edge Function 已隨 V3.11.17 部署（travel-route ACTIVE v24）；Edge log 可用性、真實 Route session、保存／Cloud reload 實證仍待核對。M-01 根因調查仍 BLOCKED；不得開始 M-02。
+
+## 15. 2026-12-02 診斷缺口補齊實作與部署狀態
+
+### 15.1 已實作的觀測鏈
+- travel-route invoke error 保留原始 Response context、HTTP status 與安全錯誤碼。
+- Edge request 在有效 correlation 下產生獨立 edgeRequestId；request received、Provider attempt、cache lookup、reservation claim、query-slot、provider result、cache store、response emitted 階段以 correlationId + edgeRequestId 關聯。識別碼生成失敗時回傳 null，不影響業務請求。
+- Provider 結果區分 route_found、no_route、malformed、parse_error、http_error、network／timeout。
+- 前端 Route Estimate 建立 estimateRef，route panel、copy、card save／delete、time adjustment 呼叫路徑記錄 adopted／ignored disposition。
+- 保存鏈記錄 estimateRef／operationRef、payload prepared、local save、cloud save 結果；既有 RPC 失敗後的正常 Cloud readback 記錄 estimate equality；既有正常 Cloud reload 記錄 hydration source 與 equality，不新增 targeted version RPC 或額外 Cloud read。
+
+### 15.2 驗證與限制
+- 已新增 Route diagnostics tests：Provider no-route／malformed／parse-error 分類、stage event correlation、診斷關閉時靜默。
+- 前端 request test 驗證 Route invoke error 保留 HTTP status／Response context；verify-travel-route 靜態契約檢查確認 edgeRequestId 與各 stage wiring。
+- 已通過 deno check（travel-route／weather-forecast）、相關 Deno diagnostics tests、前端 TypeScript、Recorder／Weather request tests、Route／Weather static verification、lint、production build 及 docs links。
+- Route handler 的完整 Supabase Reservation／Query Slot／Provider／Cache Store 串接尚未以獨立 mocked handler integration test 覆蓋；目前由 stage helper 動態測試與 handler static wiring 驗證。尚無正式環境的新實際 route session／save／reload 證據。
+- hydration correlation 僅在同一診斷 Session 的正常 Cloud reload 可沿用記憶體中的 estimate context；完整瀏覽器重啟後不保存額外 baseline，跨重啟 equality 仍須新實際 session 證據，不得推定 PASS。
+- **M-01 根因調查仍 BLOCKED**：本次完成本機診斷補強，不代表原本 route request／estimate persistence 問題已確認根因；不得開始 M-02。
+- 本次未新增 DB／RPC／query／Provider fetch，未改變 Route 業務行為，未修改 DB／Secrets／Cron。診斷 Edge 已隨 V3.11.17 部署；M-01 根因調查仍待新 Session／保存讀回證據。

@@ -284,4 +284,12 @@
 ### 7.4 M-01 下一個實際動作
 - 原始 2026-12-01 操作的 Save 歸屬及 reload 同值證據，已由既有 logs、private save authorization 與 day history 的資料保留能力證明不可恢復；不再重查同一時間窗、不再重開已變動 Trip，也不再擴權。
 - **M-01 維持 BLOCKED**：原始案例的持久化驗證缺口無法由既有資料補齊；M-02 不得開始。
-- 若未來日常操作自然產生新的合格 Route／Save／readback trace，才可作為新的證據追加；若要主動重做控制式操作或補強診斷程式，必須先取得使用者對新驗證／診斷變更範圍的明確核准。
+- 若未來日常操作自然產生新的合格 Route／Save／readback trace，才可作為新的證據追加；若要主動重做控制式操作或補強診斷程式，必須先取得使用者對新驗證／診斷變更範圍的明確核准。此為 2026-12-01 階段結論；後續核准與實作另記於下節。
+
+### 7.5 2026-12-02 診斷缺口補齊（使用者核准）
+- 使用者明確核准 W-01／M-01 本機診斷缺口補齊；範圍僅限程式、測試與文件，不包含部署、DB、Secrets、Cron、commit／push。
+- 已補齊 Route invoke error 的 HTTP Response context／status 保留、Edge edgeRequestId、cache／reservation／query-slot／provider／cache-store／response 階段事件，以及 Provider no-route／malformed／parse-error 分類。
+- 已補齊前端 estimateRef materialization、panel／copy／card save／delete／time-adjustment adopted／ignored disposition，以及 route estimate payload、local save、cloud save、既有 readback 與正常 Cloud reload hydration correlation。
+- 已新增 Route diagnostics 動態測試與靜態 wiring 驗證；已通過 Deno diagnostics tests、Edge deno check、前端 TypeScript、lint、production build、docs links。
+- Route Edge 完整 mocked handler integration、正式 Edge log coverage／retention、真實 Route／Save／reload session 仍未驗證；同一 runtime reload 以外的完整瀏覽器重啟無法延續記憶體 baseline。M-01 根因調查仍 BLOCKED，不得開始 M-02。
+- 未新增 DB／RPC／query／Provider fetch，未改變 Route 業務行為，未部署／修改 Secrets／Cron，未 commit／push。

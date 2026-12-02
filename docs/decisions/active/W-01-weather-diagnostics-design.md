@@ -462,10 +462,18 @@ React cleanup callback 本身不一定知道是 dependency change 還是 unmount
 | I. Effect cleanup 後 response 到達 | effect_setup → request started → cleanup(cancelFlag=true, abort=false) → response_discarded | Effect stale response 被忽略；不能標 request aborted |
 | J. Trip switch | old Trip page unmount → old Effect cleanup → trip selection change → new page mount → new Trip cache lookup／Effect → UI render | 新舊 Trip target 不得交叉寫入 |
 | K. PWA restart | old session active → new boot/session resumed → page mount → cache lookup → Effect generation → state／UI | 同 session 延續；舊 React State 不應被假設保留 |
+
+
+
+
 | L. showWeather auto-disable | Edge ineligible + no cached weather → auto_disable_evaluated → auto_disable_save_started → local Pending／rebase／cloud readback → auto_disable_save_completed | 只有最終欄位保存成功才判 showWeather 關閉完成 |
 | M. showWeather rebase conflict | manual toggle → save → merge field resolved(conflict or cloud chosen) → cloud readback compare | 明確指出 showWeather 是否被 cloud／local 選擇或衝突保護 |
+
+
 | N. Diagnostic write failure | business event occurs → recorder write failure counter → export integrity=write_failed | 業務流程不中斷；該次診斷不能宣稱完整 |
 | O. Event limit reached | event limit event → session truncated → subsequent events absent | 本次 session 不符合端到端診斷 PASS |
+
+
 
 ## 12. 測試案例與驗收條件
 
@@ -623,7 +631,24 @@ React cleanup callback 本身不一定知道是 dependency change 還是 unmount
 - 不將 W-01 擴大為全面 Weather 效能、Provider SLA、帳務或資料庫權限審查。
 - 不新增資料庫、RPC、table、遠端 log service、第三方監控平台或新的診斷匯出入口。
 - 不修改 Weather 業務邏輯、cache lifetime、retry policy、eligibility、showWeather 產品行為或 UI 文案。
-- 不修改程式、測試、DB、Secrets、Edge Function 或部署；不執行 commit／push。
+- 原設計階段不授權修改程式／測試、DB、Secrets、Edge Function 或部署；使用者於 2026-12-02 另行核准本機診斷程式／測試補強（詳 §17），不包含正式部署、DB／Secrets／Cron 或 commit／push。
 - 本文件已依 DIAG-01 對齊共用 v2 event envelope、識別碼、random opaque refs、typed allowlist、10,000-event shared cap、integrity／partial export 及 Edge 邊界；Weather 專屬事件與因果鏈保持不變。
 - BUG039 文件 117 的 fresh-cache remount 去重與既有診斷行為不在本設計修改範圍；不得因共用 Recorder 提案重複設計或改變 BUG039 業務行為。
-- **共用設計部分已 Accepted（2026-12-01）**，以 DIAG-01 明列核准範圍為準。Weather 專屬事件設計沿用本文件；W-01 根因調查仍維持 BLOCKED，本文件核准不等於 W-01 PASS，也不代表 W-02 可開始。實作與 Edge 部署仍須另行授權。
+- **共用設計部分已 Accepted（2026-12-01）**，以 DIAG-01 明列核准範圍為準。Weather 專屬事件設計沿用本文件；使用者於 2026-12-02 另行核准 W-01 本機診斷程式／測試補強，已完成本機實作與驗證；正式 Edge 已依使用者 2026-12-02 發布授權隨 V3.11.17 部署（weather-forecast ACTIVE v21）；新 Session 端到端實證仍待完成。W-01 根因調查仍維持 BLOCKED，本文件與 instrumentation 核准不等於 W-01 PASS，也不代表 W-02 可開始。
+
+## 17. 2026-12-02 診斷缺口補齊實作與部署狀態
+
+### 17.1 已實作的觀測鏈
+- 前端於 Weather target 建立時先產生 opaque targetRef，隨 request item 傳送；Edge 逐 item 驗證並 echo，前端另記錄 targetRefEchoed，不以本機 ref 假裝 Edge echo 成功。
+- Edge 對每個合格／拒絕 target 記錄 validation result；daily／interval cache decision 記錄 eligibility reason 與 providerGroupRef；Provider fetch logs 沿用同一 provider group ref；Edge response 逐 target 回傳 target／provider refs。
+- 前端 LocalStorage cache decision 與 write result 逐 target 記錄；Effect setup／generation replacement／cleanup 記錄 generation、target count、pending target count 與 abortRequested=false；晚到 response 記錄 discarded，不寫入 cache／React state。
+- React State setter 與實際 weather_state_committed 分開；UI 事件在 DOM ref commit 後讀取 isConnected、bounding rect、display／visibility／opacity，不再硬寫 visible／hasWeather。
+- showWeather 記錄手動切換、ineligible auto-disable 保存結果、sync merge resolution，以及既有 Cloud readback 的欄位 equality；不新增 readback query。
+
+### 17.2 驗證與限制
+- 已新增 Weather Edge per-target integration test：涵蓋 accepted／rejected target、targetRef echo、providerGroupRef、cache decision、result event correlation 與敏感資料不外洩。
+- 已新增前端 request test：驗證 targetRef 在送出前建立、Edge echo 被明確比對，並涵蓋 Route invoke error 的 HTTP Response context 保留。
+- 已通過 deno check（weather-forecast／travel-route）、相關 Deno diagnostics tests、Recorder／Weather request tests、Weather／Route static verification、TypeScript、lint、production build 及 docs links；完整命令與結果記於 W-01 階段紀錄。
+- React commit／DOM visibility、showWeather merge／readback 的事件契約已實作，但尚未以真實使用者操作完成端到端 Session 驗證；Edge logs 的正式環境可查詢完整度／retention 仍待實際核對。
+- **W-01 根因調查仍 BLOCKED**：本次只補齊本機診斷程式及測試，沒有取得新使用者 Session／正式 Edge log 證據；不得宣告 Weather 問題根因已確認或開始 W-02。
+- 本次未新增 DB／RPC／Provider fetch、未改變 Weather 業務行為，未修改 DB／Secrets／Cron。診斷 Edge 已隨 V3.11.17 部署；W-01 根因調查仍待新 Session 證據。
