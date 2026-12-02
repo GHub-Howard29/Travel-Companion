@@ -567,9 +567,9 @@
 - **已確認：** reload gate 的實際程式原因；Workbox helper Promise 不代表 Worker ACK；Android timeout 樣本無法證明 SKIP_WAITING 被執行；bundle confirmation 不足以證明自動 reload；錯誤 UI 有兩個重新進入更新流程的入口，且 verifier 明確強制保留其中的「重新啟動 App」按鈕。
 - **未確認：** Android Worker 未接管的底層原因；bundle confirmation 前究竟發生手動重開、手動刷新或其他導航；多分頁 baseline race 是否實際發生。
 - **產品意圖：** 使用者已再次確認 timeout 後停止重複下載／接管，提示使用者從 Android 最近使用的 App 關閉 Travel-Companion 後重新開啟。這已足以作為後續介面改善方向；歷史 commit df70926 的原始授權來源仍未查明。
-- **未執行：** 未修改產品程式、測試或更新政策；未新增 ACK／message contract；未 commit／push／部署。
+- **初始調查階段未執行：** 當時尚未修改產品程式、測試或更新政策，亦未新增 ACK／message contract；此為核准實作前的歷史狀態。
 
-### 唯一下一步
+### 使用者核准與實作範圍
 
 2026-12-02 使用者已核准此修訂並授權依下列最小範圍實作；不再以唯讀調查作為本輪唯一工作。
 
@@ -600,7 +600,7 @@
 - `travel-companion-engineering.verification-before-completion`：分開驗證 ACK、Worker lifecycle、controller、reload、新 bundle；Android standalone 仍需實機驗收。
 - `skills.travel-companion-evidence-efficient`：限制讀取範圍，保留既有工作樹修改，不重複調查已通過證據。
 
-**計畫審查結論：PASS。** 可依上述範圍實作。未授權 commit、push、部署或正式環境操作。
+**計畫審查結論：PASS。** 可依上述範圍實作。當時僅授權實作與驗證，尚未授權發布；後續使用者於 2026-12-02 明確指示版本定為 3.11.18，並授權完成 Git 發布及必要部署。
 
 ### 實作狀態
 
@@ -612,8 +612,11 @@
 - Retry guard／診斷：`manualHandoffRetryVersion` 以 target version 持久記錄，bundle confirmation 確認成功後清除；診斷匯出新增該欄位。新增 `skip-waiting-acknowledged`／`skip-waiting-ack-timeout` 與 `manual-handoff-retry-*` 事件，區分訊息 ACK、lifecycle 結果與人工 retry 結果。
 - UI 分流：handoff recovery 期間只顯示合資格的「重新接管」或完整關閉重開指引，不顯示重新下載／「重試更新」；尚未進入 handoff 的網路、下載或資料 preflight 錯誤保留原本可用的更新重試。
 - 真實 Chrome integration：以舊 Worker A 先取得 active／controller，再切換伺服器回應為本次 build 產生的真實 `dist/sw.js`；Worker B 成為 waiting 後，透過 MessageChannel 發送 `SKIP_WAITING`，結果 `ack=true`、`waitingState=activated`、`registration.active===expectedWorker`、`navigator.serviceWorker.controller===expectedWorker` 均為 true。65 個靜態資源請求成功，唯一 404 為測試頁 favicon，不屬於 precache。
-- V3.11.18 發布候選：`APP_VERSION`／package／lockfile／public metadata 均為 `3.11.18`，`PREVIOUS_RELEASE_VERSION=3.11.17`，`minimumSupportedVersion=3.9.27`、`forceUpdate=false`；release-history verifier PASS。
-- 候選驗證：完整 `npm run lint` PASS；完整 `npm run build` exit 0（包含全部既有 regression、app／node TypeScript、Vite production build、postbuild browser-security／weather bundle checks）；`npm run verify:docs-links` PASS（191 份 Markdown、486 個本地目標）；`git diff --check` PASS。
+- V3.11.18 正式版本：`APP_VERSION`／package／lockfile／public metadata 均為 `3.11.18`，`PREVIOUS_RELEASE_VERSION=3.11.17`，`minimumSupportedVersion=3.9.27`、`forceUpdate=false`；release-history verifier PASS。
+- 發布驗證：完整 `npm run lint` PASS；完整 `npm run build` exit 0（包含全部既有 regression、app／node TypeScript、Vite production build、postbuild browser-security／weather bundle checks）；`npm run verify:docs-links` PASS（191 份 Markdown、486 個本地目標）；`git diff --check` PASS。`npm run deploy` 的 predeploy build 再次通過。
 - V3.11.18 dist metadata 核對為 3.11.18／3.9.27／forceUpdate=false；生成 `sw-handoff-ack.js` 並由 `dist/sw.js` 載入。真實 Chrome generated-Service-Worker lifecycle integration PASS：舊 Worker A → 新 Worker B，MessageChannel ACK=true、Worker activated、registration.active 與 navigator.serviceWorker.controller 均指向 B；65 個靜態資源請求成功，唯一 404 為測試頁 favicon。
-- 本輪尚未建立 release commit／tag、推送分支或部署 GitHub Pages；Android standalone 實機驗收仍待使用者執行。
+- Git／Pages 發布證據：source commit `409229b0b0dcdbfec8ed56c44e02cb93c1799e96` 已推送 `develop`／`main`；annotated tag `v3.11.18`（tag object `b3bc598a147667590337f22d6f2a8a07bdf5fd44`）已推送並指向 source release commit。GitHub Pages artifact commit `e9c2bea229836f586485395ab35d48ce2f777c76`，workflow `46887054520` completed／success。
+- 公開 smoke：`app-version.json` 為 3.11.18／minimumSupportedVersion 3.9.27／forceUpdate false；66 個 dist 檔案 HTTP 200，正規化 CRLF／LF 後 SHA-256 與本機 dist 一致；首頁引用 JS／CSS、manifest、Service Worker 與 `sw-handoff-ack.js` 均確認。
+- 部署範圍：本版僅變更前端 PWA、版本 metadata 與 Service Worker；沒有 Supabase migration、正式 DB／資料、Edge Function、Secrets 或 Cron 變更，因此不需部署 Supabase 元件。
+- **剩餘驗收：** Android standalone 實機驗收仍待使用者執行；桌面 Chrome integration／公開資產 smoke 不等同 Redmi Note 17／HyperOS 3 實機驗收。
 - **剩餘限制：** 桌面 Chrome integration 不等於 Android standalone 驗收；目前仍未證明 Redmi Note 17／HyperOS 3 原先 handoff timeout 的平台根因已解決。
