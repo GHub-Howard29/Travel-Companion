@@ -172,22 +172,12 @@ export const getSavedTravelEstimate = (
 
   const isValid = reason === null && Boolean(estimate);
   const originCardRef = getRouteDiagnosticCardRef(origin.id);
-  const destinationCardRef = getRouteDiagnosticCardRef(destination.id);
+  const originPlaceRef = getRouteDiagnosticPlaceRef(origin.place?.placeId);
   recordRouteDiagnosticEvent(
     "saved_estimate_validation",
     {
       source,
       reason: reason ?? "valid",
-      originCardRef,
-      destinationCardRef,
-      originPlaceRef: getRouteDiagnosticPlaceRef(origin.place?.placeId),
-      destinationPlaceRef: getRouteDiagnosticPlaceRef(destination.place?.placeId),
-      estimateOriginPlaceRef: typeof estimate?.originKey === "string" && estimate.originKey.startsWith("place:")
-        ? getRouteDiagnosticPlaceRef(estimate.originKey.slice(6))
-        : null,
-      estimateDestinationPlaceRef: typeof estimate?.destinationKey === "string" && estimate.destinationKey.startsWith("place:")
-        ? getRouteDiagnosticPlaceRef(estimate.destinationKey.slice(6))
-        : null,
       mode: estimate?.mode ?? null,
       hasEstimate: Boolean(estimate),
       originPlaceConfirmed,
@@ -200,7 +190,13 @@ export const getSavedTravelEstimate = (
       originKeyMatches,
       destinationKeyMatches,
     },
-    { dedupeKey: `saved-estimate:${origin.id ?? "unknown"}:${destination.id ?? "unknown"}:${source}` },
+    {
+      refs: {
+        ...(originCardRef ? { cardRef: originCardRef } : {}),
+        ...(originPlaceRef ? { placeRef: originPlaceRef } : {}),
+      },
+      dedupeKey: `saved-estimate:${origin.id ?? "unknown"}:${destination.id ?? "unknown"}:${source}`,
+    },
   );
 
   return isValid && estimate ? estimate : null;

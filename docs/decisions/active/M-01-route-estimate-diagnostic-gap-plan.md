@@ -17,7 +17,8 @@
 - 四次 Route Estimate Save 均可透過相同 `operationRef` 對應 Trip Editor Save RPC，並取得 `rpcOperationId`；四次 RPC 均 `saved=true`，版本依序 6→7、7→8、9→10、10→11。
 - 四筆 Route save cloud result 均為 `cloudSynced=true`、`readbackObserved=false`；本 Session 沒有 estimate-specific hydration/readback event。版本讀取事件只讀 version／updated_at，不代表 Estimate 欄位已讀回。
 - 90 筆 `saved_estimate_validation` 中有 86 valid、4 missing。六個 opaque ref 原先放在 domain data，與 DIAG-01 要求 refs 放在 v2 envelope 的規則不符；這是已知診斷欄位拒收來源之一。其餘 rejected fields 不得推定屬於同一原因。
-- 現有本機程式已修正上述 validation path：estimate owner 的 origin card/place refs 放至頂層 `cardRef`／`placeRef`，不再將六個 refs 放在 data。此項是既有本機變更，不列入本計畫重複修改。
+- **已落地（本次提交範圍）：** `getSavedTravelEstimate()` 的 `saved_estimate_validation` 已將 estimate owner 的 origin card/place opaque refs 放至頂層 `cardRef`／`placeRef`；`recordRouteDiagnosticEvent()` 已接受 envelope `refs`，將 refs 納入 dedupe signature，並從 domain data allowlist 移除六個舊 opaque-ref 欄位。Recorder persistence／JSON export regression 與 source contract verifier 已涵蓋此既有行為。使用時機：診斷 Session 有效，且既有 `getSavedTravelEstimate()` 執行 saved estimate eligibility validation 時；診斷關閉或沒有 active Session 時，Recorder 不寫入事件。舊 V3.11.17 JSON 不會回補。
+- **與本計畫的重疊界線：** 上述既有修正已處理 validation event 的 origin owner refs 與通用 envelope refs 接收／去重，不再列為 M-D1 待實作。它沒有產生 Estimate origin／destination 成對 observation，也沒有補齊五種 Save caller 的 endpoint pairing；M-D1 剩餘提案只限該端點成對觀測及 caller matrix。
 
 ### 1.2 已核對程式位置
 
@@ -150,8 +151,8 @@
 
 **目標測試：** 既有 Recorder、Route 與 Itinerary 驗證入口。
 
-1. `scripts/test-weather-diagnostic-recorder.mjs`：驗證新增 Route endpoint envelope refs 的 persistence／export／dedupe／privacy。
-2. `scripts/verify-temporary-route-diagnostics.mjs`：驗證事件名稱、typed allowlist、endpoint refs 位於 envelope、禁止 raw ID／key 留在 data。
+1. `scripts/test-weather-diagnostic-recorder.mjs`：既有測試已涵蓋 `saved_estimate_validation` 的 origin owner envelope refs 持久化／export／privacy；本計畫若核准 M-D1，只新增 endpoint pair observation 的 persistence／export／dedupe／privacy 案例，不重複測試既有 origin owner 修正。
+2. `scripts/verify-temporary-route-diagnostics.mjs`：既有 source contract 已驗證 `saved_estimate_validation` 將 origin `cardRef`／`placeRef` 放在 envelope；本計畫若核准 M-D1，只新增 endpoint event wiring 與五種 caller pairing 的契約檢查，不重複既有 refs 位置斷言。
 3. `scripts/verify-travel-route.mjs`：確認 Route request／Edge／Provider 原有流程及行為契約未改變。
 4. `scripts/verify-itinerary-travel.mjs`、`scripts/verify-itinerary-order.mjs`、`scripts/verify-v31012-itinerary-sync.mjs`、`scripts/verify-v370-time-adjustment.mjs`：確認 validity、相鄰節點、merge、時間調整既有規則不變。
 5. 相關動態測試必須以 mock／fixture 驗證 context 和 hydration 判斷；不得為測試新增正式環境讀取、額外 Provider fetch 或真實資料寫入。

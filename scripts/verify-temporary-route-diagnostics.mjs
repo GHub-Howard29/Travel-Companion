@@ -35,6 +35,11 @@ assert.match(versionModal, /exportRouteDiagnosticsSession\(/);
 assert.match(versionModal, /清除本機診斷資料/);
 
 assert.match(itineraryTravel, /saved_estimate_validation/);
+assert.match(itineraryTravel, /refs:\s*\{/);
+assert.match(itineraryTravel, /cardRef:\s*originCardRef/);
+assert.match(itineraryTravel, /placeRef:\s*originPlaceRef/);
+assert.doesNotMatch(itineraryTravel, /originCardRef,\s*destinationCardRef/);
+assert.match(diagnostics, /refs\?: DiagnosticEventInput\["refs"\]/);
 assert.match(itineraryTravel, /transit_time_basis_mismatch/);
 assert.match(itineraryTravel, /origin_key_mismatch/);
 assert.match(itineraryTravel, /destination_key_mismatch/);

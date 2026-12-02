@@ -173,6 +173,27 @@ try {
   assert.deepEqual(t01Records[1].data, { stage: "metadata_cas_post_update", sessionPresent: true, sessionLookupErrorPresent: false, rpcWillRun: true, result: "rpc_success_mapping", durationMs: 5, errorCode: "unknown" });
   assert.deepEqual(t01Records[2].data, { stage: "save", expectedVersion: 4, dayKeyCount: 5, emptyDayCount: 2, cardCount: 8, dispatch: true });
   assert.deepEqual(t01Records[3].data, { stage: "pending", statusBefore: "conflict", statusAfter: "synced", sourceRevisionMatches: true, recoveryError: false, result: "success", durationMs: 25 });
+
+  const routeCardRef = diagnostics.getRouteDiagnosticCardRef("route-origin-card");
+  const routePlaceRef = diagnostics.getRouteDiagnosticPlaceRef("route-origin-place");
+  const routeCorrelationId = diagnostics.createRouteDiagnosticTraceId();
+  const rejectedFieldCountBeforeRoute = (await diagnostics.getRouteDiagnosticsStatus()).rejectedFieldCount;
+  diagnostics.recordRouteDiagnosticEvent("saved_estimate_validation", {
+    source: "estimate-eligibility", reason: "valid", hasEstimate: true,
+    originPlaceConfirmed: true, destinationPlaceConfirmed: true, mode: "drive",
+    expiryValid: true, expired: false, departureTimeBasisMatches: true,
+    originKeyMatches: true, destinationKeyMatches: true,
+  }, { traceId: routeCorrelationId, refs: { cardRef: routeCardRef, placeRef: routePlaceRef } });
+  const statusAfterRouteValidation = await diagnostics.getRouteDiagnosticsStatus();
+  const routeValidationRecord = events.find((event) => event.event === "saved_estimate_validation");
+  assert.ok(routeValidationRecord, "Route estimate validation must be persisted");
+  assert.equal(routeValidationRecord.cardRef, routeCardRef, "opaque origin card ref must be in the v2 envelope");
+  assert.equal(routeValidationRecord.placeRef, routePlaceRef, "opaque origin place ref must be in the v2 envelope");
+  assert.equal(routeValidationRecord.correlationId, routeCorrelationId);
+  for (const refKey of ["originCardRef", "destinationCardRef", "originPlaceRef", "destinationPlaceRef", "estimateOriginPlaceRef", "estimateDestinationPlaceRef"]) {
+    assert.equal(routeValidationRecord.data[refKey], undefined, `opaque ref ${refKey} must not be stored in domain data`);
+  }
+  assert.equal(statusAfterRouteValidation.rejectedFieldCount, rejectedFieldCountBeforeRoute, "valid envelope refs must not increase rejectedFieldCount");
   diagnostics.setCurrentDiagnosticOperationRef(null);
   assert.deepEqual(weatherRecord.data, {
     triggerReason: "itinerary_weather_effect",
@@ -194,19 +215,27 @@ try {
   assert.ok(stopRecord, "stop command must persist a stop event");
   assert.equal(stopRecord.domain, "diagnostics");
   const exportResult = await diagnostics.exportRouteDiagnosticsSession();
-  assert.equal(exportResult.eventCount, 7);
+  assert.equal(exportResult.eventCount, 8);
   assert.ok(exportedBlob, "the explicit export action must create an export payload");
   const exported = JSON.parse(await exportedBlob.text());
   assert.equal(exported.schemaVersion, 2);
   assert.equal(exported.integrity.integrityStatus, "incomplete");
   assert.ok(exported.integrity.rejectedFieldCount > 0);
-  assert.equal(exported.integrity.attemptedEventCount, 7);
-  assert.equal(exported.integrity.persistedEventCount, 7);
+  assert.equal(exported.integrity.attemptedEventCount, 8);
+  assert.equal(exported.integrity.persistedEventCount, 8);
   assert.equal(exported.integrity.queueDrained, true);
   const weatherEvent = exported.events.find((event) => event.event === "weather_local_cache_skipped");
   assert.ok(weatherEvent, "the weather diagnostic event must be present in the exported JSON");
   assert.equal(weatherEvent.correlationId, traceId);
   assert.deepEqual(weatherEvent.data, weatherRecord.data);
+  const exportedRouteValidation = exported.events.find((event) => event.event === "saved_estimate_validation");
+  assert.ok(exportedRouteValidation, "the Route validation event must be present in JSON export");
+  assert.equal(exportedRouteValidation.cardRef, routeCardRef);
+  assert.equal(exportedRouteValidation.placeRef, routePlaceRef);
+  assert.equal(exportedRouteValidation.correlationId, routeCorrelationId);
+  for (const refKey of ["originCardRef", "destinationCardRef", "originPlaceRef", "destinationPlaceRef", "estimateOriginPlaceRef", "estimateDestinationPlaceRef"]) {
+    assert.equal(exportedRouteValidation.data[refKey], undefined, `exported domain data must omit ${refKey}`);
+  }
   const exportedTripEditorEvents = exported.events.filter((record) => record.domain === "trip_editor");
   assert.equal(exportedTripEditorEvents.length, 4);
   assert.ok(exportedTripEditorEvents.every((record) => record.operationRef === operationRef));
@@ -221,7 +250,7 @@ try {
   for (const forbidden of ["MUST_NOT_BE_STORED", "25.03", "121.56", "api.open-meteo.com", "Bearer"]) {
     assert.equal(exportedText.includes(forbidden), false, `export must not contain ${forbidden}`);
   }
-  console.log("Weather diagnostic recorder persistence, JSON export and privacy test passed.");
+  console.log("Weather/Route diagnostic recorder persistence, JSON export and privacy test passed.");
 } finally {
   await vite?.close();
   if (originalWindow === undefined) delete globalThis.window;

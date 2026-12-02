@@ -97,8 +97,7 @@ type RouteDiagnosticsStatus = {
 };
 
 const SAFE_DIAGNOSTIC_KEYS = new Set([
-  "source", "reason", "result", "mode", "cardRef", "originCardRef", "destinationCardRef", "originPlaceRef", "destinationPlaceRef",
-  "estimateOriginPlaceRef", "estimateDestinationPlaceRef", "previousDestinationRef", "nextDestinationRef", "hasEstimate", "hasTravelEstimate",
+  "source", "reason", "result", "mode", "cardRef", "previousDestinationRef", "nextDestinationRef", "hasEstimate", "hasTravelEstimate",
   "originPlaceConfirmed", "destinationPlaceConfirmed", "flightConnection", "expiryValid", "expired", "expiresInMs",
   "departureTimeBasisMatches", "originKeyMatches", "destinationKeyMatches", "preferredModeChanged", "dependencyFieldsChanged", "isRouteLoading",
   "previewEstimatePresent", "previewMode", "routeErrorPresent", "activeSegmentPresent", "generation", "requestStatus", "httpStatus", "cached",
@@ -597,13 +596,13 @@ export const recordDiagnosticEvent = (input: DiagnosticEventInput): string | nul
 };
 
 export const recordRouteDiagnosticEvent = (
-  event: string, data?: Record<string, unknown>, options?: { traceId?: string | null; dedupeKey?: string },
+  event: string, data?: Record<string, unknown>, options?: { traceId?: string | null; dedupeKey?: string; refs?: DiagnosticEventInput["refs"] },
 ): void => {
   const session = readActiveSession();
   if (!session || stoppingSession) return;
   const domain = domainForLegacyEvent(event);
   if (options?.dedupeKey) {
-    const signature = JSON.stringify({ event, data });
+    const signature = JSON.stringify({ event, data, refs: options?.refs });
     if (lastDedupedEvents.get(options.dedupeKey) === signature) return;
     lastDedupedEvents.set(options.dedupeKey, signature);
   }
@@ -619,10 +618,11 @@ export const recordRouteDiagnosticEvent = (
     delete eventData.placeRefs;
     delete eventData.targetRefs;
   }
-  const eventEnvelope: RouteDiagnosticEvent | null = buildV2Event({
-    domain, event, data: eventData,
-    ...(isUuidV4(options?.traceId) ? { refs: { correlationId: options?.traceId } } : {}),
-  });
+  const refs: DiagnosticEventInput["refs"] = {
+    ...(options?.refs ?? {}),
+    ...(isUuidV4(options?.traceId) ? { correlationId: options.traceId } : {}),
+  };
+  const eventEnvelope: RouteDiagnosticEvent | null = buildV2Event({ domain, event, data: eventData, refs });
   if (eventEnvelope && isWeatherInvoke) {
     if (rawTripRef) eventEnvelope.tripRef = getRouteDiagnosticTripRef(rawTripRef) ?? undefined;
     if (rawCardRefs.length) eventEnvelope.cardRef = getRouteDiagnosticCardRef(rawCardRefs[0]) ?? undefined;

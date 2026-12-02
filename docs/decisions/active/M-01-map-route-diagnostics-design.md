@@ -585,3 +585,11 @@ action enum 至少涵蓋 routeEstimate、placeAutocomplete、placePhotos、commo
 - hydration correlation 僅在同一診斷 Session 的正常 Cloud reload 可沿用記憶體中的 estimate context；完整瀏覽器重啟後不保存額外 baseline，跨重啟 equality 仍須新實際 session 證據，不得推定 PASS。
 - **M-01 根因調查仍 BLOCKED**：本次完成本機診斷補強，不代表原本 route request／estimate persistence 問題已確認根因；不得開始 M-02。
 - 本次未新增 DB／RPC／query／Provider fetch，未改變 Route 業務行為，未修改 DB／Secrets／Cron。診斷 Edge 已隨 V3.11.17 部署；M-01 根因調查仍待新 Session／保存讀回證據。
+
+### 15.3 V3.11.17 實機 trace 後的本機欄位修正
+
+- V3.11.17 Android PWA Session `2452f067-f811-45ab-be4f-f8d489ea33c4` 顯示 90 筆 `saved_estimate_validation` 的六個 origin／destination opaque refs 放在 domain `data`；DIAG-01 §5.2／§11.1 要求 opaque refs 放在 v2 envelope。`sanitizeTypedData()` 沒有這六個 ref 的 typed branch，故每筆六欄被拒，合計可解釋 540 個 `rejectedFieldCount`。
+- 本機 develop 已修正：`recordRouteDiagnosticEvent` 接受既有 envelope `refs` 並將 refs 納入 dedupe signature；`saved_estimate_validation` 只把 estimate owner 的 origin card／place refs 放入頂層 `cardRef`／`placeRef`，並自 domain data 與 data allowlist 移除六個 opaque ref 欄位。Destination 仍以既有 confirmed／key-match booleans 表達；此 legacy path 沒有 runtime `estimateRef` handle，故不從 Card／Place／estimate content 推導。
+- **使用時機與開關：** 此路徑隨既有 `getSavedTravelEstimate()` 在估算 eligibility validation 時執行；只有存在有效 Diagnostic Session 時才會被 Recorder 寫入並匯出。沒有 active Session 或已停止 Session 時，`recordRouteDiagnosticEvent()` 不記錄事件。此處是診斷觀測，不改 estimate validity／Route 業務流程；既有 Session 以外的歷史事件不會補寫。
+- Recorder persistence／JSON export regression 與 source contract verifier 已更新，覆蓋 envelope refs、dedupe、export 與 domain-data privacy；Node 22.23.2／npm 10.9.8 下完整 `npm run build`、`npm run verify:docs-links`、`git diff --check` 曾通過。本次變更仍待提交；未部署，舊 V3.11.17 JSON 不會回補欄位。
+- **與後續 M-D1 的界線：** 本修正只解決 saved-estimate validation event 的 origin owner refs 保存；沒有提供 Estimate 的 origin／destination paired endpoint observations，也沒有覆蓋五種 Save caller 的 endpoint pairing。這兩項仍屬 M-D1 剩餘待審範圍。此修正不新增遠端讀取、不補足 estimate-specific Cloud readback；M-01-D／E 仍 BLOCKED。
