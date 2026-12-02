@@ -118,3 +118,9 @@ S4 已取得明確程式修改授權，依 S4 核准範圍執行：
 - 若 S1–S4 證明現有機制已足夠且沒有必要改善，得以「維持現況／不修改」結案，並保留證據。
 - 每輪只在當前階段紀錄更新工作進度、證據摘要、PASS／FAIL／BLOCKED、未完成項及下一步；目前階段為 [ADR-005-S5](ADR-005-S5-diagnostic-export-admin-access-implementation.md)，S4 核准紀錄為 [ADR-005-S4](ADR-005-S4-diagnostic-export-and-admin-access-approval.md)，前序紀錄為 [S3](ADR-005-S3-localstorage-cross-reload-diagnostics-assessment.md)、[S1](ADR-005-S1-pwa-handoff-execution-trace.md) 與 [S2](ADR-005-S2-dynamic-evidence-and-failure-snapshot.md)。本 ADR 維護固定範圍及階段入口。
 - **跨對話續行：** 先讀決策總索引、本 ADR 及目前階段紀錄，從唯一明確 Next Step 接續；不得重新盤點已完成階段或重跑已通過驗證。
+
+## 2026-12-02 V3.11.18 實機證據補充
+
+- 使用者提供的診斷匯出已保存於 [ADR-005-S5 V3.11.18 handoff diagnostic JSON](ADR-005-S5-2026-12-02-v3.11.18-handoff-diagnostic.json)，判讀與階段狀態記錄於 [ADR-005-S5](ADR-005-S5-diagnostic-export-admin-access-implementation.md)「2026-12-02 V3.11.18 實機更新接管結果」。
+- 同一匯出中，V3.11.17 handoff 為 timeout；後續 bundle confirmation 因 `reloadAttemptVersion=null`，不能證明自動 reload。V3.11.18 則觀察到 expected Worker `activating → activated`、`controllerchange`、Active／Controller 均指向 expected Worker，handoff 結果為 `controlled`，並確認 3.11.18 bundle。
+- 本次證據增加一筆 V3.11.18 實機更新接管 PASS 樣本，不改變 S5 整體狀態：Android standalone 其他既定驗收仍待完成，且 V3.11.17 timeout 的平台根因尚未確定。

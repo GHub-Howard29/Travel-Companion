@@ -1,0 +1,311 @@
+{
+  "currentVersion": "3.11.18",
+  "targetVersion": "3.11.18",
+  "pendingTargetVersion": null,
+  "reloadAttemptVersion": null,
+  "manualHandoffRetryVersion": null,
+  "sessionRecoveryCount": 0,
+  "diagnostics": [
+    {
+      "at": "2026-12-02T09:16:23.217Z",
+      "event": "worker-ready",
+      "details": {
+        "currentVersion": "3.11.15",
+        "targetVersion": "3.11.17",
+        "online": true,
+        "phase": "worker-ready",
+        "installing": null,
+        "waiting": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "active": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controller": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "expectedWorker": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controllerIsExpected": false,
+        "activeIsExpected": false
+      }
+    },
+    {
+      "at": "2026-12-02T09:16:23.217Z",
+      "event": "handoff-wait-start",
+      "details": {
+        "currentVersion": "3.11.15",
+        "targetVersion": "3.11.17",
+        "online": true,
+        "phase": "handoff-wait-start",
+        "installing": null,
+        "waiting": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "active": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controller": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "expectedWorker": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controllerIsExpected": false,
+        "activeIsExpected": false
+      }
+    },
+    {
+      "at": "2026-12-02T09:16:23.218Z",
+      "event": "skip-waiting-requested",
+      "details": {
+        "targetVersion": "3.11.17",
+        "workerState": "installed"
+      }
+    },
+    {
+      "at": "2026-12-02T09:16:23.218Z",
+      "event": "skip-waiting-call-resolved",
+      "details": {
+        "elapsedMs": 1
+      }
+    },
+    {
+      "at": "2026-12-02T09:16:38.220Z",
+      "event": "handoff-timeout",
+      "details": {
+        "currentVersion": "3.11.15",
+        "targetVersion": "3.11.17",
+        "online": true,
+        "phase": "handoff-timeout",
+        "installing": null,
+        "waiting": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "active": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controller": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "expectedWorker": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controllerIsExpected": false,
+        "activeIsExpected": false
+      }
+    },
+    {
+      "at": "2026-12-02T09:16:38.221Z",
+      "event": "handoff-result",
+      "details": {
+        "result": "timeout",
+        "elapsedMs": 15003
+      }
+    },
+    {
+      "at": "2026-12-02T09:16:53.973Z",
+      "event": "reload-bundle-confirmed",
+      "details": {
+        "currentVersion": "3.11.17",
+        "pendingTargetVersion": "3.11.17",
+        "reloadAttemptVersion": null
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:33.883Z",
+      "event": "update-start",
+      "details": {
+        "currentVersion": "3.11.17",
+        "targetVersion": "3.11.18",
+        "online": true,
+        "phase": "update-start",
+        "installing": null,
+        "waiting": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "active": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controller": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "expectedWorker": null,
+        "controllerIsExpected": false,
+        "activeIsExpected": false
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:34.449Z",
+      "event": "worker-update-check-complete",
+      "details": {
+        "elapsedMs": 566
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:34.450Z",
+      "event": "worker-ready-result",
+      "details": {
+        "ready": true,
+        "elapsedMs": 0
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:34.451Z",
+      "event": "worker-ready",
+      "details": {
+        "currentVersion": "3.11.17",
+        "targetVersion": "3.11.18",
+        "online": true,
+        "phase": "worker-ready",
+        "installing": null,
+        "waiting": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "active": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controller": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "expectedWorker": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controllerIsExpected": false,
+        "activeIsExpected": false
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:34.452Z",
+      "event": "handoff-wait-start",
+      "details": {
+        "currentVersion": "3.11.17",
+        "targetVersion": "3.11.18",
+        "online": true,
+        "phase": "handoff-wait-start",
+        "installing": null,
+        "waiting": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "active": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controller": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "expectedWorker": {
+          "state": "installed",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controllerIsExpected": false,
+        "activeIsExpected": false
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:34.453Z",
+      "event": "skip-waiting-requested",
+      "details": {
+        "targetVersion": "3.11.18",
+        "workerState": "installed"
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:34.454Z",
+      "event": "skip-waiting-call-resolved",
+      "details": {
+        "elapsedMs": 3
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:34.477Z",
+      "event": "expected-worker-statechange",
+      "details": {
+        "state": "activating",
+        "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:34.478Z",
+      "event": "controllerchange",
+      "details": {
+        "controllerState": "activating",
+        "controllerScriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js",
+        "isExpected": true
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:35.824Z",
+      "event": "expected-worker-statechange",
+      "details": {
+        "state": "activated",
+        "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:35.826Z",
+      "event": "handoff-controlled",
+      "details": {
+        "currentVersion": "3.11.17",
+        "targetVersion": "3.11.18",
+        "online": true,
+        "phase": "handoff-controlled",
+        "installing": null,
+        "waiting": null,
+        "active": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controller": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "expectedWorker": {
+          "state": "activated",
+          "scriptURL": "https://ghub-howard29.github.io/Travel-Companion/sw.js"
+        },
+        "controllerIsExpected": true,
+        "activeIsExpected": true
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:35.827Z",
+      "event": "handoff-result",
+      "details": {
+        "result": "controlled",
+        "elapsedMs": 1376
+      }
+    },
+    {
+      "at": "2026-12-02T13:06:36.283Z",
+      "event": "reload-bundle-confirmed",
+      "details": {
+        "currentVersion": "3.11.18",
+        "pendingTargetVersion": "3.11.18",
+        "reloadAttemptVersion": "3.11.18"
+      }
+    }
+  ]
+}

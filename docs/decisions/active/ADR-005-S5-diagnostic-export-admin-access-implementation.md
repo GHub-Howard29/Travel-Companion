@@ -620,3 +620,36 @@
 - 部署範圍：本版僅變更前端 PWA、版本 metadata 與 Service Worker；沒有 Supabase migration、正式 DB／資料、Edge Function、Secrets 或 Cron 變更，因此不需部署 Supabase 元件。
 - **剩餘驗收：** Android standalone 實機驗收仍待使用者執行；桌面 Chrome integration／公開資產 smoke 不等同 Redmi Note 17／HyperOS 3 實機驗收。
 - **剩餘限制：** 桌面 Chrome integration 不等於 Android standalone 驗收；目前仍未證明 Redmi Note 17／HyperOS 3 原先 handoff timeout 的平台根因已解決。
+
+## 2026-12-02 V3.11.18 實機更新接管結果
+
+### 原始證據
+
+- **原始診斷匯出：** [V3.11.18 handoff diagnostic JSON](ADR-005-S5-2026-12-02-v3.11.18-handoff-diagnostic.json)。保留使用者提供的完整 JSON；以下判讀以該檔原始事件與狀態欄位為準。
+- **設備脈絡：** 使用者在本次調查脈絡已確認設備為 Redmi Note 17、HyperOS 3；本份 JSON 本身沒有 Android OS build、Chrome／WebView 版本或 standalone display-mode 欄位，故這些環境資訊仍未由匯出直接證實。
+- **本次最終匯出狀態：** `currentVersion=3.11.18`、`targetVersion=3.11.18`、`pendingTargetVersion=null`、`reloadAttemptVersion=null`、`manualHandoffRetryVersion=null`、`sessionRecoveryCount=0`。
+
+### 事件判讀
+
+**A. V3.11.17 接管逾時（2026-12-02 09:16:23–09:16:53 UTC；17:16:23–17:16:53 Asia/Taipei）**
+
+- `waiting`／`expectedWorker` 均為 `installed`；`active` 與 `controller` 仍為舊 Worker 的 `activated` 狀態。
+- `skip-waiting-call-resolved` 在 1 ms 內完成，但隨後 15,003 ms 的 `handoff-result=timeout`；逾時快照仍是 `controllerIsExpected=false`、`activeIsExpected=false`。
+- 後續 `reload-bundle-confirmed` 顯示新 document bundle 為 3.11.17，但當時 `reloadAttemptVersion=null`。這只證明後續載入的 bundle 版本，不足以證明由自動 reload 觸發，也不能反向將前述 timeout 改判成功。
+- **判定：FAIL（本次 V3.11.17 handoff）。** 呼叫端 Promise resolved 不等於 Worker 接管；該次逾時原因仍未由這份匯出確定。
+
+**B. V3.11.18 接管成功（2026-12-02 13:06:33–13:06:36 UTC；21:06:33–21:06:36 Asia/Taipei）**
+
+- 初始 `worker-ready`／`handoff-wait-start` 時，預期 Worker 為 `installed`，Active／Controller 仍是舊 Worker，兩個 expected identity 判定均為 false。
+- `skip-waiting-call-resolved` 後，實際觀察到預期 Worker 依序進入 `activating`、`activated`，並出現 `controllerchange`。
+- `handoff-controlled` 明確記錄 `waiting=null`、預期 Worker 已 `activated`，且 `controllerIsExpected=true`、`activeIsExpected=true`；接著 `handoff-result=controlled`，耗時 1,376 ms。
+- 其後 `reload-bundle-confirmed` 記錄 `currentVersion=3.11.18`、`pendingTargetVersion=3.11.18`、`reloadAttemptVersion=3.11.18`。
+- **判定：PASS（本次 V3.11.18 handoff 與 bundle confirmation）。** 此結果符合 ADR-005／AGENTS 的成功條件：預期 Worker 已 activated，且同時成為 registration active 與頁面 controller，之後才確認新 bundle。
+
+### 本輪結論與邊界
+
+- 同一份匯出保留了兩種不同結果：V3.11.17 為 handoff timeout；V3.11.18 為 controlled 並確認新 bundle。不得合併成單一「更新成功」結果。
+- 這是一次 V3.11.18 實機更新成功樣本，不代表 Android 更新接管在所有情境已穩定，也未證明 V3.11.17 timeout 的平台根因已排除。
+- 最終 marker 為 null／recovery count 為 0，僅描述匯出當下狀態；不作為過去沒有發生 timeout 的證據。
+- **S5 狀態維持：** 本次新增一筆實機更新接管 PASS 證據；S5 尚未整體 EXIT PASS。仍須補足 timeout recovery／完整關閉重開、重啟後診斷連續性、Super Admin 匯出入口等既定實機驗收，以及 Android OS build、Chrome／WebView 版本與 standalone 模式資訊。
+- **唯一 Next Step：** 以 Redmi Note 17／HyperOS 3 Android standalone 完成剩餘 S5 驗收項目；保留本次 V3.11.17 FAIL 與 V3.11.18 PASS 的分立證據，不重跑本次已成功的 3.11.18 更新流程。
