@@ -10,6 +10,18 @@ interface FunctionErrorBody {
   error?: string;
 }
 
+export class RouteFunctionInvokeError extends Error {
+  readonly context: Response | null;
+  readonly httpStatus: number | null;
+
+  constructor(message: string, context: Response | null) {
+    super(message);
+    this.name = "RouteFunctionInvokeError";
+    this.context = context;
+    this.httpStatus = context?.status ?? null;
+  }
+}
+
 export interface PlaceCandidate {
   placeId: string;
   displayName: string;
@@ -97,18 +109,17 @@ const invokeTravelRoute = async <T>(
   });
 
   if (error) {
-    const context = error.context;
-    if (context instanceof Response) {
+    const context = error.context instanceof Response ? error.context : null;
+    let message = error.message || "地圖服務暫時無法使用。";
+    if (context) {
       try {
         const payload = (await context.clone().json()) as FunctionErrorBody;
-        if (payload.error) throw new Error(payload.error);
-      } catch (parseError) {
-        if (parseError instanceof Error && parseError.message !== "Unexpected end of JSON input") {
-          throw parseError;
-        }
+        if (typeof payload.error === "string" && payload.error) message = payload.error;
+      } catch {
+        // Preserve the original invocation context even when the error body is not valid JSON.
       }
     }
-    throw new Error(error.message || "地圖服務暫時無法使用。");
+    throw new RouteFunctionInvokeError(message, context);
   }
 
   return data as T;
@@ -251,7 +262,7 @@ export const getRouteEstimate = async (
       mode: input.mode,
       requestStatus: "failed",
       httpStatus,
-      errorCode: httpStatus ? `HTTP_${httpStatus}` : "FUNCTION_INVOKE_ERROR",
+      errorCode: httpStatus ? "http_error" : "network",
       durationMs: Date.now() - startedAt,
     }, { traceId });
     throw error;

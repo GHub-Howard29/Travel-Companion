@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.16",
+    date: "2026-12-02",
+    isMandatoryRelease: false,
+    notes: [
+      "修正 Weather Edge 診斷 Session gating：只有有效前端 correlation 且環境旗標開啟時，才產生額外診斷紀錄。",
+      "Cron／排程不因後端 fallback UUID 取得額外診斷資格。",
+    ],
+  },
+  {
     version: "3.11.15",
     date: "2026-12-02",
     isMandatoryRelease: false,

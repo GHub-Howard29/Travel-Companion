@@ -15,7 +15,9 @@ import {
 } from "./commonsCandidateBatch.ts";
 import {
   getRouteDiagnosticCorrelationId,
+  createRouteDiagnosticEdgeRequestId,
   recordRouteRequestReceived,
+  recordRouteDiagnosticStage,
   requestRoute,
 } from "./diagnostics.ts";
 
@@ -598,6 +600,7 @@ Deno.serve(async (request) => {
   try {
     const body: unknown = await request.json();
     const diagnosticCorrelationId = getRouteDiagnosticCorrelationId(body);
+    const diagnosticEdgeRequestId = diagnosticCorrelationId ? createRouteDiagnosticEdgeRequestId() : null;
     if (!isRecord(body) || typeof body.tripId !== "string" ||
       body.tripId.trim().length < 1 || body.tripId.trim().length > 200) {
       return json({ error: "缺少旅程識別資訊。" }, 400);
@@ -605,7 +608,7 @@ Deno.serve(async (request) => {
 
     const clients = await getAuthorizedClients(request, body.tripId);
     if (!clients) return json({ error: "只有本行程管理者可以查詢地圖服務。" }, 403);
-    recordRouteRequestReceived(body, diagnosticCorrelationId);
+    recordRouteRequestReceived(body, diagnosticCorrelationId, diagnosticEdgeRequestId);
     if (body.action === "placeAutocomplete") {
       const apiKey = requiredEnv("GOOGLE_MAPS_API_KEY");
       if (typeof body.input !== "string" || body.input.trim().length < 2 || body.input.trim().length > 120) {
@@ -1064,9 +1067,13 @@ Deno.serve(async (request) => {
     }
 
     const mode = String(body.mode);
-    if (diagnosticCorrelationId) console.info(JSON.stringify({ event: "diagnostic_route_estimate_started", schemaVersion: 2, domain: "route", correlationId: diagnosticCorrelationId, mode }));
+    if (diagnosticCorrelationId) console.info(JSON.stringify({ event: "diagnostic_route_estimate_started", schemaVersion: 2, domain: "route", correlationId: diagnosticCorrelationId, edgeRequestId: diagnosticEdgeRequestId, mode }));
     let providerAttemptIndex = 0;
-    const diagnosticContext = diagnosticCorrelationId ? { correlationId: diagnosticCorrelationId, nextAttempt: () => ++providerAttemptIndex } : null;
+    const diagnosticContext = diagnosticCorrelationId ? {
+      correlationId: diagnosticCorrelationId,
+      edgeRequestId: diagnosticEdgeRequestId ?? undefined,
+      nextAttempt: () => ++providerAttemptIndex,
+    } : null;
     const apiKey = requiredEnv("GOOGLE_MAPS_API_KEY");
     if (body.departureTime !== undefined && body.departureTime !== "" &&
       !isValidTime(body.departureTime)) {
@@ -1094,13 +1101,24 @@ Deno.serve(async (request) => {
       .eq("trip_id", body.tripId)
       .lte("expires_at", new Date().toISOString());
 
+    const cacheLookupStartedAt = Date.now();
     const { data: cached } = await clients.admin
       .from("route_estimate_cache")
       .select("duration_seconds, distance_meters, transit_daytime_fallback, transit_vehicle, expires_at")
       .eq("cache_key", cacheKey)
       .gt("expires_at", new Date().toISOString())
       .maybeSingle();
+    recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "cache_lookup", {
+      cacheHit: Boolean(cached),
+      cacheRowPresent: Boolean(cached),
+      durationMs: Date.now() - cacheLookupStartedAt,
+    });
     if (cached) {
+      recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+        cacheHit: true,
+        resultPresent: true,
+        resultKind: "route_found",
+      });
       return json({
         durationSeconds: cached.duration_seconds,
         distanceMeters: cached.distance_meters,
@@ -1115,9 +1133,11 @@ Deno.serve(async (request) => {
     const reservationTtlSeconds = 90;
     const waitDeadline = Date.now() + 30_000;
     let ownsReservation = false;
+    let reservationAttempt = 0;
 
     try {
       while (Date.now() < waitDeadline) {
+        reservationAttempt += 1;
         const { data: currentCache, error: cacheReadError } = await clients.admin
           .from("route_estimate_cache")
           .select("duration_seconds, distance_meters, transit_daytime_fallback, transit_vehicle, expires_at")
@@ -1126,6 +1146,15 @@ Deno.serve(async (request) => {
           .maybeSingle();
         if (cacheReadError) throw cacheReadError;
         if (currentCache) {
+          recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "cache_lookup", {
+            cacheHit: true,
+            cacheRowPresent: true,
+          });
+          recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+            cacheHit: true,
+            resultPresent: true,
+            resultKind: "route_found",
+          });
           return json({
             durationSeconds: currentCache.duration_seconds,
             distanceMeters: currentCache.distance_meters,
@@ -1140,6 +1169,10 @@ Deno.serve(async (request) => {
           "tc_claim_route_estimate_reservation",
           { p_cache_key: cacheKey, p_owner_token: reservationOwner, p_ttl_seconds: reservationTtlSeconds },
         );
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "reservation_claim", {
+          reservationAcquired: Boolean(reservationClaimed),
+          attemptIndex: reservationAttempt,
+        });
         if (reservationError) throw reservationError;
         if (reservationClaimed) {
           ownsReservation = true;
@@ -1149,6 +1182,11 @@ Deno.serve(async (request) => {
       }
 
       if (!ownsReservation) {
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+          cacheHit: false,
+          resultPresent: false,
+          resultKind: "unknown",
+        });
         return json({ error: "相同路線正在查詢，請稍後再試。", state: "in-progress" }, 409);
       }
 
@@ -1156,8 +1194,18 @@ Deno.serve(async (request) => {
         "tc_claim_route_query_slot",
         { maximum_requests: ROUTE_DAILY_LIMIT },
       );
+      recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "query_slot", {
+        querySlotGranted: Boolean(claimed),
+      });
       if (claimError) throw claimError;
-      if (!claimed) return json({ error: "今日路線查詢已達 100 次上限，請明日再試。" }, 429);
+      if (!claimed) {
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+          cacheHit: false,
+          resultPresent: false,
+          resultKind: "unknown",
+        });
+        return json({ error: "今日路線查詢已達 100 次上限，請明日再試。" }, 429);
+      }
 
       let daytimeFallback = false;
       let referenceDeparture = mode === "transit"
@@ -1168,7 +1216,7 @@ Deno.serve(async (request) => {
         destination: body.destination,
         mode,
         departureTime: referenceDeparture ?? undefined,
-      }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, attemptIndex: diagnosticContext.nextAttempt() } : undefined);
+      }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt() } : undefined);
       if (!route && mode === "transit") {
         daytimeFallback = true;
         referenceDeparture = getReferenceDeparture(tripDepartureDate, activeDay, departureTime, true);
@@ -1177,15 +1225,39 @@ Deno.serve(async (request) => {
           destination: body.destination,
           mode,
           departureTime: referenceDeparture ?? undefined,
-        }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, attemptIndex: diagnosticContext.nextAttempt() } : undefined);
+        }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt() } : undefined);
       }
-      if (!route) return json({ error: "目前查不到可用的路線結果。" }, 502);
+      if (!route) {
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "provider_result", {
+          resultPresent: false,
+          resultKind: "provider_error",
+        });
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+          cacheHit: false,
+          resultPresent: false,
+          resultKind: "provider_error",
+        });
+        return json({ error: "目前查不到可用的路線結果。" }, 502);
+      }
 
       const durationSeconds = parseDurationSeconds(route.duration);
       const distanceMeters = typeof route.distanceMeters === "number" ? Math.round(route.distanceMeters) : null;
       if (!durationSeconds || distanceMeters === null || distanceMeters < 0) {
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "provider_result", {
+          resultPresent: false,
+          resultKind: "malformed",
+        });
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+          cacheHit: false,
+          resultPresent: false,
+          resultKind: "malformed",
+        });
         return json({ error: "路線服務回傳資料不完整。" }, 502);
       }
+      recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "provider_result", {
+        resultPresent: true,
+        resultKind: "route_found",
+      });
       const transitVehicle = mode === "transit" ? getTransitVehicle(route) : null;
       const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
       const { data: cacheStored, error: cacheError } = await clients.admin.rpc(
@@ -1205,11 +1277,24 @@ Deno.serve(async (request) => {
           p_expires_at: expiresAt,
         },
       );
+      recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "cache_store", {
+        storeSucceeded: !cacheError && cacheStored === true,
+      });
       if (cacheError) throw cacheError;
       if (cacheStored !== true) {
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+          cacheHit: false,
+          resultPresent: false,
+          resultKind: "unknown",
+        });
         return json({ error: "路線查詢處理時間過長，請重新查詢。", state: "reservation-expired" }, 409);
       }
 
+      recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+        cacheHit: false,
+        resultPresent: true,
+        resultKind: "route_found",
+      });
       return json({
         durationSeconds,
         distanceMeters,

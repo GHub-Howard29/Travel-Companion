@@ -44,6 +44,10 @@ export interface WeatherForecastItem {
   refresh_retry_required?: boolean;
   diagnostic_code?: string;
   trace_id?: string;
+  diagnostic_target_ref?: string;
+  diagnostic_requested_target_ref?: string;
+  diagnostic_target_ref_echoed?: boolean;
+  provider_group_ref?: string;
 }
 
 const OPEN_METEO_DOCS_ORIGIN = "open-meteo.com";
@@ -259,10 +263,34 @@ export const storeWeatherForecastResults = (
     };
     else merged[result.request_id] = result;
   }
+  let writeSucceeded = false;
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify({ tripId, items: merged }));
+      writeSucceeded = true;
     } catch { /* Storage quota or privacy mode must not block itinerary viewing. */ }
+  }
+  if (isRouteDiagnosticsActive()) for (const result of results) {
+    if (!result.trace_id) continue;
+    recordDiagnosticEvent({
+      domain: "weather",
+      event: "weather_local_cache_write",
+      refs: {
+        correlationId: result.trace_id,
+        tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
+        cardRef: getRouteDiagnosticCardRef(result.request_id) ?? undefined,
+        placeRef: getRouteDiagnosticPlaceRef(result.place_id) ?? undefined,
+        targetRef: result.diagnostic_requested_target_ref ?? result.diagnostic_target_ref ?? undefined,
+        providerGroupRef: result.provider_group_ref ?? undefined,
+      },
+      data: {
+        source: "weather-local-cache",
+        result: writeSucceeded ? "success" : "failed",
+        resultPresent: Boolean(merged[result.request_id]),
+        hasWeather: Boolean(merged[result.request_id]?.weather),
+        targetRefEchoed: result.diagnostic_target_ref_echoed ?? false,
+      },
+    });
   }
   return merged;
 };
@@ -274,22 +302,45 @@ type WeatherRequestItem = {
   forecast_date: string;
   arrival_time: string;
   departure_time: string;
+  diagnostic_target_ref?: string;
 };
 
 const getWeatherRequestItems = (
   departureDate: string,
   daysData: Record<string, ItineraryItem[]>,
+  diagnosticsActive: boolean,
+  correlationId: string | null,
+  tripId: string,
 ): WeatherRequestItem[] => Object.entries(daysData).flatMap(([dayKey, cards]) => {
   const dayNumber = Number(dayKey);
   if (!Number.isSafeInteger(dayNumber) || dayNumber < 1) return [];
   const forecastDate = getItineraryDayDate(departureDate, dayNumber);
   if (!forecastDate) return [];
   return cards.flatMap((card) => card.showWeather === true && card.id && card.place?.placeId
-    ? [{
-      card_id: card.id, place_id: card.place.placeId, day_number: dayNumber, forecast_date: forecastDate,
-      arrival_time: getWeatherTimeSnapshot(card).arrivalTime,
-      departure_time: getWeatherTimeSnapshot(card).departureTime,
-    }]
+    ? (() => {
+      const time = getWeatherTimeSnapshot(card);
+      const targetRef = diagnosticsActive
+        ? getRouteDiagnosticTargetRef(`${card.id}|${card.place.placeId}|${forecastDate}|${time.arrivalTime}|${time.departureTime}`)
+        : null;
+      if (diagnosticsActive && correlationId) recordDiagnosticEvent({
+        domain: "weather",
+        event: "weather_target_created",
+        refs: {
+          correlationId,
+          tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
+          cardRef: getRouteDiagnosticCardRef(card.id) ?? undefined,
+          placeRef: getRouteDiagnosticPlaceRef(card.place.placeId) ?? undefined,
+          targetRef: targetRef ?? undefined,
+        },
+        data: { source: "weather-effect", forecastType: time.forecastType === "arrival_hour" ? "interval" : time.forecastType, requestStatus: "pending", hasWeather: false },
+      });
+      return [{
+        card_id: card.id, place_id: card.place.placeId, day_number: dayNumber, forecast_date: forecastDate,
+        arrival_time: getWeatherTimeSnapshot(card).arrivalTime,
+        departure_time: getWeatherTimeSnapshot(card).departureTime,
+        ...(targetRef ? { diagnostic_target_ref: targetRef } : {}),
+      }];
+    })()
     : []);
 });
 
@@ -350,7 +401,7 @@ const requestTripWeatherBatch = async (
             tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
             cardRef: getRouteDiagnosticCardRef(item.card_id) ?? undefined,
             placeRef: getRouteDiagnosticPlaceRef(item.place_id) ?? undefined,
-            targetRef: getRouteDiagnosticTargetRef(`${item.card_id}|${item.place_id}|${item.forecast_date}|${item.arrival_time ?? ""}|${item.departure_time ?? ""}`) ?? undefined,
+            targetRef: item.diagnostic_target_ref ?? undefined,
           },
           data: { source: "weather-edge", batchIndex, batchCount, batchTargetIndex: targetIndex + 1, requestCount: batch.length, forecastType: !item.arrival_time && !item.departure_time ? "daily" : item.arrival_time === item.departure_time ? "interval" : "unknown" },
         });
@@ -364,7 +415,12 @@ const requestTripWeatherBatch = async (
       const response = await supabase.functions.invoke("weather-forecast", {
         body: {
           trip_id: tripId,
-          items: batch,
+          items: batch.map((item) => ({
+            ...item,
+            ...(correlationId && item.diagnostic_target_ref
+              ? { diagnostic_target_ref: item.diagnostic_target_ref }
+              : {}),
+          })),
           ...(correlationId ? { correlation_id: correlationId } : {}),
         },
         timeout: 45_000,
@@ -425,6 +481,11 @@ const requestTripWeatherBatch = async (
       ...result,
       arrival_time: item.arrival_time,
       departure_time: item.departure_time,
+      trace_id: correlationId ?? undefined,
+      ...(item.diagnostic_target_ref ? {
+        diagnostic_requested_target_ref: item.diagnostic_target_ref,
+        diagnostic_target_ref_echoed: result.diagnostic_target_ref === item.diagnostic_target_ref,
+      } : {}),
       ...(result.status === "ineligible" ? { refresh_stopped: true } : {}),
     };
     return {
@@ -435,6 +496,11 @@ const requestTripWeatherBatch = async (
       arrival_time: item.arrival_time,
       departure_time: item.departure_time,
       message: "未取得有效天氣回應，請稍後重試",
+      trace_id: correlationId ?? undefined,
+      ...(item.diagnostic_target_ref ? {
+        diagnostic_requested_target_ref: item.diagnostic_target_ref,
+        diagnostic_target_ref_echoed: false,
+      } : {}),
     };
   });
 };
@@ -449,10 +515,10 @@ export const requestTripWeather = (
   departureDate: string,
   daysData: Record<string, ItineraryItem[]>,
 ): Promise<WeatherForecastItem[]> => {
-  const items = getWeatherRequestItems(departureDate, daysData);
-  if (!items.length) return Promise.resolve([]);
   const diagnosticsActive = isRouteDiagnosticsActive();
   const correlationId = diagnosticsActive ? createRouteDiagnosticTraceId() : null;
+  const items = getWeatherRequestItems(departureDate, daysData, diagnosticsActive, correlationId, tripId);
+  if (!items.length) return Promise.resolve([]);
 
   const fingerprint = items.map((item) => getWeatherTargetRequestKey(tripId, item)).sort().join(";");
   const requestKey = `${tripId}|${departureDate}|${fingerprint}`;
@@ -535,8 +601,29 @@ const requestWeatherTargets = async (
   const cachedSuccessIds = new Set(cachedSuccessItems.map((item) => item.card_id));
   const activeItems = items.filter((item) => !stoppedIds.has(item.card_id) && !cachedSuccessIds.has(item.card_id));
 
+  const recordLocalCacheDecision = (
+    item: WeatherRequestItem,
+    decision: "reused_fresh" | "reused_stale" | "skipped",
+    reason: string,
+    requestStatus: WeatherForecastItem["status"] | "missing",
+  ) => {
+    if (!correlationId) return;
+    recordDiagnosticEvent({
+      domain: "weather",
+      event: "weather_local_cache_decision",
+      refs: {
+        correlationId,
+        tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
+        cardRef: getRouteDiagnosticCardRef(item.card_id) ?? undefined,
+        placeRef: getRouteDiagnosticPlaceRef(item.place_id) ?? undefined,
+        targetRef: item.diagnostic_target_ref ?? undefined,
+      },
+      data: { source: "weather-local-cache", cacheDecision: decision, cacheReason: reason, requestStatus },
+    });
+  };
   for (const item of stoppedItems) {
     const previous = cached[item.card_id];
+    recordLocalCacheDecision(item, "reused_stale", previous?.refresh_stopped ? "refresh_stopped" : "long_range_retry_window", previous?.status ?? "missing");
     recordRouteDiagnosticEvent("weather_local_cache_reused", {
       triggerReason: "itinerary_weather_effect",
       cacheDecision: "stopped",
@@ -550,6 +637,7 @@ const requestWeatherTargets = async (
   }
   for (const item of cachedSuccessItems) {
     const previous = cached[item.card_id];
+    recordLocalCacheDecision(item, previous?.status === "stale" ? "reused_stale" : "reused_fresh", "successful_cache_within_6h", previous?.status ?? "missing");
     recordRouteDiagnosticEvent("weather_local_cache_reused", {
       triggerReason: "itinerary_weather_effect",
       cacheDecision: "reuse",
@@ -563,6 +651,7 @@ const requestWeatherTargets = async (
   }
   for (const item of activeItems) {
     const previous = cached[item.card_id];
+    recordLocalCacheDecision(item, "skipped", !previous ? "cache_missing" : "target_or_freshness_mismatch", previous?.status ?? "missing");
     const targetMatches = previous?.forecast_date === item.forecast_date && previous.place_id === item.place_id &&
       previous.arrival_time === item.arrival_time &&
       (previous.departure_time ?? previous.arrival_time ?? "") === item.departure_time;

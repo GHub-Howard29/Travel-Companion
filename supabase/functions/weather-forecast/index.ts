@@ -76,6 +76,7 @@ const createObservedOpenMeteoFetcher = (
   traceId: string,
   stage: string,
   sessionCorrelationId: string | null = null,
+  providerGroupRef?: string,
 ): typeof fetch => {
   let attempt = 0;
   const observedFetcher: typeof fetch = async (input, init) => {
@@ -85,6 +86,7 @@ const createObservedOpenMeteoFetcher = (
       method: "GET",
       attempt: attemptNumber,
       providerDispatched: true,
+      ...(providerGroupRef ? { provider_group_ref: providerGroupRef } : {}),
     }, true, sessionCorrelationId);
     try {
       const response = await fetch(input, init);
@@ -93,6 +95,7 @@ const createObservedOpenMeteoFetcher = (
         http_status: response.status,
         response_ok: response.ok,
         duration_ms: Date.now() - startedAt,
+        ...(providerGroupRef ? { provider_group_ref: providerGroupRef } : {}),
       }, true, sessionCorrelationId);
       return response;
     } catch (error) {
@@ -100,6 +103,7 @@ const createObservedOpenMeteoFetcher = (
         attempt: attemptNumber,
         error_code: safeErrorCode(error),
         duration_ms: Date.now() - startedAt,
+        ...(providerGroupRef ? { provider_group_ref: providerGroupRef } : {}),
       }, true, sessionCorrelationId);
       throw error;
     }
@@ -116,6 +120,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isCorrelationId = (value: unknown): value is string =>
   typeof value === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+const isDiagnosticOpaqueRef = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+const createWeatherProviderGroupRef = (): string | undefined => {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return undefined;
+  }
+};
 const isValidDate = (value: unknown): value is string => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
@@ -132,7 +146,10 @@ const isCoordinate = (latitude: unknown, longitude: unknown) =>
   typeof latitude === "number" && Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 &&
   typeof longitude === "number" && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
 
-type Candidate = WeatherCandidate;
+type Candidate = WeatherCandidate & {
+  diagnosticTargetRef?: string;
+  providerGroupRef?: string;
+};
 interface WeatherResult {
   request_id: string;
   place_id: string;
@@ -156,6 +173,8 @@ interface WeatherResult {
   refresh_stopped?: boolean;
   diagnostic_code?: string;
   trace_id?: string;
+  diagnostic_target_ref?: string;
+  provider_group_ref?: string;
 }
 
 const OPEN_METEO_DAILY_FIELDS = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max";
@@ -190,7 +209,11 @@ const getStoredCandidate = (trip: Record<string, unknown>, candidate: Candidate)
   const card = cards.find((item) => isRecord(item) && item.id === candidate.cardId);
   const verified = makeCandidate(String(trip.id), departureDate, candidate.dayNumber, card);
   if (!verified || verified.placeId !== candidate.placeId || verified.forecastDate !== candidate.forecastDate) return null;
-  return verified;
+  return {
+    ...verified,
+    diagnosticTargetRef: candidate.diagnosticTargetRef,
+    providerGroupRef: candidate.providerGroupRef,
+  };
 };
 
 const getCoordinates = async (admin: WeatherSupabaseClient, placeId: string, traceId: string) => {
@@ -313,8 +336,9 @@ const fetchForecast = async (
   forecastDate: string,
   traceId: string,
   sessionCorrelationId: string | null = null,
+  providerGroupRef?: string,
 ) => {
-  const observedFetch = createObservedOpenMeteoFetcher(traceId, "daily_forecast", sessionCorrelationId);
+  const observedFetch = createObservedOpenMeteoFetcher(traceId, "daily_forecast", sessionCorrelationId, providerGroupRef);
   const url = new URL("https://api.open-meteo.com/v1/forecast");
   url.search = new URLSearchParams({
     latitude: String(latitude), longitude: String(longitude), daily: OPEN_METEO_DAILY_FIELDS,
@@ -433,9 +457,14 @@ const getForecastForCandidate = async (
   const requestId = candidate.cardId;
   let diagnosticCode: string | undefined;
   let leaseBusy = false;
-  const diagnosticFields = () => diagnosticCode
-    ? { diagnostic_code: diagnosticCode, trace_id: traceId }
-    : {};
+  const diagnosticTargetFields = {
+    ...(candidate.diagnosticTargetRef ? { diagnostic_target_ref: candidate.diagnosticTargetRef } : {}),
+    ...(candidate.providerGroupRef ? { provider_group_ref: candidate.providerGroupRef } : {}),
+  };
+  const diagnosticFields = () => ({
+    ...diagnosticTargetFields,
+    ...(diagnosticCode ? { diagnostic_code: diagnosticCode, trace_id: traceId } : {}),
+  });
   const { data: previous, error: cacheReadError } = await admin.from("weather_daily_forecasts").select("*")
     .eq("place_id", candidate.placeId).eq("forecast_date", candidate.forecastDate).maybeSingle();
   if (cacheReadError) {
@@ -453,6 +482,7 @@ const getForecastForCandidate = async (
     ? getDestinationLocalEligibility(now, candidate.forecastDate, candidate.arrivalTime, cachedTimezone)
     : null;
   const eligibilityBlocksRefresh = cachedEligibility !== null && cachedEligibility !== "eligible";
+  const providerGroupRef = candidate.providerGroupRef;
   if (cachedEligibility === null) {
     const utcDaysAhead = dateDistance(now.toISOString().slice(0, 10), candidate.forecastDate);
     if (utcDaysAhead < -1) return {
@@ -476,6 +506,8 @@ const getForecastForCandidate = async (
     cache_miss: !usable,
     refresh_required: shouldRefresh,
     refresh_suppressed: eligibilityBlocksRefresh || failedRecently,
+    eligibility_reason: cachedEligibility ?? "unknown",
+    ...diagnosticTargetFields,
   }, true, sessionCorrelationId);
 
   if (shouldRefresh) {
@@ -512,7 +544,7 @@ const getForecastForCandidate = async (
       if (typeof token === "string" && token) {
         try {
           const forecast = await fetchForecast(
-            coords.latitude, coords.longitude, candidate.forecastDate, traceId, sessionCorrelationId,
+            coords.latitude, coords.longitude, candidate.forecastDate, traceId, sessionCorrelationId, providerGroupRef,
           );
           const destinationEligibility = getDestinationLocalEligibility(
             new Date(), candidate.forecastDate, candidate.arrivalTime, forecast.timezone,
@@ -713,6 +745,7 @@ const getIntervalTargetData = (
   traceId: string,
   allowRefresh: boolean,
   sessionCorrelationId: string | null = null,
+  providerGroupRef?: string,
 ): Promise<IntervalTargetData> => {
   const key = `${placeId}|${forecastDate}`;
   return withSharedIntervalTarget(key, async (): Promise<IntervalTargetData> => {
@@ -792,7 +825,7 @@ const getIntervalTargetData = (
                 coords.longitude,
                 forecastDate,
                 destinationTimezone,
-                createObservedOpenMeteoFetcher(traceId, "interval_hourly", sessionCorrelationId),
+                createObservedOpenMeteoFetcher(traceId, "interval_hourly", sessionCorrelationId, providerGroupRef),
               );
               const { data: released, error: releaseError } = await admin.rpc(
                 "tc_weather_interval_release_lease",
@@ -861,6 +894,10 @@ const getIntervalForecastForCandidate = async (
   sessionCorrelationId: string | null = null,
 ): Promise<WeatherResult> => {
   const requestId = candidate.cardId;
+  const diagnosticTargetFields = {
+    ...(candidate.diagnosticTargetRef ? { diagnostic_target_ref: candidate.diagnosticTargetRef } : {}),
+    ...(candidate.providerGroupRef ? { provider_group_ref: candidate.providerGroupRef } : {}),
+  };
   const arrivalHour = getWeatherTimeHour(candidate.arrivalTime);
   const departureHour = getWeatherTimeHour(candidate.departureTime || candidate.arrivalTime);
   if (arrivalHour === null || departureHour === null || departureHour < arrivalHour) {
@@ -929,6 +966,8 @@ const getIntervalForecastForCandidate = async (
       cache_miss: !cachedUsable,
       refresh_required: false,
       refresh_suppressed: true,
+      eligibility_reason: eligibility,
+      ...diagnosticTargetFields,
     }, true, sessionCorrelationId);
   }
   if (eligibilityBlocksRefresh && !cachedUsable) {
@@ -944,7 +983,7 @@ const getIntervalForecastForCandidate = async (
   const target: IntervalTargetData = eligibilityBlocksRefresh
     ? { row: cached as Record<string, unknown> | null, leaseBusy: false }
     : await getIntervalTargetData(
-      admin, candidate.placeId, candidate.forecastDate, eligibilityTimezone, traceId, true, sessionCorrelationId,
+      admin, candidate.placeId, candidate.forecastDate, eligibilityTimezone, traceId, true, sessionCorrelationId, candidate.providerGroupRef,
     );
   const row = target.row;
   const stillUsable = Boolean(row?.fetched_at &&
@@ -1139,9 +1178,20 @@ const handleRequest = async (request: Request) => {
     const requestedItems = Array.isArray(body.items) ? body.items : [];
     const candidates: Candidate[] = [];
     const rejectedItems: WeatherResult[] = [];
+    const providerGroupRefs = new Map<string, string>();
     for (const item of requestedItems.slice(0, 100)) {
       if (!isRecord(item) || !Number.isInteger(item.day_number) || !isValidDate(item.forecast_date) ||
-        typeof item.card_id !== "string" || typeof item.place_id !== "string") continue;
+        typeof item.card_id !== "string" || typeof item.place_id !== "string") {
+        const invalidTargetRef = isRecord(item) && isDiagnosticOpaqueRef(item.diagnostic_target_ref)
+          ? item.diagnostic_target_ref
+          : undefined;
+        if (correlationId && invalidTargetRef) logWeatherDiagnostic("weather_target_validation_result", traceId, "target_validation", {
+          diagnostic_target_ref: invalidTargetRef,
+          validation_result: "rejected",
+          validation_reason: "invalid_request_item",
+        }, true, correlationId);
+        continue;
+      }
       const candidate: Candidate = {
         tripId: trip.id, dayNumber: item.day_number as number, cardId: item.card_id,
         placeId: item.place_id, forecastDate: item.forecast_date, arrivalTime: "", departureTime: "",
@@ -1150,9 +1200,29 @@ const handleRequest = async (request: Request) => {
       const timeSnapshotMatches = Boolean(verified && matchesStoredWeatherCardTimeSnapshot(
         verified, item.arrival_time, item.departure_time,
       ));
+      const diagnosticTargetRef = isDiagnosticOpaqueRef(item.diagnostic_target_ref)
+        ? item.diagnostic_target_ref
+        : undefined;
+      const providerGroupKey = `${verified?.arrivalTime ? "interval" : "daily"}|${candidate.placeId}|${candidate.forecastDate}`;
+      const providerGroupRef = correlationId && verified
+        ? (providerGroupRefs.get(providerGroupKey) ?? createWeatherProviderGroupRef())
+        : undefined;
+      if (correlationId && providerGroupRef) providerGroupRefs.set(providerGroupKey, providerGroupRef);
       if (verified && timeSnapshotMatches) {
-        candidates.push(verified);
+        const accepted = { ...verified, diagnosticTargetRef, providerGroupRef };
+        candidates.push(accepted);
+        if (correlationId) logWeatherDiagnostic("weather_target_validation_result", traceId, "target_validation", {
+          diagnostic_target_ref: diagnosticTargetRef ?? null,
+          provider_group_ref: providerGroupRef ?? null,
+          validation_result: "accepted",
+          forecast_type: accepted.arrivalTime ? (accepted.arrivalTime === accepted.departureTime ? "arrival_hour" : "interval") : "daily",
+        }, true, correlationId);
       } else {
+        if (correlationId) logWeatherDiagnostic("weather_target_validation_result", traceId, "target_validation", {
+          diagnostic_target_ref: diagnosticTargetRef ?? null,
+          validation_result: "rejected",
+          validation_reason: verified ? "time_snapshot_mismatch" : "stored_card_mismatch",
+        }, true, correlationId);
         // 不回傳 card／place 內容；只回傳安全診斷碼，避免前端將「卡片不存在」誤判成服務逾時。
         rejectedItems.push({
           request_id: candidate.cardId,
@@ -1161,6 +1231,7 @@ const handleRequest = async (request: Request) => {
           status: "unavailable",
           message: "行程卡片資料尚未同步，請重新載入後再試",
           diagnostic_code: WEATHER_CARD_NOT_FOUND,
+          ...(diagnosticTargetRef ? { diagnostic_target_ref: diagnosticTargetRef } : {}),
         });
       }
     }
@@ -1212,9 +1283,16 @@ const handleRequest = async (request: Request) => {
     }
     const dailyResults = dailyCandidates.map((candidate) => {
       const result = uniqueResults.get(`${candidate.placeId}|${candidate.forecastDate}`);
-      return result ? { ...result, request_id: candidate.cardId } : {
+      return result ? {
+        ...result,
+        request_id: candidate.cardId,
+        ...(candidate.diagnosticTargetRef ? { diagnostic_target_ref: candidate.diagnosticTargetRef } : {}),
+        ...(candidate.providerGroupRef ? { provider_group_ref: candidate.providerGroupRef } : {}),
+      } : {
         request_id: candidate.cardId, place_id: candidate.placeId, forecast_date: candidate.forecastDate,
         status: "unavailable" as const, message: "未取得有效天氣回應，請稍後重試",
+        ...(candidate.diagnosticTargetRef ? { diagnostic_target_ref: candidate.diagnosticTargetRef } : {}),
+        ...(candidate.providerGroupRef ? { provider_group_ref: candidate.providerGroupRef } : {}),
       };
     });
     const intervalTargetKeys = new Set(
@@ -1234,6 +1312,8 @@ const handleRequest = async (request: Request) => {
         status: "unavailable" as const,
         message: "本次預報目標數量過多，請稍後重試",
         diagnostic_code: "WEATHER_BATCH_LIMIT",
+        ...(candidate.diagnosticTargetRef ? { diagnostic_target_ref: candidate.diagnosticTargetRef } : {}),
+        ...(candidate.providerGroupRef ? { provider_group_ref: candidate.providerGroupRef } : {}),
       }));
     for (let offset = 0; offset < intervalTargets.length; offset += 5) {
       const group = intervalTargets.slice(offset, offset + 5);
@@ -1261,10 +1341,24 @@ const handleRequest = async (request: Request) => {
           };
         }
       }));
-      intervalResults.push(...groupResults);
+      intervalResults.push(...groupResults.map((result, index) => ({
+        ...result,
+        ...(group[index].diagnosticTargetRef ? { diagnostic_target_ref: group[index].diagnosticTargetRef } : {}),
+        ...(group[index].providerGroupRef ? { provider_group_ref: group[index].providerGroupRef } : {}),
+      })));
+    }
+    const responseResults = [...rejectedItems, ...dailyResults, ...intervalResults];
+    if (correlationId) for (const result of responseResults) {
+      logWeatherDiagnostic("weather_target_result_emitted", traceId, "target_result", {
+        diagnostic_target_ref: result.diagnostic_target_ref ?? null,
+        provider_group_ref: result.provider_group_ref ?? null,
+        result_status: result.status,
+        result_present: Boolean(result.weather),
+        forecast_type: result.forecast_type ?? "daily",
+      }, true, correlationId);
     }
     return json({
-      results: [...rejectedItems, ...dailyResults, ...intervalResults],
+      results: responseResults,
       ...(correlationId ? { correlation_id: correlationId } : {}),
     });
   } catch (error) {

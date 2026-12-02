@@ -20,9 +20,18 @@ export const getRouteDiagnosticCorrelationId = (body: unknown): string | null =>
     : null;
 };
 
+export const createRouteDiagnosticEdgeRequestId = (): string | null => {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return null;
+  }
+};
+
 export const recordRouteRequestReceived = (
   body: unknown,
   correlationId: string | null,
+  edgeRequestId: string | null = null,
 ): void => {
   if (!correlationId) return;
   const action = isRecord(body) && typeof body.action === "string" && ROUTE_ACTIONS.has(body.action)
@@ -33,12 +42,51 @@ export const recordRouteRequestReceived = (
     schemaVersion: 2,
     domain: "route",
     correlationId,
+    ...(edgeRequestId ? { edgeRequestId } : {}),
     action,
+  }));
+};
+
+export type RouteDiagnosticStage =
+  | "cache_lookup"
+  | "reservation_claim"
+  | "query_slot"
+  | "provider_result"
+  | "cache_store"
+  | "response_emitted";
+
+export const recordRouteDiagnosticStage = (
+  correlationId: string | null,
+  edgeRequestId: string | null,
+  stage: RouteDiagnosticStage,
+  details: {
+    cacheHit?: boolean;
+    cacheRowPresent?: boolean;
+    reservationAcquired?: boolean;
+    querySlotGranted?: boolean;
+    storeSucceeded?: boolean;
+    resultPresent?: boolean;
+    httpStatus?: number;
+    durationMs?: number;
+    attemptIndex?: number;
+    resultKind?: "route_found" | "no_route" | "malformed" | "provider_error" | "unknown";
+  } = {},
+): void => {
+  if (!correlationId) return;
+  console.info(JSON.stringify({
+    event: "diagnostic_route_stage",
+    schemaVersion: 2,
+    domain: "route",
+    correlationId,
+    ...(edgeRequestId ? { edgeRequestId } : {}),
+    stage,
+    ...details,
   }));
 };
 
 export interface RouteProviderDiagnosticContext {
   correlationId: string;
+  edgeRequestId?: string;
   attemptIndex: number;
 }
 
@@ -69,6 +117,7 @@ export const requestRoute = async (
     schemaVersion: 2,
     domain: "route",
     correlationId: diagnostic.correlationId,
+    ...(diagnostic.edgeRequestId ? { edgeRequestId: diagnostic.edgeRequestId } : {}),
     providerAttemptId,
     attemptIndex: diagnostic.attemptIndex,
     mode: input.mode,
@@ -92,10 +141,12 @@ export const requestRoute = async (
       schemaVersion: 2,
       domain: "route",
       correlationId: diagnostic.correlationId,
+      ...(diagnostic.edgeRequestId ? { edgeRequestId: diagnostic.edgeRequestId } : {}),
       providerAttemptId,
       attemptIndex: diagnostic.attemptIndex,
       mode: input.mode,
       errorCode: error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network",
+      resultKind: error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network_error",
       durationMs: Math.max(0, Date.now() - startedAt),
     }));
     return null;
@@ -107,31 +158,55 @@ export const requestRoute = async (
       schemaVersion: 2,
       domain: "route",
       correlationId: diagnostic.correlationId,
+      ...(diagnostic.edgeRequestId ? { edgeRequestId: diagnostic.edgeRequestId } : {}),
       providerAttemptId,
       attemptIndex: diagnostic.attemptIndex,
       mode: input.mode,
       httpStatus: response.status,
       durationMs: Math.max(0, Date.now() - startedAt),
       resultPresent: false,
+      resultKind: "http_error",
     }));
     return null;
   }
 
-  const payload: unknown = await response.json();
-  const route = isRecord(payload) && Array.isArray(payload.routes) && isRecord(payload.routes[0])
-    ? payload.routes[0]
-    : null;
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    if (diagnostic && providerAttemptId) console.info(JSON.stringify({
+      event: "diagnostic_route_provider_attempt_completed",
+      schemaVersion: 2,
+      domain: "route",
+      correlationId: diagnostic.correlationId,
+      ...(diagnostic.edgeRequestId ? { edgeRequestId: diagnostic.edgeRequestId } : {}),
+      providerAttemptId,
+      attemptIndex: diagnostic.attemptIndex,
+      mode: input.mode,
+      httpStatus: response.status,
+      durationMs: Math.max(0, Date.now() - startedAt),
+      resultPresent: false,
+      resultKind: "parse_error",
+    }));
+    throw new Error("ROUTE_PROVIDER_PARSE_FAILED");
+  }
+  const routes = isRecord(payload) && Array.isArray(payload.routes) ? payload.routes : null;
+  const route = routes && isRecord(routes[0]) ? routes[0] : null;
+  const resultKind = route ? "route_found"
+    : routes && routes.length === 0 ? "no_route" : "malformed";
   if (diagnostic && providerAttemptId) console.info(JSON.stringify({
     event: "diagnostic_route_provider_attempt_completed",
     schemaVersion: 2,
     domain: "route",
     correlationId: diagnostic.correlationId,
+    ...(diagnostic.edgeRequestId ? { edgeRequestId: diagnostic.edgeRequestId } : {}),
     providerAttemptId,
     attemptIndex: diagnostic.attemptIndex,
     mode: input.mode,
     httpStatus: response.status,
     durationMs: Math.max(0, Date.now() - startedAt),
     resultPresent: Boolean(route),
+    resultKind,
   }));
   return route;
 };

@@ -43,7 +43,7 @@ import {
 } from "../services/tripRepository";
 import { ROLE, type Role } from "../permissions/roles";
 import { startTripWorkspaceRecoveryLifecycle } from "../utils/tripWorkspaceRecoveryLifecycle";
-import { createDiagnosticRef, createRouteDiagnosticOperationRef, getRouteDiagnosticTripRef, isRouteDiagnosticsActive, recordDiagnosticEvent } from "../utils/temporaryRouteDiagnostics";
+import { createDiagnosticRef, createRouteDiagnosticOperationRef, getRouteDiagnosticCardRef, getRouteDiagnosticTripRef, isRouteDiagnosticsActive, recordDiagnosticEvent } from "../utils/temporaryRouteDiagnostics";
 import {
   readStoredTripRecords,
   readTripCacheState,
@@ -96,6 +96,26 @@ interface UseTripWorkspaceOptions {
 type ItinerarySaveOptions = {
   sourcePendingRevision?: string;
   mutateLatestTrip?: (latestTrip: TripDetail) => Record<string, ItineraryItem[]> | null;
+  routeEstimateDiagnostic?: {
+    estimateRef: string;
+    correlationId?: string | null;
+    operationRef?: string | null;
+    source: string;
+    originCardId: string;
+    mode: "drive" | "walk" | "transit";
+    durationSeconds: number;
+    distanceMeters: number;
+  };
+  routeEstimateDiagnostics?: Array<{
+    estimateRef: string;
+    correlationId?: string | null;
+    operationRef?: string | null;
+    source: string;
+    originCardId: string;
+    mode: "drive" | "walk" | "transit";
+    durationSeconds: number;
+    distanceMeters: number;
+  }>;
 };
 
 interface TripWorkspaceReconciliationResult {
@@ -150,6 +170,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
     promise: Promise<TripWorkspaceReconciliationResult>;
   } | null>(null);
   const itinerarySavePromisesRef = useRef(new Map<string, Promise<{ localSaved: boolean; cloudSynced: boolean }>>());
+  const routeEstimateReadbackContextRef = useRef<Array<NonNullable<ItinerarySaveOptions["routeEstimateDiagnostic"]>>>([]);
   const selectedTripIdRef = useRef(selectedTripId);
   const userIdRef = useRef(userId);
   const userEmailRef = useRef(userEmail);
@@ -1219,8 +1240,128 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
     [canWriteSelectedTripNow, currentTripEditorEmails, selectedTripMeta],
   );
 
+  const recordWeatherShowWeatherMerge = (
+    tripId: string,
+    baseDaysData: Record<string, ItineraryItem[]>,
+    localDaysData: Record<string, ItineraryItem[]>,
+    latestDaysData: Record<string, ItineraryItem[]>,
+    resolvedDaysData: Record<string, ItineraryItem[]>,
+  ) => {
+    if (!isRouteDiagnosticsActive()) return;
+    const readValues = (daysData: Record<string, ItineraryItem[]>) => new Map(
+      Object.values(daysData).flat().filter((item) => item.id).map((item) => [item.id!, item.showWeather === true]),
+    );
+    const base = readValues(baseDaysData);
+    const local = readValues(localDaysData);
+    const latest = readValues(latestDaysData);
+    const resolved = readValues(resolvedDaysData);
+    const ids = new Set([...base.keys(), ...local.keys(), ...latest.keys(), ...resolved.keys()]);
+    for (const cardId of ids) {
+      const baseValue = base.get(cardId) ?? false;
+      const localValue = local.get(cardId) ?? false;
+      const latestValue = latest.get(cardId) ?? false;
+      const resolvedValue = resolved.get(cardId) ?? false;
+      const localChanged = localValue !== baseValue;
+      const latestChanged = latestValue !== baseValue;
+      if (!localChanged && !latestChanged) continue;
+      recordDiagnosticEvent({
+        domain: "weather",
+        event: "weather_show_weather_merge_resolved",
+        refs: {
+          tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
+          cardRef: getRouteDiagnosticCardRef(cardId) ?? undefined,
+        },
+        data: {
+          source: "sync-merge",
+          showWeather: resolvedValue,
+          localChanged,
+          latestChanged,
+          reason: "remote_change_detected",
+          result: resolvedValue === localValue || resolvedValue === latestValue ? "matched" : "mismatch",
+        },
+      });
+    }
+  };
+
+  const recordWeatherShowWeatherReadback = (
+    tripId: string,
+    expectedDaysData: Record<string, ItineraryItem[]>,
+    readbackDaysData: Record<string, ItineraryItem[]> | null,
+  ) => {
+    if (!isRouteDiagnosticsActive() || !readbackDaysData) return;
+    const expected = new Map(Object.values(expectedDaysData).flat().filter((item) => item.id).map((item) => [item.id!, item.showWeather === true]));
+    const actual = new Map(Object.values(readbackDaysData).flat().filter((item) => item.id).map((item) => [item.id!, item.showWeather === true]));
+    for (const [cardId, expectedValue] of expected) {
+      const actualValue = actual.get(cardId) ?? false;
+      recordDiagnosticEvent({
+        domain: "weather",
+        event: "weather_show_weather_readback",
+        refs: {
+          tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
+          cardRef: getRouteDiagnosticCardRef(cardId) ?? undefined,
+        },
+        data: {
+          source: "cloud-read",
+          showWeather: actualValue,
+          readbackObserved: true,
+          readbackMatched: expectedValue === actualValue,
+          result: expectedValue === actualValue ? "matched" : "mismatch",
+        },
+      });
+    }
+  };
+
   const saveItineraryTripDetail = useCallback(
     (nextTrip: TripDetail, editBaseDaysData?: Record<string, ItineraryItem[]>, saveOptions?: ItinerarySaveOptions): Promise<{ localSaved: boolean; cloudSynced: boolean }> => {
+      const routeEstimateDiagnostics = [
+        ...(saveOptions?.routeEstimateDiagnostics ?? []),
+        ...(saveOptions?.routeEstimateDiagnostic ? [saveOptions.routeEstimateDiagnostic] : []),
+      ];
+      routeEstimateReadbackContextRef.current = routeEstimateDiagnostics;
+      const routeEstimateMatchesDaysData = (
+        diagnostic: NonNullable<ItinerarySaveOptions["routeEstimateDiagnostic"]>,
+        daysData: Record<string, ItineraryItem[]>,
+      ) => {
+        const savedOrigin = Object.values(daysData).flat().find((item) => item.id === diagnostic.originCardId);
+        const estimate = savedOrigin?.travelToNext;
+        return Boolean(estimate &&
+          estimate.mode === diagnostic.mode &&
+          estimate.durationSeconds === diagnostic.durationSeconds &&
+          estimate.distanceMeters === diagnostic.distanceMeters);
+      };
+      const recordRouteEstimateSaveEvent = (
+        event: string,
+        data: Record<string, unknown>,
+        identityDaysData?: Record<string, ItineraryItem[]>,
+      ) => {
+        if (!routeEstimateDiagnostics.length || !isRouteDiagnosticsActive()) return;
+        for (const diagnostic of routeEstimateDiagnostics) {
+          const identityMatched = identityDaysData
+            ? routeEstimateMatchesDaysData(diagnostic, identityDaysData)
+            : undefined;
+          recordDiagnosticEvent({
+            domain: "route",
+            event,
+            refs: {
+              estimateRef: diagnostic.estimateRef,
+              correlationId: diagnostic.correlationId ?? undefined,
+              operationRef: diagnostic.operationRef ?? undefined,
+              tripRef: getRouteDiagnosticTripRef(nextTrip.id) ?? undefined,
+              cardRef: getRouteDiagnosticCardRef(diagnostic.originCardId) ?? undefined,
+            },
+            data: {
+              source: diagnostic.source,
+              mode: diagnostic.mode,
+              ...data,
+              ...(identityDaysData ? { identityMatched } : {}),
+              ...(event === "route_estimate_save_readback"
+                ? { readbackMatched: Boolean(identityMatched && data.daysDataMatchesDesired === true && data.versionAdvanced === true) }
+                : {}),
+            },
+          });
+        }
+      };
+      recordRouteEstimateSaveEvent("route_estimate_save_started", { saveStage: "started", resultPresent: true });
       const existingSave = itinerarySavePromisesRef.current.get(nextTrip.id);
       const save = (async (): Promise<{ localSaved: boolean; cloudSynced: boolean }> => {
         if (existingSave) {
@@ -1280,8 +1421,13 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
               .join("；");
             throw new Error(`本次修改與較新的本機行程資料發生衝突（${conflictDetails}）；較新資料已保留，請重新確認後再保存。`);
           }
+          recordWeatherShowWeatherMerge(tripId, editBaseDaysData, saveDaysData, latestLocalDaysData, rebased.daysData);
           saveDaysData = rebased.daysData;
         }
+        recordRouteEstimateSaveEvent("route_estimate_save_payload_prepared", {
+          saveStage: "payload_prepared",
+          resultPresent: true,
+        }, saveDaysData);
         if (shouldSkipDuplicateItinerarySave(currentState, saveDaysData, Boolean(existingSave))) {
           return { localSaved: currentState?.status === "pending", cloudSynced: currentState?.status === "synced" };
         }
@@ -1331,7 +1477,17 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
             cloudUpdatedAt: storedRecord.cloudUpdatedAt ?? storedRecord.updatedAt,
           });
           writeItinerarySyncState(pendingState);
+          recordRouteEstimateSaveEvent("route_estimate_save_local_result", {
+            saveStage: "local_save",
+            localSaved: true,
+            result: "success",
+          }, saveDaysData);
         } catch (error) {
+          recordRouteEstimateSaveEvent("route_estimate_save_local_result", {
+            saveStage: "local_save",
+            localSaved: false,
+            result: "failed",
+          });
           try {
             saveTripRecord(storedRecord);
           } catch {
@@ -1361,6 +1517,12 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
             try { await releaseItineraryCardEditLease(supabase, tripId, "__trip__"); }
             catch (releaseError) { console.warn("Trip edit lease release failed after connection loss", releaseError); }
           }
+          recordRouteEstimateSaveEvent("route_estimate_save_cloud_result", {
+            saveStage: "cloud_save",
+            localSaved: true,
+            cloudSynced: false,
+            result: "not_run",
+          });
           return { localSaved: true, cloudSynced: false };
         }
 
@@ -1436,6 +1598,13 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
             setCurrentTrip((current) => current?.id === tripId
               ? { ...current, content: { ...current.content, daysData: cloudRecord.detail.content.daysData } }
               : current);
+            recordRouteEstimateSaveEvent("route_estimate_save_cloud_result", {
+              saveStage: "cloud_save",
+              localSaved: true,
+              cloudSynced: true,
+              result: "success",
+              readbackObserved: false,
+            });
             return { localSaved: true, cloudSynced: true };
           }
 
@@ -1458,13 +1627,23 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
           if (reconciledState.baseCloudVersion === null) throw new Error("缺少可信 itinerary version baseline；待同步資料已保留。");
           let savedVersion;
           try {
-            savedVersion = await saveItineraryDaysDataCloud(supabase, tripId, reconciledState.baseCloudVersion, reconciledState.pendingDaysData);
+            savedVersion = await saveItineraryDaysDataCloud(supabase, tripId, reconciledState.baseCloudVersion, reconciledState.pendingDaysData, {
+              ...(routeEstimateDiagnostics[0]?.operationRef ? { operationRef: routeEstimateDiagnostics[0].operationRef } : {}),
+            });
           } catch (saveError) {
             // A lost response is resolved by readback, never by replaying the same RPC.
             const readbackVersion = await readItineraryCloudVersion(supabase, tripId);
             const readbackTrip = await getCloudTripRecord(supabase, tripId);
+            recordWeatherShowWeatherReadback(tripId, reconciledState.pendingDaysData, readbackTrip?.detail.content.daysData ?? null);
+            const readbackDaysDataMatches = Boolean(readbackTrip && sameItineraryDaysData(readbackTrip.detail.content.daysData, reconciledState.pendingDaysData));
+            recordRouteEstimateSaveEvent("route_estimate_save_readback", {
+              saveStage: "readback",
+              readbackObserved: Boolean(readbackTrip),
+              daysDataMatchesDesired: readbackDaysDataMatches,
+              versionAdvanced: readbackVersion.version > reconciledState.baseCloudVersion,
+            }, readbackTrip?.detail.content.daysData);
             if (readbackTrip && readbackVersion.version > reconciledState.baseCloudVersion &&
-              sameItineraryDaysData(readbackTrip.detail.content.daysData, reconciledState.pendingDaysData)) {
+              readbackDaysDataMatches) {
               savedVersion = readbackVersion;
             } else if (saveError instanceof ItineraryCasConflictError && readbackTrip) {
               const freshReconciliation = reconcilePendingItinerarySyncState(
@@ -1486,6 +1665,13 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
           refreshItinerarySyncState(tripId);
           const savedTrip = readStoredTripRecords().find((item) => item.meta.id === tripId)?.detail ?? mergedRecord.detail;
           setCurrentTrip((current) => current?.id === tripId ? savedTrip : current);
+          recordRouteEstimateSaveEvent("route_estimate_save_cloud_result", {
+            saveStage: "cloud_save",
+            localSaved: true,
+            cloudSynced: true,
+            result: "success",
+            readbackObserved: false,
+          });
           return { localSaved: true, cloudSynced: true };
         } catch (error) {
           const latestState = readItinerarySyncState(tripId);
@@ -1497,8 +1683,20 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
             refreshItinerarySyncState(tripId);
           }
           if (latestState?.status === "conflict" || error instanceof TripVersionConflictError) {
+            recordRouteEstimateSaveEvent("route_estimate_save_cloud_result", {
+              saveStage: "cloud_save",
+              localSaved: true,
+              cloudSynced: false,
+              result: "conflict",
+            });
             throw error;
           }
+          recordRouteEstimateSaveEvent("route_estimate_save_cloud_result", {
+            saveStage: "cloud_save",
+            localSaved: true,
+            cloudSynced: false,
+            result: "failed",
+          });
           return { localSaved: true, cloudSynced: false };
         } finally {
           if (
@@ -1793,6 +1991,39 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
       shouldPreferCloud,
     );
     if (nextTrip && tripLoadRevisionRef.current === loadRevision) {
+      if (cloudSnapshot && currentTrip?.id === selectedTripId) {
+        recordWeatherShowWeatherReadback(selectedTripId, currentTrip.content.daysData, nextTrip.content.daysData);
+      }
+      if (cloudSnapshot && routeEstimateReadbackContextRef.current.length && isRouteDiagnosticsActive()) {
+        for (const diagnostic of routeEstimateReadbackContextRef.current) {
+          const hydratedOrigin = Object.values(nextTrip.content.daysData).flat().find((item) => item.id === diagnostic.originCardId);
+          const hydratedEstimate = hydratedOrigin?.travelToNext;
+          const readbackMatched = Boolean(hydratedEstimate &&
+            hydratedEstimate.mode === diagnostic.mode &&
+            hydratedEstimate.durationSeconds === diagnostic.durationSeconds &&
+            hydratedEstimate.distanceMeters === diagnostic.distanceMeters);
+          recordDiagnosticEvent({
+            domain: "route",
+            event: "route_estimate_hydration_observed",
+            refs: {
+              estimateRef: diagnostic.estimateRef,
+              correlationId: diagnostic.correlationId ?? undefined,
+              operationRef: diagnostic.operationRef ?? undefined,
+              tripRef: getRouteDiagnosticTripRef(selectedTripId) ?? undefined,
+              cardRef: getRouteDiagnosticCardRef(diagnostic.originCardId) ?? undefined,
+            },
+            data: {
+              source: "cloud-read",
+              mode: diagnostic.mode,
+              saveStage: "hydration",
+              readbackObserved: true,
+              readbackMatched,
+              result: readbackMatched ? "matched" : "mismatch",
+            },
+          });
+        }
+        routeEstimateReadbackContextRef.current = [];
+      }
       setCurrentTrip(nextTrip);
       if (cloudSnapshot) {
         setTripOptions((current) =>
@@ -1802,7 +2033,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
         );
       }
     }
-  }, [getBasePath, selectedTripId, selectedTripMeta, supabase]);
+  }, [currentTrip, getBasePath, selectedTripId, selectedTripMeta, supabase]);
 
   return {
     userEmail,

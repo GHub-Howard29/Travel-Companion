@@ -50,6 +50,8 @@ try {
               place_id: item.place_id,
               forecast_date: item.forecast_date,
               status: "fresh",
+              diagnostic_target_ref: item.diagnostic_target_ref,
+              provider_group_ref: "2d3e4f50-6a7b-4c8d-9e0f-1a2b3c4d5e6f",
               fetched_at: new Date().toISOString(),
               weather: {
                 weather_code: 0,
@@ -82,10 +84,44 @@ try {
     "an active Debug session must attach an opaque UUID correlation ID to the Edge request",
   );
   assert.equal(result[0].status, "fresh");
+  assert.match(invocation.body.items[0].diagnostic_target_ref, /^[0-9a-f-]{36}$/i, "each target must receive an opaque ref before dispatch");
+  assert.equal(result[0].diagnostic_target_ref, invocation.body.items[0].diagnostic_target_ref, "Edge echo must preserve target correlation");
+  assert.equal(result[0].diagnostic_target_ref_echoed, true, "frontend must verify the Edge target-ref echo instead of masking a missing echo");
+  assert.equal(result[0].provider_group_ref, "2d3e4f50-6a7b-4c8d-9e0f-1a2b3c4d5e6f");
   assert.equal(invocation.body.trip_id, "TRIP-DIAGNOSTICS");
-  assert.equal((await recorder.getRouteDiagnosticsStatus()).active, true);
 
-  console.log("Weather request correlation ID propagation test passed.");
+  const routeService = await vite.ssrLoadModule("/src/services/travelRouteService.ts");
+  const routeInput = {
+    tripId: "TRIP-DIAGNOSTICS",
+    origin: { placeId: "ORIGIN" },
+    destination: { placeId: "DESTINATION" },
+    mode: "drive",
+    tripDepartureDate: "2026-12-03",
+    activeDay: 1,
+  };
+  let preservedRouteError;
+  try {
+    await routeService.getRouteEstimate({
+      functions: {
+        invoke: async () => ({
+          data: null,
+          error: {
+            message: "Function returned error",
+            context: new Response(JSON.stringify({ error: "ROUTE_PROVIDER_UNAVAILABLE" }), { status: 502 }),
+          },
+        }),
+      },
+    }, routeInput, { source: "diagnostics-test" });
+  } catch (error) {
+    preservedRouteError = error;
+  }
+  assert.equal(preservedRouteError?.name, "RouteFunctionInvokeError");
+  assert.equal(preservedRouteError?.httpStatus, 502, "invoke error must preserve the original HTTP status");
+  assert.equal(preservedRouteError?.context?.status, 502, "invoke error must preserve the original Response context");
+  assert.equal(preservedRouteError?.message, "ROUTE_PROVIDER_UNAVAILABLE");
+
+  assert.equal((await recorder.getRouteDiagnosticsStatus()).active, true);
+  console.log("Weather target correlation and Route HTTP context preservation tests passed.");
 } finally {
   await vite?.close();
   if (originalWindow === undefined) delete globalThis.window;

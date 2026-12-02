@@ -111,8 +111,10 @@ import { getWeatherDescription, getWeatherReminders, getWeatherTimezoneLabel, ge
 import { disableWeatherForMatchingTargets } from "../services/itinerarySync";
 import {
   createRouteDiagnosticTraceId,
+  createRouteDiagnosticOperationRef,
   getRouteDiagnosticCardRef,
   getRouteDiagnosticPlaceRef,
+  getRouteDiagnosticEstimateRef,
   getRouteDiagnosticTargetRef,
   getRouteDiagnosticTripRef,
   isRouteDiagnosticsActive,
@@ -159,7 +161,29 @@ interface ItineraryPageProps {
   onSaveTripDetail: (
     trip: TripDetail,
     editBaseDaysData?: Record<string, ItineraryItem[]>,
-    saveOptions?: { mutateLatestTrip?: (latestTrip: TripDetail) => Record<string, ItineraryItem[]> | null },
+    saveOptions?: {
+      mutateLatestTrip?: (latestTrip: TripDetail) => Record<string, ItineraryItem[]> | null;
+      routeEstimateDiagnostic?: {
+        estimateRef: string;
+        correlationId?: string | null;
+        operationRef?: string | null;
+        source: string;
+        originCardId: string;
+        mode: TravelMode;
+        durationSeconds: number;
+        distanceMeters: number;
+      };
+      routeEstimateDiagnostics?: Array<{
+        estimateRef: string;
+        correlationId?: string | null;
+        operationRef?: string | null;
+        source: string;
+        originCardId: string;
+        mode: TravelMode;
+        durationSeconds: number;
+        distanceMeters: number;
+      }>;
+    },
   ) => Promise<{ localSaved: boolean; cloudSynced: boolean }>;
   onWaitForPendingSaves: () => Promise<void>;
   otherInfoFolders: Folder[];
@@ -721,6 +745,7 @@ export const ItineraryPage = ({
   const [isRouteLoading, setIsRouteLoading] = useState(false);
   const routeRequestGenerationRef = useRef(0);
   const activeRouteTraceRef = useRef<string | null>(null);
+  const routeEstimateDiagnosticRefsRef = useRef(new WeakMap<object, { estimateRef: string; correlationId: string }>());
   const [routeError, setRouteError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -875,6 +900,9 @@ export const ItineraryPage = ({
 
   const weatherDaysDataRef = useRef(trip.content.daysData);
   const weatherTripRef = useRef(trip);
+  const weatherEffectGenerationRef = useRef(0);
+  const weatherEffectSnapshotRef = useRef<{ tripId: string; signature: string; online: boolean; permission: boolean; supabase: typeof supabase } | null>(null);
+  const weatherEffectMetaRef = useRef<{ effectRef: string | null; generation: number; tripRef: string | null } | null>(null);
   const onSaveTripDetailRef = useRef(onSaveTripDetail);
   useEffect(() => {
     weatherDaysDataRef.current = trip.content.daysData;
@@ -894,18 +922,38 @@ export const ItineraryPage = ({
     const daysData = weatherDaysDataRef.current;
     const weatherEffectRef = createRouteDiagnosticTraceId();
     const tripDiagnosticRef = getRouteDiagnosticTripRef(trip.id);
+    const previousSnapshot = weatherEffectSnapshotRef.current;
+    const previousGeneration = weatherEffectGenerationRef.current;
+    const generation = previousGeneration + 1;
+    weatherEffectGenerationRef.current = generation;
+    const replacementReason = !previousSnapshot ? "unknown"
+      : previousSnapshot.tripId !== trip.id ? "trip_changed"
+        : previousSnapshot.signature !== weatherTargetSignature ? "target_signature_changed"
+          : previousSnapshot.online !== isOnline ? "online_changed"
+            : previousSnapshot.permission !== hasEditPermission ? "permission_or_logout"
+              : previousSnapshot.supabase !== supabase ? "effect_dependency_changed" : "unknown";
+    weatherEffectSnapshotRef.current = { tripId: trip.id, signature: weatherTargetSignature, online: isOnline, permission: hasEditPermission, supabase };
+    weatherEffectMetaRef.current = { effectRef: weatherEffectRef, generation, tripRef: tripDiagnosticRef };
     const enabledCards = Object.entries(daysData).flatMap(([dayKey, cards]) => {
       const dayNumber = Number(dayKey);
       const forecastDate = getItineraryDayDate(trip.departureDate, dayNumber);
       return forecastDate ? cards.filter((card) => card.showWeather === true && card.id && card.place?.placeId)
         .map((card) => ({ card, forecastDate })) : [];
     });
-    if (isRouteDiagnosticsActive()) recordDiagnosticEvent({
-      domain: "weather",
-      event: "weather_effect_setup",
-      refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined },
-      data: { source: "weather-effect", requestCount: enabledCards.length, hasWeather: enabledCards.length > 0, online: isOnline },
-    });
+    if (isRouteDiagnosticsActive()) {
+      if (previousSnapshot) recordDiagnosticEvent({
+        domain: "weather",
+        event: "weather_effect_generation_replaced",
+        refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined, generation },
+        data: { source: "weather-effect", previousGeneration, nextGeneration: generation, replacementReason },
+      });
+      recordDiagnosticEvent({
+        domain: "weather",
+        event: "weather_effect_setup",
+        refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined, generation },
+        data: { source: "weather-effect", generation, targetCount: enabledCards.length, requestCount: enabledCards.length, hasWeather: enabledCards.length > 0, online: isOnline },
+      });
+    }
     if (!enabledCards.length) {
       setWeatherByCardId({});
       return;
@@ -929,16 +977,34 @@ export const ItineraryPage = ({
         return [card.id!, { ...waiting[card.id!], status: "unavailable" as const, message: "網路離線中，恢復網路後將嘗試自動更新" }];
       }));
       setWeatherByCardId(offlineState);
-      if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "weather", event: "weather_state_write", refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined }, data: { source: "weather-effect", requestStatus: "unavailable", cacheDecision: "skipped", stateCommitted: true, online: false, resultCount: Object.keys(offlineState).length } });
+      if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "weather", event: "weather_state_write", refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined, generation }, data: { source: "weather-effect", requestStatus: "unavailable", cacheDecision: "skipped", stateDispatched: true, stateCommitted: false, online: false, resultCount: Object.keys(offlineState).length } });
       return;
     }
     const initialWeatherState = Object.fromEntries(enabledCards.map(({ card }) => [card.id!, cachedForCurrentDates[card.id!] ?? waiting[card.id!]]));
     setWeatherByCardId(initialWeatherState);
-    if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "weather", event: "weather_state_write", refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined }, data: { source: "weather-effect", requestStatus: "pending", cacheDecision: Object.keys(cachedForCurrentDates).length === enabledCards.length ? "reused_fresh" : "invoke_required", stateCommitted: true, online: true, resultCount: Object.keys(initialWeatherState).length } });
+    if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "weather", event: "weather_state_write", refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined, generation }, data: { source: "weather-effect", requestStatus: "pending", cacheDecision: Object.keys(cachedForCurrentDates).length === enabledCards.length ? "reused_fresh" : "invoke_required", stateDispatched: true, stateCommitted: false, online: true, resultCount: Object.keys(initialWeatherState).length } });
     let cancelled = false;
+    let responsePending = true;
     void requestTripWeather(supabase, trip.id, trip.departureDate, daysData)
       .then(async (results) => {
-        if (cancelled) return;
+        responsePending = false;
+        if (cancelled) {
+          if (isRouteDiagnosticsActive()) for (const result of results) recordDiagnosticEvent({
+            domain: "weather",
+            event: "weather_effect_response_discarded",
+            refs: {
+              effectRef: weatherEffectRef ?? undefined,
+              tripRef: tripDiagnosticRef ?? undefined,
+              generation,
+              cardRef: getRouteDiagnosticCardRef(result.request_id) ?? undefined,
+              placeRef: getRouteDiagnosticPlaceRef(result.place_id) ?? undefined,
+              targetRef: result.diagnostic_requested_target_ref ?? result.diagnostic_target_ref ?? undefined,
+              correlationId: result.trace_id ?? undefined,
+            },
+            data: { source: "weather-effect", responseArrived: true, reason: "stale_generation", cacheWriteSkipped: true, stateWriteSkipped: true },
+          });
+          return;
+        }
         for (const result of results) {
           if (result.diagnostic_code || result.trace_id) {
             console.warn("天氣更新診斷結果。", {
@@ -954,13 +1020,15 @@ export const ItineraryPage = ({
           for (const result of results) {
             const targetCardRef = getRouteDiagnosticCardRef(result.request_id);
             const targetPlaceRef = getRouteDiagnosticPlaceRef(result.place_id);
+            const expectedTarget = enabledCards.find(({ card }) => card.id === result.request_id);
+            const identityMatched = Boolean(expectedTarget && expectedTarget.card.place?.placeId === result.place_id && expectedTarget.forecastDate === result.forecast_date);
             const targetStatus = result.status === "fresh" || result.status === "stale" ? "success" : result.status === "unavailable" ? "unavailable" : result.status === "waiting" ? "pending" : result.status === "ineligible" || result.status === "long_range" ? "skipped" : "unknown";
             recordDiagnosticEvent({
               domain: "weather",
               event: "weather_target_result_received",
-              refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined, cardRef: targetCardRef ?? undefined, placeRef: targetPlaceRef ?? undefined, targetRef: getRouteDiagnosticTargetRef(`${result.request_id}|${result.place_id}|${result.forecast_date}|${result.arrival_time ?? ""}|${result.departure_time ?? result.arrival_time ?? ""}`) ?? undefined, correlationId: result.trace_id && /^[0-9a-f-]{36}$/i.test(result.trace_id) ? result.trace_id : undefined },
+              refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined, generation, cardRef: targetCardRef ?? undefined, placeRef: targetPlaceRef ?? undefined, targetRef: result.diagnostic_requested_target_ref ?? result.diagnostic_target_ref ?? getRouteDiagnosticTargetRef(`${result.request_id}|${result.place_id}|${result.forecast_date}|${result.arrival_time ?? ""}|${result.departure_time ?? result.arrival_time ?? ""}`) ?? undefined, providerGroupRef: result.provider_group_ref ?? undefined, correlationId: result.trace_id && /^[0-9a-f-]{36}$/i.test(result.trace_id) ? result.trace_id : undefined },
               dedupeKey: `weather-target-result:${weatherEffectRef}:${targetCardRef}:${targetPlaceRef}`,
-              data: { source: "weather-effect", requestStatus: targetStatus, forecastType: result.forecast_type ?? (result.arrival_time === result.departure_time ? "interval" : "daily"), cacheDecision: result.status === "fresh" ? "reused_fresh" : result.status === "stale" ? "reused_stale" : result.status === "ineligible" ? "skipped" : "invoke_required", resultPresent: Boolean(result.weather), stateCommitted: true },
+              data: { source: "weather-effect", requestStatus: targetStatus, resultStatus: result.status, forecastType: result.forecast_type ?? (result.arrival_time === result.departure_time ? "interval" : "daily"), cacheDecision: result.status === "fresh" ? "reused_fresh" : result.status === "stale" ? "reused_stale" : result.status === "ineligible" ? "skipped" : "invoke_required", resultPresent: Boolean(result.weather), identityMatched, targetRefEchoed: result.diagnostic_target_ref_echoed ?? false, stateCommitted: false },
             });
           }
         }
@@ -973,6 +1041,7 @@ export const ItineraryPage = ({
           return [[result.request_id, result]];
         }));
         if (targetsToDisable.size === 0) return;
+        const autoDisableOperationRef = createRouteDiagnosticOperationRef();
 
         try {
           await onSaveTripDetailRef.current(weatherTripRef.current, undefined, {
@@ -988,12 +1057,56 @@ export const ItineraryPage = ({
               (departureDate, dayKey) => getItineraryDayDate(departureDate, Number(dayKey)),
             ),
           });
+          if (isRouteDiagnosticsActive()) for (const target of targetsToDisable.values()) recordDiagnosticEvent({
+            domain: "weather",
+            event: "weather_show_weather_auto_disable",
+            refs: {
+              operationRef: autoDisableOperationRef ?? undefined,
+              effectRef: weatherEffectRef ?? undefined,
+              generation,
+              tripRef: tripDiagnosticRef ?? undefined,
+              cardRef: getRouteDiagnosticCardRef(target.request_id) ?? undefined,
+              placeRef: getRouteDiagnosticPlaceRef(target.place_id) ?? undefined,
+              targetRef: target.diagnostic_requested_target_ref ?? target.diagnostic_target_ref ?? undefined,
+            },
+            data: { source: "weather-effect", showWeather: false, reason: "eligibility_auto_disable", result: "success" },
+          });
         } catch (error) {
+          if (isRouteDiagnosticsActive()) for (const target of targetsToDisable.values()) recordDiagnosticEvent({
+            domain: "weather",
+            event: "weather_show_weather_auto_disable",
+            refs: {
+              operationRef: autoDisableOperationRef ?? undefined,
+              effectRef: weatherEffectRef ?? undefined,
+              generation,
+              tripRef: tripDiagnosticRef ?? undefined,
+              cardRef: getRouteDiagnosticCardRef(target.request_id) ?? undefined,
+              placeRef: getRouteDiagnosticPlaceRef(target.place_id) ?? undefined,
+              targetRef: target.diagnostic_requested_target_ref ?? target.diagnostic_target_ref ?? undefined,
+            },
+            data: { source: "weather-effect", showWeather: true, reason: "eligibility_auto_disable", result: "failed" },
+          });
           console.warn("已過期且無可用天氣的卡片未能安全取消顯示；行程資料保持不變。", error);
         }
       })
       .catch(() => {
-        if (cancelled) return;
+        responsePending = false;
+        if (cancelled) {
+          if (isRouteDiagnosticsActive()) for (const { card, forecastDate } of enabledCards) recordDiagnosticEvent({
+            domain: "weather",
+            event: "weather_effect_response_discarded",
+            refs: {
+              effectRef: weatherEffectRef ?? undefined,
+              tripRef: tripDiagnosticRef ?? undefined,
+              generation,
+              cardRef: getRouteDiagnosticCardRef(card.id) ?? undefined,
+              placeRef: getRouteDiagnosticPlaceRef(card.place?.placeId) ?? undefined,
+              targetRef: getRouteDiagnosticTargetRef(`${card.id}|${card.place?.placeId ?? ""}|${forecastDate}|${card.time ?? ""}|${card.departureTime ?? card.time ?? ""}`) ?? undefined,
+            },
+            data: { source: "weather-effect", responseArrived: true, reason: "stale_generation", cacheWriteSkipped: true, stateWriteSkipped: true },
+          });
+          return;
+        }
         setWeatherByCardId(Object.fromEntries(enabledCards.map(({ card }) => [card.id!, {
           ...(cachedForCurrentDates[card.id!] ?? waiting[card.id!]),
           status: cachedForCurrentDates[card.id!]?.weather ? "stale" as const : "unavailable" as const,
@@ -1002,9 +1115,62 @@ export const ItineraryPage = ({
       });
     return () => {
       cancelled = true;
-      if (isRouteDiagnosticsActive()) recordDiagnosticEvent({ domain: "weather", event: "weather_effect_cleanup", refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined }, data: { source: "weather-effect", cancelled: true, reason: "target_signature_changed" } });
+      if (isRouteDiagnosticsActive()) recordDiagnosticEvent({
+        domain: "weather",
+        event: "weather_effect_cleanup",
+        refs: { effectRef: weatherEffectRef ?? undefined, tripRef: tripDiagnosticRef ?? undefined, generation },
+        data: {
+          source: "weather-effect",
+          cancelled: true,
+          reason: "unknown",
+          generation,
+          targetCount: enabledCards.length,
+          pendingTargetCount: responsePending ? enabledCards.length : 0,
+          abortRequested: false,
+        },
+      });
     };
   }, [hasEditPermission, isOnline, supabase, trip.departureDate, trip.id, weatherTargetSignature]);
+
+  useEffect(() => {
+    if (!isRouteDiagnosticsActive()) return;
+    const meta = weatherEffectMetaRef.current;
+    if (!meta) return;
+    for (const [dayKey, cards] of Object.entries(trip.content.daysData)) {
+      const forecastDate = getItineraryDayDate(trip.departureDate, Number(dayKey));
+      if (!forecastDate) continue;
+      for (const card of cards) {
+        if (card.showWeather !== true || !card.id || !card.place?.placeId) continue;
+        const state = weatherByCardId[card.id];
+        const identityMatched = Boolean(state && state.place_id === card.place.placeId && state.forecast_date === forecastDate);
+        recordDiagnosticEvent({
+          domain: "weather",
+          event: "weather_state_committed",
+          refs: {
+            effectRef: meta.effectRef ?? undefined,
+            generation: meta.generation,
+            tripRef: meta.tripRef ?? undefined,
+            cardRef: getRouteDiagnosticCardRef(card.id) ?? undefined,
+            placeRef: getRouteDiagnosticPlaceRef(card.place.placeId) ?? undefined,
+            targetRef: state?.diagnostic_requested_target_ref ?? state?.diagnostic_target_ref ?? getRouteDiagnosticTargetRef(`${card.id}|${card.place.placeId}|${forecastDate}|${card.time ?? ""}|${card.departureTime ?? card.time ?? ""}`) ?? undefined,
+            correlationId: state?.trace_id ?? undefined,
+            providerGroupRef: state?.provider_group_ref ?? undefined,
+          },
+          dedupeKey: `weather-state-commit:${meta.generation}:${card.id}:${forecastDate}`,
+          data: {
+            source: "weather-effect",
+            requestStatus: state?.status === "fresh" || state?.status === "stale" ? "success" : state?.status === "waiting" ? "pending" : state?.status === "unavailable" ? "unavailable" : state ? "skipped" : "missing",
+            resultStatus: state?.status ?? "unknown",
+            resultPresent: Boolean(state?.weather),
+            hasWeather: Boolean(state?.weather),
+            identityMatched,
+            targetRefEchoed: state?.diagnostic_target_ref_echoed ?? false,
+            stateCommitted: true,
+          },
+        });
+      }
+    }
+  }, [trip.content.daysData, trip.departureDate, trip.id, weatherByCardId]);
 
   const currentDayEvents = trip.content.daysData[String(activeDay)] || [];
 
@@ -1792,6 +1958,8 @@ export const ItineraryPage = ({
         copyTimeValidation.departureTime,
       );
       let routeFailures = 0;
+      const routeEstimateDiagnostics: Array<Exclude<ReturnType<typeof createRouteEstimateSaveDiagnostic>, undefined>> = [];
+      const routeEstimateSaveOperationRef = createRouteDiagnosticOperationRef();
       for (const dayNumber of copyTargetDays) {
         const dayKey = String(dayNumber);
         const previousItems = stableDaysData[dayKey] ?? [];
@@ -1811,6 +1979,9 @@ export const ItineraryPage = ({
             nextItems = nextItems.map((item, index) => index === originIndex
               ? { ...item, travelModeToNext: mode, travelToNext: estimate }
               : item);
+            recordRouteEstimateDisposition(estimate, "adopted", "copy-cards-auto-route");
+            const diagnostic = createRouteEstimateSaveDiagnostic(estimate, origin.id, "copy-cards-auto-route", routeEstimateSaveOperationRef);
+            if (diagnostic) routeEstimateDiagnostics.push(diagnostic);
           } catch {
             routeFailures += 1;
           }
@@ -1820,7 +1991,7 @@ export const ItineraryPage = ({
       await onSaveTripDetail({
         ...trip,
         content: { ...trip.content, daysData: nextDaysData },
-      }, stableDaysData);
+      }, stableDaysData, { routeEstimateDiagnostics });
       setAutoRouteError(routeFailures > 0
         ? `行程已複製，但有 ${routeFailures} 段路線自動查詢失敗；可在交通工具頁面重試。`
         : null);
@@ -1919,7 +2090,11 @@ export const ItineraryPage = ({
           );
         },
       );
-      if (requestId !== timeAdjustmentRequestIdRef.current) return;
+      if (requestId !== timeAdjustmentRequestIdRef.current) {
+        for (const segment of result.segments) recordRouteEstimateDisposition(segment.estimate, "ignored", "time-adjustment");
+        return;
+      }
+      for (const segment of result.segments) recordRouteEstimateDisposition(segment.estimate, "adopted", "time-adjustment");
       setTimeAdjustmentResult(result);
       const blocker = result.blocker;
       if (blocker) {
@@ -1995,6 +2170,12 @@ export const ItineraryPage = ({
       const dayKey = String(activeDay);
       const stableActiveDay = stableDaysData[dayKey] ?? [];
       const committedItems = materializeTimeAdjustmentEstimates(timeAdjustmentResult);
+      const routeEstimateSaveOperationRef = createRouteDiagnosticOperationRef();
+      const routeEstimateDiagnostics = committedItems.flatMap((item) => {
+        if (!item.id || !item.travelToNext) return [];
+        const diagnostic = createRouteEstimateSaveDiagnostic(item.travelToNext, item.id, "time-adjustment", routeEstimateSaveOperationRef);
+        return diagnostic ? [diagnostic] : [];
+      });
 
       const saveResult = await onSaveTripDetail({
         ...trip,
@@ -2008,7 +2189,7 @@ export const ItineraryPage = ({
             })),
           },
         },
-      }, stableDaysData);
+      }, stableDaysData, { routeEstimateDiagnostics });
       if (!saveResult.localSaved) {
         throw new Error("本機行程資料未成功保存，預覽仍保留，請重試或取消。");
       }
@@ -2466,6 +2647,20 @@ export const ItineraryPage = ({
       transitDaytimeFallback: result.transitDaytimeFallback,
       transitVehicle: result.transitVehicle,
     };
+    const estimateRef = traceId ? getRouteDiagnosticEstimateRef(traceId) : null;
+    if (estimateRef && traceId && isRouteDiagnosticsActive()) {
+      routeEstimateDiagnosticRefsRef.current.set(estimate, { estimateRef, correlationId: traceId });
+      recordDiagnosticEvent({
+        domain: "route",
+        event: "route_estimate_materialized",
+        refs: {
+          correlationId: traceId,
+          estimateRef,
+          cardRef: getRouteDiagnosticCardRef(origin.id) ?? undefined,
+        },
+        data: { source: source === "unspecified" ? "unknown" : source, mode, resultPresent: true },
+      });
+    }
     recordRouteDiagnosticEvent("travel_estimate_created", {
       source,
       originCardRef: getRouteDiagnosticCardRef(origin.id),
@@ -2474,6 +2669,42 @@ export const ItineraryPage = ({
       resultPresent: true,
     }, { traceId });
     return estimate;
+  };
+
+  const createRouteEstimateSaveDiagnostic = (
+    estimate: SavedTravelEstimate,
+    originCardId: string | undefined,
+    source: string,
+    operationRef: string | null,
+  ) => {
+    if (!originCardId) return undefined;
+    const diagnostic = routeEstimateDiagnosticRefsRef.current.get(estimate);
+    if (!diagnostic) return undefined;
+    return {
+      ...diagnostic,
+      operationRef,
+      source,
+      originCardId,
+      mode: estimate.mode,
+      durationSeconds: estimate.durationSeconds,
+      distanceMeters: estimate.distanceMeters,
+    };
+  };
+
+  const recordRouteEstimateDisposition = (
+    estimate: SavedTravelEstimate,
+    disposition: "adopted" | "ignored",
+    source: string,
+    traceId?: string | null,
+  ) => {
+    const diagnostic = routeEstimateDiagnosticRefsRef.current.get(estimate);
+    if (!diagnostic || !isRouteDiagnosticsActive()) return;
+    recordDiagnosticEvent({
+      domain: "route",
+      event: "route_estimate_response_disposition",
+      refs: { estimateRef: diagnostic.estimateRef, correlationId: traceId ?? diagnostic.correlationId },
+      data: { source: source === "unspecified" ? "unknown" : source, disposition, resultPresent: true },
+    });
   };
 
   const queryTravelMode = async (mode: TravelMode) => {
@@ -2512,6 +2743,7 @@ export const ItineraryPage = ({
         { traceId, source: "travel-panel" },
       );
       if (requestGeneration !== routeRequestGenerationRef.current) {
+        recordRouteEstimateDisposition(estimate, "ignored", "route-panel", traceId);
         recordRouteDiagnosticEvent("route_query_response_ignored", {
           source: "travel-panel",
           reason: "stale_generation_success",
@@ -2522,6 +2754,7 @@ export const ItineraryPage = ({
         return;
       }
       setPreviewEstimate(estimate);
+      recordRouteEstimateDisposition(estimate, "adopted", "route-panel", traceId);
       recordRouteDiagnosticEvent("route_query_succeeded", {
         source: "travel-panel",
         generation: requestGeneration,
@@ -2568,6 +2801,9 @@ export const ItineraryPage = ({
     const origin = activeTravelSegment.origin;
     const destination = activeTravelSegment.destination;
     const traceId = activeRouteTraceRef.current;
+    const saveOperationRef = createRouteDiagnosticOperationRef();
+    const routeEstimateDiagnostic = createRouteEstimateSaveDiagnostic(previewEstimate, origin.id, "manual-save", saveOperationRef);
+    const estimateRef = routeEstimateDiagnostic?.estimateRef;
     recordRouteDiagnosticEvent("travel_estimate_persist_requested", {
       source: "manual-save",
       originCardRef: getRouteDiagnosticCardRef(origin.id),
@@ -2584,20 +2820,32 @@ export const ItineraryPage = ({
           }
         : event,
     );
-    await onSaveTripDetail({
+    const saveResult = await onSaveTripDetail({
       ...trip,
       content: {
         ...trip.content,
         daysData: { ...stableDaysData, [dayKey]: nextEvents },
       },
-    }, stableDaysData);
-    recordRouteDiagnosticEvent("travel_estimate_persist_succeeded", {
-      source: "manual-save",
-      originCardRef: getRouteDiagnosticCardRef(origin.id),
-      destinationCardRef: getRouteDiagnosticCardRef(destination.id),
-      mode: previewEstimate.mode,
-      resultPresent: true,
-    }, { traceId });
+    }, stableDaysData, routeEstimateDiagnostic ? { routeEstimateDiagnostic } : undefined);
+    if (estimateRef && isRouteDiagnosticsActive()) recordRouteEstimateDisposition(previewEstimate, "adopted", "manual-save", traceId);
+    if (saveResult.cloudSynced) {
+      recordRouteDiagnosticEvent("travel_estimate_persist_succeeded", {
+        source: "manual-save",
+        originCardRef: getRouteDiagnosticCardRef(origin.id),
+        destinationCardRef: getRouteDiagnosticCardRef(destination.id),
+        mode: previewEstimate.mode,
+        resultPresent: true,
+      }, { traceId });
+    } else {
+      recordRouteDiagnosticEvent("travel_estimate_persist_failed", {
+        source: "manual-save",
+        originCardRef: getRouteDiagnosticCardRef(origin.id),
+        destinationCardRef: getRouteDiagnosticCardRef(destination.id),
+        mode: previewEstimate.mode,
+        requestStatus: "failed",
+        resultPresent: false,
+      }, { traceId });
+    }
     setActiveTravelSegment(null);
   };
 
@@ -2714,6 +2962,8 @@ export const ItineraryPage = ({
       savedEvents,
       changedIndex,
     );
+    const routeEstimateDiagnostics: Array<Exclude<ReturnType<typeof createRouteEstimateSaveDiagnostic>, undefined>> = [];
+    const routeEstimateSaveOperationRef = createRouteDiagnosticOperationRef();
 
     setIsItemSaving(true);
     setAutoRouteError(null);
@@ -2730,6 +2980,9 @@ export const ItineraryPage = ({
               ? { ...event, travelModeToNext: mode, travelToNext: estimate }
               : event,
           );
+          recordRouteEstimateDisposition(estimate, "adopted", "card-save-auto-route");
+          const diagnostic = createRouteEstimateSaveDiagnostic(estimate, origin.id, "card-save-auto-route", routeEstimateSaveOperationRef);
+          if (diagnostic) routeEstimateDiagnostics.push(diagnostic);
         } catch (error) {
           setAutoRouteError(
             error instanceof Error
@@ -2747,7 +3000,7 @@ export const ItineraryPage = ({
             [dayKey]: savedEvents,
           },
         },
-      }, stableDaysData);
+      }, stableDaysData, { routeEstimateDiagnostics });
       resetForm();
     } catch (error) {
       setItemSaveError(
@@ -2785,6 +3038,8 @@ export const ItineraryPage = ({
       savedEvents,
       index,
     );
+    const routeEstimateDiagnostics: Array<Exclude<ReturnType<typeof createRouteEstimateSaveDiagnostic>, undefined>> = [];
+    const routeEstimateSaveOperationRef = createRouteDiagnosticOperationRef();
 
     setIsItemSaving(true);
     setAutoRouteError(null);
@@ -2807,6 +3062,9 @@ export const ItineraryPage = ({
               ? { ...event, travelModeToNext: mode, travelToNext: estimate }
               : event,
           );
+          recordRouteEstimateDisposition(estimate, "adopted", "card-delete-auto-route");
+          const diagnostic = createRouteEstimateSaveDiagnostic(estimate, origin.id, "card-delete-auto-route", routeEstimateSaveOperationRef);
+          if (diagnostic) routeEstimateDiagnostics.push(diagnostic);
         } catch (error) {
           setAutoRouteError(
             error instanceof Error
@@ -2825,7 +3083,7 @@ export const ItineraryPage = ({
             [dayKey]: savedEvents,
           },
         },
-      }, stableDaysData);
+      }, stableDaysData, { routeEstimateDiagnostics });
       resetForm();
     } finally {
       setIsItemSaving(false);
@@ -3052,7 +3310,21 @@ export const ItineraryPage = ({
             <input
               type="checkbox"
               checked={draft.showWeather === true}
-              onChange={(event) => updateDraft({ showWeather: event.target.checked })}
+              onChange={(event) => {
+                const showWeather = event.target.checked;
+                if (isRouteDiagnosticsActive()) recordDiagnosticEvent({
+                  domain: "weather",
+                  event: "weather_show_weather_changed",
+                  refs: {
+                    operationRef: createRouteDiagnosticOperationRef() ?? undefined,
+                    tripRef: getRouteDiagnosticTripRef(trip.id) ?? undefined,
+                    cardRef: getRouteDiagnosticCardRef(draft.id) ?? undefined,
+                    placeRef: getRouteDiagnosticPlaceRef(draft.place?.placeId) ?? undefined,
+                  },
+                  data: { source: "itinerary-card-render", showWeather, reason: "manual_toggle" },
+                });
+                updateDraft({ showWeather });
+              }}
             />
             顯示天氣
             <span className="text-xs text-slate-400">儲存卡片後才生效</span>
@@ -3661,20 +3933,51 @@ export const ItineraryPage = ({
               ) : (
                 <>
               {event.showWeather === true && (
-                <div className="mb-3 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-xs text-slate-700" aria-live="polite">
+                <div
+                  ref={(node) => {
+                    if (!node || !isRouteDiagnosticsActive() || !event.id || !event.place?.placeId) return;
+                    const storedWeather = weatherByCardId[event.id];
+                    const identityMatched = Boolean(storedWeather && storedWeather.place_id === event.place.placeId && storedWeather.forecast_date === activeDayDate);
+                    const rect = node.getBoundingClientRect();
+                    const style = window.getComputedStyle(node);
+                    const visible = node.isConnected && rect.width > 0 && rect.height > 0 &&
+                      style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0;
+                    const generation = weatherEffectMetaRef.current?.generation ?? 0;
+                    recordDiagnosticEvent({
+                      domain: "weather",
+                      event: "weather_ui_render_committed",
+                      refs: {
+                        generation,
+                        tripRef: getRouteDiagnosticTripRef(trip.id) ?? undefined,
+                        cardRef: getRouteDiagnosticCardRef(event.id) ?? undefined,
+                        placeRef: getRouteDiagnosticPlaceRef(event.place.placeId) ?? undefined,
+                        targetRef: storedWeather?.diagnostic_requested_target_ref ?? storedWeather?.diagnostic_target_ref ?? getRouteDiagnosticTargetRef(`${event.id}|${event.place.placeId}|${activeDayDate}|${event.time ?? ""}|${event.departureTime ?? event.time ?? ""}`) ?? undefined,
+                        correlationId: storedWeather?.trace_id ?? undefined,
+                        providerGroupRef: storedWeather?.provider_group_ref ?? undefined,
+                      },
+                      dedupeKey: `weather-ui-commit:${generation}:${trip.id}:${event.id}:${activeDayDate}`,
+                      data: {
+                        source: "itinerary-card-render",
+                        requestStatus: storedWeather?.status === "fresh" || storedWeather?.status === "stale" ? "success" : storedWeather?.status === "waiting" ? "pending" : storedWeather?.status === "unavailable" ? "unavailable" : storedWeather ? "skipped" : "missing",
+                        resultStatus: storedWeather?.status ?? "unknown",
+                        resultPresent: Boolean(storedWeather?.weather),
+                        hasWeather: Boolean(storedWeather?.weather),
+                        identityMatched,
+                        targetRefEchoed: storedWeather?.diagnostic_target_ref_echoed ?? false,
+                        domConnected: node.isConnected,
+                        visible,
+                      },
+                    });
+                  }}
+                  className="mb-3 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-xs text-slate-700"
+                  aria-live="polite"
+                >
                   {(() => {
                     const storedWeather = weatherByCardId[event.id ?? ""];
                     const weather = storedWeather?.place_id === event.place?.placeId &&
                       storedWeather.forecast_date === activeDayDate ? storedWeather : undefined;
                     const forecast = weather?.weather;
                     const description = getWeatherDescription(forecast?.weather_code);
-                    if (isRouteDiagnosticsActive() && weather) recordDiagnosticEvent({
-                      domain: "weather",
-                      event: "weather_ui_render_consumed",
-                      refs: { cardRef: getRouteDiagnosticCardRef(event.id) ?? undefined, placeRef: getRouteDiagnosticPlaceRef(event.place?.placeId) ?? undefined, tripRef: getRouteDiagnosticTripRef(trip.id) ?? undefined },
-                      dedupeKey: `weather-ui-render:${trip.id}:${event.id}:${activeDayDate}`,
-              data: { source: "weather-effect", requestStatus: weather.status === "fresh" || weather.status === "stale" ? "success" : weather.status === "unavailable" ? "unavailable" : weather.status === "waiting" ? "pending" : weather.status === "ineligible" || weather.status === "long_range" ? "skipped" : "unknown", resultPresent: Boolean(forecast), visible: true, hasWeather: true },
-                    });
                     const reminders = getWeatherReminders(forecast);
                     const isLongRangeForecastWithWeather = Boolean(
                       forecast && weather && isLongRangeForecast(weather.forecast_date, weather.timezone),

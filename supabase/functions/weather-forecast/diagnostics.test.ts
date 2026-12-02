@@ -262,3 +262,150 @@ Deno.test("Open-Meteo HTTP attempts emit correlated dispatch, response and failu
     else Deno.env.set("WEATHER_DIAGNOSTICS_ENABLED", originalDiagnosticsFlag);
   }
 });
+
+Deno.test("Weather per-target diagnostics echo target refs and correlate validation, cache decision and results", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalInfo = console.info;
+  const originalError = console.error;
+  const originalEnv = {
+    url: Deno.env.get("SUPABASE_URL"),
+    anon: Deno.env.get("SUPABASE_ANON_KEY"),
+    service: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
+    diagnostics: Deno.env.get("WEATHER_DIAGNOSTICS_ENABLED"),
+    cron: Deno.env.get("WEATHER_CRON_SECRET"),
+  };
+  const logs: string[] = [];
+  const correlationId = "6d6b3e7a-1f8c-4b5a-9c2d-8e7f6a5b4c3d";
+  const validTargetRef = "f0b37db7-7a26-42f0-a799-3a72b2e4a601";
+  const invalidTargetRef = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+  const trip = {
+    id: "trip-private-id",
+    departure_date: "2026-12-03",
+    content: {
+      daysData: {
+        "1": [{
+          id: "card-private-id",
+          place: { placeId: "place-private-id" },
+          title: "Private test title",
+          showWeather: true,
+        }],
+      },
+    },
+  };
+  const cachedForecast = {
+    fetched_at: new Date().toISOString(),
+    last_refresh_attempt_at: new Date().toISOString(),
+    last_refresh_failed_at: null,
+    timezone: "Asia/Taipei",
+    latitude: 25.03,
+    longitude: 121.56,
+    weather_code: 1,
+    temperature_2m_max: 24,
+    temperature_2m_min: 18,
+    precipitation_probability_max: 10,
+    source_url: "https://open-meteo.com/en/docs",
+  };
+  const restoreEnv = (name: string, value: string | undefined) => {
+    if (value === undefined) Deno.env.delete(name);
+    else Deno.env.set(name, value);
+  };
+  try {
+    console.info = (...args: unknown[]) => logs.push(String(args[0]));
+    console.error = (...args: unknown[]) => logs.push(String(args[0]));
+    Deno.env.set("SUPABASE_URL", "https://weather-diagnostics-test.supabase.co");
+    Deno.env.set("SUPABASE_ANON_KEY", "test-anon-key");
+    Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key");
+    Deno.env.set("WEATHER_DIAGNOSTICS_ENABLED", "true");
+    Deno.env.delete("WEATHER_CRON_SECRET");
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/rest/v1/trips?")) return Response.json(trip);
+      if (url.includes("/rest/v1/weather_daily_forecasts?")) return Response.json(cachedForecast);
+      if (url.includes("/rest/v1/weather_place_coordinates?")) return Response.json({
+        latitude: 25.03,
+        longitude: 121.56,
+        status: "valid",
+        expires_at: new Date(Date.now() + 86400000).toISOString(),
+      });
+      if (url.includes("/rpc/tc_weather_mark_scheduled_refresh")) return Response.json(true);
+      throw new Error("Unexpected request in isolated per-target diagnostics test");
+    };
+    const request = new Request("https://weather-diagnostics-test.supabase.co/functions/v1/weather-forecast", {
+      method: "POST",
+      headers: { authorization: "Bearer test-user", "content-type": "application/json" },
+      body: JSON.stringify({
+        trip_id: trip.id,
+        correlation_id: correlationId,
+        items: [
+          {
+            card_id: "card-private-id",
+            place_id: "place-private-id",
+            day_number: 1,
+            forecast_date: "2026-12-03",
+            arrival_time: "",
+            departure_time: "",
+            diagnostic_target_ref: validTargetRef,
+          },
+          {
+            card_id: "card-private-id",
+            place_id: "place-private-id",
+            day_number: 1,
+            forecast_date: "2026-12-03",
+            arrival_time: "08:00",
+            departure_time: "10:00",
+            diagnostic_target_ref: invalidTargetRef,
+          },
+        ],
+      }),
+    });
+    const response = await handleRequest(request);
+    const payload = await response.json() as { correlation_id?: string; results?: Array<Record<string, unknown>> };
+    if (response.status !== 200 || payload.correlation_id !== correlationId || payload.results?.length !== 2) {
+      throw new Error("per-target diagnostics changed the Weather response contract");
+    }
+    const validResult = payload.results.find((item) => item.diagnostic_target_ref === validTargetRef);
+    const invalidResult = payload.results.find((item) => item.diagnostic_target_ref === invalidTargetRef);
+    if (validResult?.status !== "fresh" || invalidResult?.status !== "unavailable") {
+      throw new Error(`valid and rejected target results were not independently returned: ${JSON.stringify(payload.results)}; logs=${logs.join("|")}`);
+    }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(validResult.provider_group_ref))) {
+      throw new Error("valid target response omitted its opaque provider group ref");
+    }
+    const events = logs.map((entry) => JSON.parse(entry));
+    const validation = events.filter((event) => event.event === "weather_target_validation_result");
+    const decisions = events.filter((event) => event.event === "daily_cache_decision");
+    const emitted = events.filter((event) => event.event === "weather_target_result_emitted");
+    if (validation.length !== 2 || emitted.length !== 2 || decisions.length !== 1) {
+      throw new Error("per-target validation, cache decision or result evidence is incomplete");
+    }
+    const accepted = validation.find((event) => event.diagnostic_target_ref === validTargetRef);
+    const rejected = validation.find((event) => event.diagnostic_target_ref === invalidTargetRef);
+    if (accepted?.validation_result !== "accepted" || rejected?.validation_result !== "rejected") {
+      throw new Error("per-target validation outcomes do not match the request");
+    }
+    if (decisions[0].correlation_id !== correlationId ||
+      decisions[0].diagnostic_target_ref !== validTargetRef ||
+      decisions[0].provider_group_ref !== validResult.provider_group_ref) {
+      throw new Error("cache decision lost target or provider-group correlation");
+    }
+    if (emitted.some((event) => event.correlation_id !== correlationId) ||
+      !emitted.some((event) => event.diagnostic_target_ref === validTargetRef) ||
+      !emitted.some((event) => event.diagnostic_target_ref === invalidTargetRef)) {
+      throw new Error("Edge response result events did not retain per-target correlation");
+    }
+    const serializedLogs = logs.join("\n");
+    if (serializedLogs.includes("card-private-id") || serializedLogs.includes("place-private-id") ||
+      serializedLogs.includes("Private test title")) {
+      throw new Error("per-target diagnostics leaked card, place or title data");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.info = originalInfo;
+    console.error = originalError;
+    restoreEnv("SUPABASE_URL", originalEnv.url);
+    restoreEnv("SUPABASE_ANON_KEY", originalEnv.anon);
+    restoreEnv("SUPABASE_SERVICE_ROLE_KEY", originalEnv.service);
+    restoreEnv("WEATHER_DIAGNOSTICS_ENABLED", originalEnv.diagnostics);
+    restoreEnv("WEATHER_CRON_SECRET", originalEnv.cron);
+  }
+});

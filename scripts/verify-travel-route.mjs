@@ -112,7 +112,13 @@ assert.match(reservationMigration, /grant execute on function public\.tc_store_r
 assert.match(diagnosticsSource, /signal: AbortSignal\.timeout\(20_000\)/);
 assert.match(functionSource, /const reservationTtlSeconds = 90/);
 assert.match(diagnosticsSource, /fetch\("https:\/\/routes\.googleapis\.com\/directions\/v2:computeRoutes", \{[\s\S]*?AbortSignal\.timeout\(20_000\)/);
-assert.match(functionSource, /recordRouteRequestReceived\(body, diagnosticCorrelationId\)/);
+assert.match(functionSource, /recordRouteRequestReceived\(body, diagnosticCorrelationId, diagnosticEdgeRequestId\)/);
+assert.match(functionSource, /diagnosticEdgeRequestId = diagnosticCorrelationId \? createRouteDiagnosticEdgeRequestId\(\) : null/);
+assert.match(diagnosticsSource, /createRouteDiagnosticEdgeRequestId = \(\): string \| null =>/);
+assert.match(functionSource, /recordRouteDiagnosticStage\(diagnosticCorrelationId, diagnosticEdgeRequestId, "cache_lookup"/);
+assert.match(functionSource, /recordRouteDiagnosticStage\(diagnosticCorrelationId, diagnosticEdgeRequestId, "reservation_claim"/);
+assert.match(functionSource, /recordRouteDiagnosticStage\(diagnosticCorrelationId, diagnosticEdgeRequestId, "query_slot"/);
+assert.match(diagnosticsSource, /const resultKind = route \? "route_found"/);
 assert.match(diagnosticsSource, /providerAttemptId = diagnostic \? crypto\.randomUUID\(\) : null/);
 assert.match(reservationMigration, /cache_key text primary key/);
 assert.match(reservationMigration, /on conflict \(cache_key\) do update[\s\S]*?where reservation\.expires_at <= now\(\)/i);

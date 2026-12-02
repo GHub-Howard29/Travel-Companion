@@ -1,11 +1,12 @@
 {
-  "version": "3.11.16",
+  "version": "3.11.17",
   "minimumSupportedVersion": "3.9.27",
   "releaseDate": "2026-12-02",
   "releaseNotes": [
     "此為 DEBUG 版本。",
-    "修正 Weather Edge 診斷 Session gating：只有有效前端 correlation 且環境旗標開啟時，才產生額外成功／快取／Provider 診斷紀錄。",
-    "Cron／排程不再因後端 fallback UUID 取得診斷資格；保留既有錯誤追蹤與 Weather 業務流程。"
+    "補齊 Weather 逐 target 診斷：追蹤 target correlation、Edge result、cache、Effect lifecycle、React State／DOM visibility 與 showWeather 保存來源。",
+    "補齊 Route／Map 診斷：追蹤 Edge request、Cache／Reservation／Provider stages、估算採用狀態及 Save／Cloud reload correlation。",
+    "診斷只觀測既有流程，不新增 DB／RPC／Provider request，不改變 Weather／Route 業務行為。W-01／M-01 根因調查仍待真實 Session 與正式 Edge logs 驗證。"
   ],
   "forceUpdate": false
 }
