@@ -1,9 +1,9 @@
 # W-01 Weather 診斷補強設計
 
-- **文件狀態：** 部分 Accepted（2026-12-01）：DIAG-01 已核准的共用格式、隱私、Recorder 完整性及既有診斷相容邊界適用於本文件；Weather 專屬診斷設計仍須依其明列範圍實作前另行核准。**本文件核准不代表 W-01 根因調查 PASS，也不授權實作或部署。**
+- **文件狀態：** DIAG-01 共用格式／隱私／Recorder 契約部分 Accepted（2026-12-01）；W-01 主要 Weather 診斷補強已依 2026-12-02 明確授權實作並隨 V3.11.17 部署。§18 為後續 Proposed refinement，尚未核准實作。**診斷設計或補強完成均不代表 W-01 根因調查 PASS。**
 - **設計目的：** 建立可由使用者卡片新增／修改起始，逐 target 追蹤至 Weather 資料進入 React State、完成 DOM render 並符合顯示條件的診斷鏈。
 - **起始盤點基準：** Travel-Companion V3.11.14 Weather 前端／Edge；後續依 V3.11.16 實際程式與 DEBUG 匯出更新缺口。涵蓋 LocalStorage／DB cache、Open-Meteo Provider、Trip 保存／rebase、Trip 切換與 PWA reload／restart。
-- **實作狀態：** 部分實作。V3.11.16 已有共用 Recorder／Session、Weather Effect／result／render 的初步事件及 Weather Edge Session gating；但 DIAG-01／本文件 §5–§8 的 Weather target end-to-end correlation、逐 target Edge result、Effect disposition、State／DOM proof 與 showWeather provenance 尚未完整落實。本文件只定義剩餘設計，不授權新增修改程式、測試、資料庫、RPC、Secrets、Edge Function、部署或 Git。
+- **實作狀態：** 主要 Weather instrumentation 已依核准範圍完成並隨 V3.11.17 部署；2026-12-02 Android PWA Session 已驗證 target→Edge→Cache→State／UI 首輪鏈路。實際 Session 仍揭露 generation integer 被 sanitizer 拒絕、toggle/save/target operationRef 無法連續關聯、stored_card_mismatch 缺少細分原因，以及 Trip A→B→A／PWA restart 尚未驗證等缺口；詳見 §18 與 W-01 階段紀錄。診斷補強完成不代表 W-01 根因調查 PASS，也不自動授權後續程式變更或部署。
 - **既有診斷承載：** 優先沿用 `src/utils/temporaryRouteDiagnostics.ts` 的 Route Diagnostics Session／IndexedDB／JSON export，以及 Edge Function 現有結構化 log；不新增資料庫、RPC、遠端記錄服務或第二套診斷儲存。
 
 ---
@@ -649,6 +649,46 @@ React cleanup callback 本身不一定知道是 dependency change 還是 unmount
 - 已新增 Weather Edge per-target integration test：涵蓋 accepted／rejected target、targetRef echo、providerGroupRef、cache decision、result event correlation 與敏感資料不外洩。
 - 已新增前端 request test：驗證 targetRef 在送出前建立、Edge echo 被明確比對，並涵蓋 Route invoke error 的 HTTP Response context 保留。
 - 已通過 deno check（weather-forecast／travel-route）、相關 Deno diagnostics tests、Recorder／Weather request tests、Weather／Route static verification、TypeScript、lint、production build 及 docs links；完整命令與結果記於 W-01 階段紀錄。
-- React commit／DOM visibility、showWeather merge／readback 的事件契約已實作，但尚未以真實使用者操作完成端到端 Session 驗證；Edge logs 的正式環境可查詢完整度／retention 仍待實際核對。
-- **W-01 根因調查仍 BLOCKED**：本次只補齊本機診斷程式及測試，沒有取得新使用者 Session／正式 Edge log 證據；不得宣告 Weather 問題根因已確認或開始 W-02。
-- 本次未新增 DB／RPC／Provider fetch、未改變 Weather 業務行為，未修改 DB／Secrets／Cron。診斷 Edge 已隨 V3.11.17 部署；W-01 根因調查仍待新 Session 證據。
+- React State／DOM visibility 已在 2026-12-02 Android PWA Session 對六個 unique target 完成首輪端到端驗證；但本 Session 沒有 Trip switch／remount／PWA restart，showWeather merge／readback event 也未出現，不能視為 rebase／lifecycle 驗收完成。Edge logs 的正式環境 retention／sampling／查詢完整度仍待實際核對。
+- **W-01 根因調查仍 BLOCKED**：本 Session 證明兩個 stored_card_mismatch 經 retry 後成功，且六張卡最終 visible；它沒有重現持續至 Trip-return 才恢復的原始症狀。需完成 §18 的診斷精度補強評估及 R1 Trip A→B→A 實機驗收，才可判斷是否找到完整根因；不得開始 W-02。
+- 本輪未新增 DB／RPC／Provider fetch、未改變 Weather 業務行為，未修改 DB／Secrets／Cron。主要診斷補強已隨 V3.11.17 部署；§18 後續 refinement 尚未核准實作。
+
+## 18. 2026-12-02 V3.11.17 Session 後的 W-01 診斷缺口再評估（Proposed）
+
+本節是依 V3.11.17 Android PWA Session 與目前 develop 程式碼核對後的診斷精度建議，不改寫 DIAG-01 已 Accepted 的共用契約，也不代表已授權實作。
+
+### 18.1 本次 Session 已證明可用的鏈路
+
+- 六個 unique targetRef 可跨前端／Edge result 對齊；providerGroupRef 能隨成功結果回到前端。
+- LocalStorage write／fresh reuse、per-target State commit、DOM connected／computed visibility 已有實際事件證據。
+- 兩個 stored_card_mismatch target 經一次 retry 後成功；六張卡最後均 fresh 且 visible。
+- 五次 Effect cleanup 均 pendingTargetCount=0，沒有 response_discarded；本 Session 不支持 cleanup 丟棄 response 是本次失敗原因。
+
+### 18.2 缺口調整優先級
+
+| 優先級 | 缺口 | 建議調整 | 預期效益 |
+|---|---|---|---|
+| P0 | generation number 被 UUID-only refs sanitizer 拒絕 | 依 DIAG-01 將 generation 分離為 bounded integer 驗證；加 persistence/export regression | 恢復 Effect／State／UI 世代關聯，避免 rejectedFieldCount 持續污染 |
+| P0 | toggle operationRef 未延續到 Save／target；新卡 toggle 時 cardRef 可能不存在 | 一次 create/edit 共用 parent operationRef；Save 完成後帶上最終 cardRef／tripRef，傳至 target_created | 直接串起使用者設定、Save RPC、雲端保存與 Weather target |
+| P0 | stored_card_mismatch 折疊多種候選失敗原因 | 從同一次已讀取的 Trip snapshot 增加安全 validation subreason enum；不新增 DB read、不改驗證結果 | 分清 card_missing、show_weather_false、place/date mismatch 等原因 |
+| P1 | target_created／UI render 缺 effectRef／generation | 傳遞既有 Effect context 至 target 建立、dispatch 與 UI render | 精確定位哪個 generation 建立 target、哪個 generation 完成 render |
+| P1 | 同 correlationId 的首次 POST／retry 缺 per-POST 關聯 | 沿用 DIAG-01 edgeRequestId per POST，讓 Edge response／structured log 可回傳或關聯該 ID | 不再只靠 timestamp 配對 retry |
+| P1 | showWeather merge／readback 只記部分結果 | 補既有流程已取得的 base/local/cloud boolean、chosenSource／conflict、expected／actual、version、operationRef；不新增 readback query | 定位欄位在 Pending／rebase／Cloud readback 哪個階段改變 |
+| P2 | auto-disable 未保存 localSaved／cloudSynced | 直接記錄既有 onSaveTripDetail 回傳的 local／cloud outcome | 避免把 Promise resolve 誤判為完整雲端同步，不新增 readback |
+| P2 | DOM visible 不代表位於 viewport | 若實際症狀仍涉及畫面位置，再加一次性 IntersectionObserver；非首輪必要 | 區分 DOM 已 render 但不在視窗與 render failure |
+
+### 18.3 最小重現與判定
+
+- **R1 原始症狀：** 單張新卡保存後靜置 5 秒；若仍未顯示，只做一次 Trip A→B→A，找出首次 cache restore、State commit、render 或 Edge request 的變化。
+- **R2 Effect signature：** 另一 Session 先新增一張卡並確認 Weather 狀態，再新增第二張；只觀察 target signature 改變是否使第一張卡重新 cache reuse／State commit／render。不得與 R1 Trip switch 混合。
+- 每張卡以第一個未通過階段定因：target eligibility → Edge validation → response mapping → LocalStorage → React State → DOM render。Edge accepted 不代表 UI success；DOM visible 不代表 Trip reload／restart continuity 已通過。
+
+### 18.4 驗收界線
+
+1. generation 以 integer 保存且不增加 rejectedFieldCount；effectRef／generation／targetRef 能串起 target 建立至 UI render。
+2. 一個 operationRef 串起 manual toggle、卡片保存結果及 target；Save／target 有可核對的 tripRef、cardRef。
+3. Edge 能區分 stored_card_mismatch 的安全子原因，不改既有驗證結果。
+4. 同一 Session 可還原 Trip A→B→A 的 cleanup、new mount、cache restore、request 與 render；需要 restart 時再驗證同 sessionId／new bootRef。
+5. 不新增 DB／RPC／query／Provider fetch／成功後 readback，不改 Weather eligibility、cache、retry、showWeather 業務行為或 UI。
+
+**狀態：** §18 為 Proposed diagnostic refinement，需依使用者明確授權才可進行程式／測試變更。W-01 根因調查仍 BLOCKED；不得開始 W-02。

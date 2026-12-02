@@ -145,3 +145,54 @@
 - 已新增 Weather Edge per-target integration test 與前端 targetRef echo 驗證；已通過 Weather／Route diagnostics tests、TypeScript、lint、production build 及 docs links。
 - 正式 Edge log coverage／retention、React UI 真實使用者 Session、showWeather 實際 rebase／readback 仍待真實操作證據；W-01 根因調查仍 BLOCKED，不得開始 W-02。
 - 未新增 DB／RPC／Provider fetch，未改變 Weather 業務行為，未部署／修改 Secrets／Cron，未 commit／push。
+
+### 2026-12-02 V3.11.17 Android PWA Session 端到端證據
+
+- **來源與完整性：** `travel-companion-route-debug-2026-12-02T12-57-26-658Z.json`；Session `2452f067-f811-45ab-be4f-f8d489ea33c4`；appVersion `3.11.17`；gitCommit `d46f1367e08ca21cedc3160877af17515e699636`；Android／Chrome／standalone PWA；12:57:26.658–12:59:45.503 UTC；371 events 全數 persisted，writeFailed=0、dropped=0、truncated=false、queueDrained=true；`rejectedFieldCount=764`，`integrityStatus=incomplete`。
+- **Weather 前端鏈：** 本 Session 記錄六次 manual toggle，後續建立六個 unique target；但 toggle 匯出事件缺 cardRef，不能逐筆直接配對。Effect generation 2–7 的 targetCount 由 1 增至 6；因新 target signature 改變而重建 Effect。21 筆 target result 最終均為 fresh；LocalStorage 有 cache reuse／miss／write 記錄。六張卡最後一筆 `weather_ui_render_committed` 均為 `requestStatus=success`、`resultStatus=fresh`、`resultPresent=true`、`hasWeather=true`、`identityMatched=true`、`targetRefEchoed=true`、`domConnected=true`、`visible=true`。本 Session 最終 UI 顯示成功，不是六張卡都失敗。
+- **正式 Edge 證據：** 同窗 Supabase `travel-companion-db` 的 `function_edge_logs` 有 8 筆 `weather-forecast` POST，全部 HTTP 200，Edge Function v21；`function_logs` 依六個 correlationId 對到六個 unique target。四個 target 首次驗證 accepted；另兩個 target 首次被拒絕：
+  - `08d28fa1-324f-45b6-8ae8-0dc9e47e9565`／target `c87fe3a4-9933-469e-aa9d-053fce10c4e5`：12:58:28.437 `validation_result=rejected`、`validation_reason=stored_card_mismatch`，Edge 回傳 unavailable／resultPresent=false；重試於 12:58:29.648 accepted，後續 daily forecast HTTP 200、result fresh。
+  - `cfac3b88-1cc1-42b9-b00b-354205af71b5`／target `21fc9eca-4f3f-442d-a690-54b7dc90c2f4`：12:59:34.515 首次同樣 rejected／stored_card_mismatch；重試於 12:59:35.760 accepted，後續 interval hourly HTTP 200、result fresh。
+- **根因判讀：** Edge `getStoredCandidate()` 會重新讀取雲端 Trip，要求 stored candidate 的 cardId、showWeather、placeId、forecastDate 及時間 snapshot 與 request 相符；`stored_card_mismatch` 表示當時雲端資料找不到符合條件的候選卡片，不足以單獨判定是卡片尚未存在，還是欄位／時間尚未同步。前端只對 `waiting` 或 `WEATHER_CARD_NOT_FOUND` 等待 1,000 ms 後重試。兩次首次拒絕後，Session 內的 Trip Editor Save RPC 分別在 12:58:28.888、12:59:34.986 回報成功，接著相同 target 的重試才被 Edge 接受；時間順序強烈支持「本機 Weather Effect 先於雲端 Trip 保存完成」的競態，但 Weather targetRef 與 Save operationRef 尚無直接關聯欄位，故不能把該 Save RPC 精確歸屬至該 target。
+- **不是 Provider 故障：** 兩次首次拒絕都發生在 Edge target validation，未進入 forecast Provider；重試後才執行 daily／interval Provider 並取得 HTTP 200。這是 cloud stored-candidate validation race，非 Open-Meteo HTTP failure。其餘四個 target 首次驗證即 accepted。
+- **其他診斷限制：** 六筆 `weather_show_weather_changed` 匯出事件沒有 cardRef，雖然目前程式會嘗試從 draft.id 產生 cardRef；後續 `weather_target_created` 才有 cardRef，故 manual toggle operationRef 不能直接逐卡連到 target。五次 Effect cleanup 的 `cancelled=true` 同時 `abortRequested=false`、`pendingTargetCount=0`，沒有 `weather_effect_response_discarded` 事件；不能把 cleanup 欄位直接解讀為 Edge request 實際被 abort。`rejectedFieldCount=764` 是全 Session 計數，不可全歸因於 Weather；本次 W-01 程式核對另確認至少 101 個 Weather generation 欄位因 UUID-only sanitizer 被拒絕，其他 rejected fields 不在本次 W-01 範圍內拆解。
+- **範圍判定：** 本 Session 已確認「新卡 Weather Effect 先觸發、Edge 雲端候選驗證暫時不符、1 秒 retry 後成功」這一條因果鏈；但沒有 Trip switch／返回原 Trip／完整 PWA 重啟事件，不能把它當成原始 Trip-return 顯示異常的完整根因。W-01 維持 BLOCKED，不開始 W-02；此 Session 不需要等待其他工作線才可作為 W-01 證據。
+### 2026-12-02 V3.11.17 Session 完整評估與根因加速方案（W-01 專用）
+
+#### A. 本次紀錄的證據覆蓋
+- 共 371 events，其中 Weather 219；writeFailed=0、dropped=0、truncated=false、queueDrained=true，但 rejectedFieldCount=764，故 integrityStatus=incomplete。事件保存完整不代表欄位完整。
+- 本 Session 有六次 manual toggle，另有六個 unique target／card；因 toggle event 缺 cardRef，無法證明六筆 toggle 與六個 target 一對一配對。六次 Effect setup 的 targetCount 依序為 1–6（generation 2–7）；共 21 筆 target_created／target_result_received，代表六個 unique target 隨後續 Effect generation 重複處理，不是 21 張卡。
+- Cache 記錄 15 次 fresh reuse、8 次 cache_missing；21 筆 LocalStorage write 全 success 且 hasWeather=true。21 筆 target result 最終均 fresh、identityMatched=true、targetRefEchoed=true。33 筆 State commit 包含 6 missing、6 waiting、21 fresh；24 筆 UI render 包含 6 missing、6 waiting、12 fresh。六個 unique target 最後一次 UI render 全部 resultPresent=true、domConnected=true、visible=true。
+- Edge 共 8 次 POST（六次首次請求、兩次 retry），皆 HTTP 200。四個 target 首次 accepted；另兩個首次 stored_card_mismatch，retry 後 accepted。前端 target_result_received 只記最終結果，首次拒絕的逐 target 細節來自同窗 Edge logs。
+- 五次 Effect cleanup 均 pendingTargetCount=0、abortRequested=false，沒有 response_discarded。這不支持本 Session 曾因 cleanup 丟棄 in-flight response；cleanup.cancelled 不等於網路 request abort。
+- 本 Session 沒有 Trip A→B→A、page reload、PWA restart 或第二個 bootRef。第一筆可見 Effect setup 已是 generation 2（previousGeneration=1），generation 1 baseline 不在本 Session 證據內。
+
+#### B. 根因證據分級
+**強烈支持的暫時性競態：** 前端本機卡片／Trip state 更新後，Weather Effect 可在 Cloud Save RPC 完成前啟動；Edge 重新讀取雲端 Trip 並驗證候選卡片。兩個 target 首次 stored_card_mismatch，約一秒後 retry 成功；同窗 Save RPC 成功時間落在首次拒絕與 retry 接受之間：
+- target c87fe3a4：Edge reject 12:58:28.437；Save RPC 開始 12:58:28.781、成功 12:58:28.888；retry accepted 12:58:29.648。
+- target 21fc9eca：Edge reject 12:59:34.515；Save RPC 開始 12:59:34.858、成功 12:59:34.986；retry accepted 12:59:35.760。
+這是「本機先啟動 Weather、雲端候選資料稍後才符合」的強烈證據；但 Save RPC 沒有 tripRef／cardRef，Weather toggle 的 operationRef 也沒有傳到 Save，因此目前仍是時間對照，不是直接 operation join。
+
+**本 Session 可排除／未觀察到：** Provider HTTP failure、LocalStorage write failure、最終 React State／DOM render failure；亦未觀察到 in-flight response 被 cleanup 丟棄、ineligible／long_range 或 auto-disable。
+
+**尚未確認原始問題根因：** 本 Session 兩次首次拒絕均在一次 retry 後自行恢復，最終六張卡不需切換 Trip 即全部顯示。因此它證明了短暫雲端保存競態存在，但不能單獨解釋原始「持續未顯示、切換其他 Trip 再返回才恢復」現象。仍需區分 retry 時雲端尚未完成、response／State 未採用，或 Trip remount 後 LocalStorage／Effect 重新載入。
+
+#### C. 實際程式核對後的診斷缺口
+1. **generation sanitizer 缺陷：** DIAG-01 定義 generation 為 integer，但 `buildV2Event()` 對 `refs` 內所有值一律執行 `isUuidV4()`。本 Session 至少 101 個 Weather generation 欄位被拒絕：generation_replaced 6、effect_setup 6、cleanup 5、target_result_received 21、state_write 6、state_committed 33、UI render 24。JSON 因此沒有任何 top-level generation；UI render 也未帶 effectRef，無法精確歸屬 Effect 世代。應對 generation 作 bounded integer 驗證，opaque refs 才作 UUID 驗證，並加 persistence/export regression。
+2. **操作關聯中斷：** 六筆 `weather_show_weather_changed` 有 operationRef 但沒有 cardRef；新卡 draft.id 可能尚未存在。該 operationRef 沒有傳入 saveItem／Save RPC／target_created。四筆 Save RPC 有 operationRef／rpcOperationId，但沒有 tripRef／cardRef。應在一次卡片 create/edit 開始時建立 parent operationRef，沿 checkbox → save start/completed → cardRef → target_created 傳遞。
+3. **Effect／target／render 關聯不完整：** target_created／target_dispatched 沒有 effectRef／generation；UI render 有 targetRef 但沒有 effectRef，generation 又被 sanitizer 拒絕。應將既有 Effect context 傳到這些事件，不新增 request 或儲存通道。
+4. **Edge stored_card_mismatch 過度籠統：** `getStoredCandidate()` 將 day missing、card missing、showWeather=false、place missing／mismatch、forecast date mismatch 等條件折疊為 null。應從同一次已讀取的 Trip snapshot 回傳安全 enum（如 day_missing、card_missing、show_weather_false、place_missing、place_mismatch、forecast_date_mismatch、invalid_card_data）；time_snapshot_mismatch 保持獨立。不新增 DB read、不改驗證結果。
+5. **showWeather provenance 不足：** manual toggle 只記新值，沒有 previousEnabled；merge event 未記完整 base/local/cloud boolean、chosenSource／conflict／operationRef；readback event 未記 expected value／version／operationRef。應只補既有流程已取得的布林與版本，不新增 readback query。auto-disable 目前 await 的既有 onSaveTripDetail 回傳值含 localSaved／cloudSynced，但事件未保存這兩個結果；應直接記錄既有回傳值，不新增 readback。
+6. **每次 POST／retry 的關聯仍靠時間：** 同一 retry family 沿用 correlationId，retryAttempt 只在前端 event 中區分，JSON 沒有 per-POST edgeRequestId。應依 DIAG-01 將每次 POST 的 edgeRequestId 對齊 Edge execution，並讓前端 response event 取得該 ID。
+7. **Trip／PWA lifecycle 缺實機證據：** 本 Session 沒有 Trip switch、remount、cache restore、pageshow／new boot；下一次須明確觀測 A→B→A。若需驗證 PWA restart，再確認同 sessionId、new bootRef 的延續，不依賴 pagehide 一定發生。
+
+#### D. 根因判斷加速順序
+1. 先修 generation integer sanitizer，避免下一份 Session 再丟失 Effect 世代欄位。
+2. 補 parent operationRef continuity、cardRef／tripRef，以及 Edge stored_card_mismatch 安全 subreason。這能直接區分卡片尚未存在，或 showWeather／place／date 尚未同步。
+3. 補 effectRef／generation 至 target 建立與 UI render，並確認 per-POST edgeRequestId 可跨前端／Edge 對齊。
+4. 做兩個隔離重現，不再一次新增六張卡混合多個操作：
+   - **R1 原始症狀：** Session 啟動後只新增一張 showWeather=true 卡並保存；不做其他編輯，觀察 5 秒；若仍未顯示，再只做一次 Trip A→B→A，找出首次 cache restore、State commit、render 或 Edge request 的變化。
+   - **R2 Effect signature 假設：** 另一個 Session 先新增一張卡並確認 Weather 狀態，再新增第二張卡；只觀察第二次 target signature 改變是否使第一張卡重新 cache reuse／State commit／render。不得與 R1 Trip switch 混合。
+5. 以每張卡第一個未通過階段定因：未建 target＝showWeather／target eligibility；Edge rejected＝stored snapshot／保存競態；Edge accepted 但無前端 mapping＝response／generation；mapping 成功但無 cache write＝LocalStorage；cache 成功但無 State commit＝React state；State 成功但無 UI render＝selector／identity／DOM；只有 Trip remount 後恢復＝比較 cache restore 與新 Effect request 的第一個差異。
+
+**W-01 判定：** 本 Session 將新卡保存競態從推測提升為兩次重現的強證據；也確認本 Session 最終 UI 正常，不能冒充原始 Trip-return 問題已重現。generation sanitizer、operation continuity、stored-card mismatch subreason 與 Trip A→B→A 實機證據是下一輪最高價值補強。W-01 仍 BLOCKED，不開始 W-02。以上僅為 W-01 評估與文件紀錄，未修改程式／測試／Edge／DB／Secrets，未部署、commit 或 push。
