@@ -490,7 +490,9 @@ Session／Export 必須分開記錄：
 - 無有效前端 correlation 時，response 不會回傳後端 fallback ID；既有錯誤追蹤仍保留 invocation-local ID，錯誤記錄與平台 invocation logs 不因本次 gating 停用。
 - 未增加 DB／RPC／Provider 呼叫，未修改業務 cache、retry、eligibility 或 route gating。已增加 handler／Cron regression test，更新診斷靜態契約與 Edge 測試執行參數。
 - 本機驗證：Weather Edge diagnostics 2/2、既有 Edge diagnostics 1/1、Open-Meteo hourly 5/5、target selection 7/7、target promise cache 3/3、timezone UTC 5/5；前端 correlation propagation、diagnostic recorder、timezone eligibility、Weather diagnostics static contract 均通過。Lint、Deno check、兩份 TypeScript noEmit check 與完整 `npm run build` 均通過。
-- 本次只完成程式與本機自動化驗證；未部署 Edge Function、未變更正式 Secrets／DB，亦未 commit/push。
+- V3.11.16 DEBUG 已正式部署：source commit/tag 為 `9e007db1485a0f6408a5fdc9cfacdde0f4aac6e1`／`v3.11.16`；Supabase `weather-forecast` ACTIVE v20（原 v19），GitHub Pages artifact 為 `378384638b6d557322fb6f4cd2d4e79f5de2b92a`。公開 metadata、首頁及主要 JS／CSS／App chunk hash 與本機 dist 相符；manifest／Service Worker HTTP 200，manifest start_url／scope／icons 契約一致；Weather CORS OPTIONS 200、未授權 POST 401。
+- 本次部署沒有新增 migration、DB query／RPC／Provider request、正式 DB 資料修改、Secret 或 Cron 變更；`travel-route` 維持 ACTIVE v23，未重部署。正式 migration ledger local／remote 59 筆一致。
+- 尚未使用有效登入 Session 觸發真實 Weather card request 並讀取自訂診斷 logs；Android PWA Service Worker 接管、重啟後 Session 連續性與 Super Admin 匯出入口仍待端到端實機驗收。
 
 **環境旗標暫行意義（Proposed）：** `WEATHER_DIAGNOSTICS_ENABLED` 只表示允許 Weather Edge 診斷事件記錄，不代表診斷 Session 已啟動。前端有效 Session／correlation 是實際個別 request 的必要條件。旗標維持 true 或暫時設為 false 是環境運維決策；程式修正前若要保證不新增這批額外 Weather logs，false 可暫時關閉 `diagnosticOnly` 類事件，但不影響既有錯誤日誌。此文件紀錄不自行變更正式 Secret。
 
