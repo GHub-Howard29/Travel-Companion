@@ -1,4 +1,4 @@
-import { createClient } from "npm:@supabase/supabase-js@2.108.2";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.108.2";
 import {
   isPlace,
   isRecord,
@@ -13,11 +13,16 @@ import {
   sortCommonsSearchPagesByRank,
   type CommonsBatchCandidate,
 } from "./commonsCandidateBatch.ts";
+import {
+  getRouteDiagnosticCorrelationId,
+  recordRouteRequestReceived,
+  requestRoute,
+} from "./diagnostics.ts";
+
+type TravelRouteSupabaseClient = SupabaseClient;
 
 const GOOGLE_PLACES_AUTOCOMPLETE_URL =
   "https://places.googleapis.com/v1/places:autocomplete";
-const GOOGLE_COMPUTE_ROUTES_URL =
-  "https://routes.googleapis.com/directions/v2:computeRoutes";
 const GOOGLE_PLACE_DETAILS_URL = "https://places.googleapis.com/v1/places";
 const COMMONS_API_URL = "https://commons.wikimedia.org/w/api.php";
 const ROUTE_DAILY_LIMIT = 100;
@@ -76,7 +81,7 @@ const isStoredCommonsCandidate = (value: unknown): value is CommonsBatchCandidat
   isRecord(value) && typeof value.fileTitle === "string" && value.fileTitle.startsWith("File:");
 
 const createCommonsBatchSession = async <TCandidate extends CommonsBatchCandidate>(
-  admin: ReturnType<typeof createClient>,
+  admin: TravelRouteSupabaseClient,
   input: {
     userId: string;
     tripId: string;
@@ -106,7 +111,7 @@ const createCommonsBatchSession = async <TCandidate extends CommonsBatchCandidat
 };
 
 const consumeCommonsBatchSession = async <TCandidate extends CommonsBatchCandidate>(
-  admin: ReturnType<typeof createClient>,
+  admin: TravelRouteSupabaseClient,
   input: {
     token: string;
     userId: string;
@@ -346,7 +351,7 @@ const decodeTranslationText = (value: string): string =>
     .trim();
 
 const cacheCategoryChineseLabels = async (
-  admin: ReturnType<typeof createClient>,
+  admin: TravelRouteSupabaseClient,
   entries: Array<{ name: string; label: string; source: CategoryChineseLabel["source"] }>,
 ) => {
   if (entries.length === 0) return;
@@ -367,7 +372,7 @@ const cacheCategoryChineseLabels = async (
 };
 
 const getCategoryChineseLabels = async (
-  admin: ReturnType<typeof createClient>,
+  admin: TravelRouteSupabaseClient,
   userId: string,
   names: string[],
 ): Promise<Map<string, CategoryChineseLabel>> => {
@@ -586,63 +591,13 @@ const getAuthorizedClients = async (request: Request, tripId: string) => {
   return isAuthorized ? { admin, userId } : null;
 };
 
-const requestRoute = async (
-  apiKey: string,
-  input: {
-    origin: { placeId: string };
-    destination: { placeId: string };
-    mode: string;
-    departureTime?: string;
-  },
-  diagnostic?: { correlationId: string; attemptIndex: number },
-): Promise<Record<string, unknown> | null> => {
-  const body: Record<string, unknown> = {
-    origin: { placeId: input.origin.placeId },
-    destination: { placeId: input.destination.placeId },
-    travelMode: ({ drive: "DRIVE", walk: "WALK", transit: "TRANSIT" } as Record<string, string>)[input.mode],
-    computeAlternativeRoutes: false,
-    languageCode: "zh-TW",
-    units: "METRIC",
-  };
-  if (input.mode === "transit" && input.departureTime) body.departureTime = input.departureTime;
-
-  const startedAt = Date.now();
-  if (diagnostic) console.info(JSON.stringify({ event: "diagnostic_route_provider_attempt_started", schemaVersion: 2, domain: "route", correlationId: diagnostic.correlationId, attemptIndex: diagnostic.attemptIndex, mode: input.mode }));
-  let response: Response;
-  try {
-    response = await fetch(GOOGLE_COMPUTE_ROUTES_URL, {
-      method: "POST",
-      signal: AbortSignal.timeout(20_000),
-      headers: {
-        "Content-Type": "application/json",
-        "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.legs.steps.transitDetails.transitLine.vehicle.type",
-      },
-      body: JSON.stringify(body),
-    });
-  } catch (error) {
-    if (diagnostic) console.info(JSON.stringify({ event: "diagnostic_route_provider_attempt_completed", schemaVersion: 2, domain: "route", correlationId: diagnostic.correlationId, attemptIndex: diagnostic.attemptIndex, mode: input.mode, errorCode: error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network", durationMs: Math.max(0, Date.now() - startedAt) }));
-    return null;
-  }
-  if (!response.ok) {
-    if (diagnostic) console.info(JSON.stringify({ event: "diagnostic_route_provider_attempt_completed", schemaVersion: 2, domain: "route", correlationId: diagnostic.correlationId, attemptIndex: diagnostic.attemptIndex, mode: input.mode, httpStatus: response.status, durationMs: Math.max(0, Date.now() - startedAt), resultPresent: false }));
-    return null;
-  }
-  const payload = await response.json();
-  const route = isRecord(payload) && Array.isArray(payload.routes) && isRecord(payload.routes[0]) ? payload.routes[0] : null;
-  if (diagnostic) console.info(JSON.stringify({ event: "diagnostic_route_provider_attempt_completed", schemaVersion: 2, domain: "route", correlationId: diagnostic.correlationId, attemptIndex: diagnostic.attemptIndex, mode: input.mode, httpStatus: response.status, durationMs: Math.max(0, Date.now() - startedAt), resultPresent: Boolean(route) }));
-  return route;
-};
-
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   try {
     const body: unknown = await request.json();
-    const diagnosticCorrelationId = isRecord(body) && typeof body.diagnostic_correlation_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[4][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.diagnostic_correlation_id)
-      ? body.diagnostic_correlation_id
-      : null;
+    const diagnosticCorrelationId = getRouteDiagnosticCorrelationId(body);
     if (!isRecord(body) || typeof body.tripId !== "string" ||
       body.tripId.trim().length < 1 || body.tripId.trim().length > 200) {
       return json({ error: "缺少旅程識別資訊。" }, 400);
@@ -650,7 +605,7 @@ Deno.serve(async (request) => {
 
     const clients = await getAuthorizedClients(request, body.tripId);
     if (!clients) return json({ error: "只有本行程管理者可以查詢地圖服務。" }, 403);
-    if (diagnosticCorrelationId) console.info(JSON.stringify({ event: "diagnostic_route_request_received", schemaVersion: 2, domain: "route", correlationId: diagnosticCorrelationId, action: typeof body.action === "string" && ["routeEstimate", "placeAutocomplete", "placePhotos", "commonsPhotoSearch", "commonsPhotoCategories", "commonsCategoryPhotos", "commonsPrecisionSearch"].includes(body.action) ? body.action : "unknown" }));
+    recordRouteRequestReceived(body, diagnosticCorrelationId);
     if (body.action === "placeAutocomplete") {
       const apiKey = requiredEnv("GOOGLE_MAPS_API_KEY");
       if (typeof body.input !== "string" || body.input.trim().length < 2 || body.input.trim().length > 120) {

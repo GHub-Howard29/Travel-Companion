@@ -638,7 +638,7 @@ export const startDiagnosticSession = async (): Promise<RouteDiagnosticsStatus> 
     storage.removeItem(LAST_SESSION_KEY);
     const failed = { ...session, status: "stopped" as const, stoppedAt: new Date().toISOString(), eventCount: await countSessionEvents(session.sessionId).catch(() => 0), ...sessionCounters };
     await putSession(failed).catch(() => undefined);
-    throw new Error(error instanceof Error ? `診斷 Session 啟動失敗：${error.message}` : "診斷 Session 啟動失敗；已保持關閉狀態。");
+    throw new Error(error instanceof Error ? `診斷 Session 啟動失敗：${error.message}` : "診斷 Session 啟動失敗；已保持關閉狀態。", { cause: error });
   }
 };
 

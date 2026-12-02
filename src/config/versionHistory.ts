@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.14",
+    date: "2026-11-30",
+    isMandatoryRelease: false,
+    notes: [
+      "修正 Weather fresh cache remount 重複呼叫 Edge Function 的問題。",
+      "補齊 PWA bundle confirmation 診斷事件及 Super Admin 診斷入口。",
+    ],
+  },
+  {
     version: "3.11.13",
     date: "2026-11-30",
     isMandatoryRelease: false,

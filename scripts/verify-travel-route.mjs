@@ -16,6 +16,10 @@ const functionSource = readFileSync(
   resolve(projectRoot, "supabase/functions/travel-route/index.ts"),
   "utf8",
 );
+const diagnosticsSource = readFileSync(
+  resolve(projectRoot, "supabase/functions/travel-route/diagnostics.ts"),
+  "utf8",
+);
 const clientSource = readFileSync(
   resolve(projectRoot, "src/services/travelRouteService.ts"),
   "utf8",
@@ -105,9 +109,11 @@ assert.match(functionSource, /tc_store_route_estimate_if_owner/);
 assert.match(reservationMigration, /create or replace function public\.tc_store_route_estimate_if_owner/);
 assert.match(reservationMigration, /from public\.route_estimate_reservations r[\s\S]*?r\.owner_token = p_owner_token[\s\S]*?r\.expires_at > clock_timestamp\(\)[\s\S]*?on conflict \(cache_key\) do update/i);
 assert.match(reservationMigration, /grant execute on function public\.tc_store_route_estimate_if_owner[\s\S]*?to service_role/i);
-assert.match(functionSource, /signal: AbortSignal\.timeout\(20_000\)/);
+assert.match(diagnosticsSource, /signal: AbortSignal\.timeout\(20_000\)/);
 assert.match(functionSource, /const reservationTtlSeconds = 90/);
-assert.match(functionSource, /fetch\(GOOGLE_COMPUTE_ROUTES_URL, \{[\s\S]*?AbortSignal\.timeout\(20_000\)/);
+assert.match(diagnosticsSource, /fetch\("https:\/\/routes\.googleapis\.com\/directions\/v2:computeRoutes", \{[\s\S]*?AbortSignal\.timeout\(20_000\)/);
+assert.match(functionSource, /recordRouteRequestReceived\(body, diagnosticCorrelationId\)/);
+assert.match(diagnosticsSource, /providerAttemptId = diagnostic \? crypto\.randomUUID\(\) : null/);
 assert.match(reservationMigration, /cache_key text primary key/);
 assert.match(reservationMigration, /on conflict \(cache_key\) do update[\s\S]*?where reservation\.expires_at <= now\(\)/i);
 assert.match(reservationMigration, /where cache_key = p_cache_key\s+and owner_token = p_owner_token/i);

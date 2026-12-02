@@ -504,11 +504,11 @@ Session／Export 必須分開記錄：
 
 ### 11.8 實作與部署授權
 
-**已核准的授權邊界：**
-- 本次只核准共用診斷設計契約，不等於授權實作。
-- 前端 Recorder／domain instrumentation／測試須另行取得實作授權。
-- Edge Function 自訂診斷 log 與 JSON body correlation 的程式變更，仍須依核准設計另行取得實作授權；本決策不採 header，故不要求 CORS 變更。
-- 正式 Edge deploy、正式 DB／Secrets 操作及 Git commit／push 均不在本次授權內，須各自明確核准。
+**授權邊界與後續授權紀錄：**
+- 本 ADR 最初只核准共用診斷設計契約，不構成實作授權。
+- 使用者於 2026-12-01 後續明確要求依核准計畫開始程式落地，授權前端 Recorder／domain instrumentation、Weather／Route Edge 自訂診斷 log 與 JSON body correlation，以及相應本機測試；並於實作完成後明確要求 commit/push。上述實作與 Git 操作已完成，commit 為 `560ea756b3920e5b616161e10d3987be6eb3aad1`。
+- 本次實作未採用診斷 header，不需修改 CORS Allow-Headers。
+- 正式 Edge deploy、正式 DB／Secrets 操作及正式環境讀取策略變更不在後續授權內，仍須另行明確核准。
 - W-01／M-01／T-01 原始調查仍各自 BLOCKED；設計通過不代表根因調查 PASS，也不自動啟動 W-02／M-02／T-02。
 
 ---
@@ -542,8 +542,9 @@ Session／Export 必須分開記錄：
 ### 12.3 Route 專屬驗收
 
 - 每個前端 route request 可用 correlationId 找到 Edge ingress，或標記 not_observed。
-- 每個 Edge invocation 有 edgeRequestId；每次實際 Provider fetch 有 providerAttemptId。
+- 每個 Edge invocation 有 edgeRequestId；每次實際 Provider fetch 有獨立 providerAttemptId，開始／完成事件使用同一 ID。
 - Cache hit、Reservation busy、quota denied、Provider dispatch、HTTP response、parse result、Estimate adoption 分開記錄。
+- Route Edge 自動化測試須驗證：有效 UUID correlation 才輸出固定 action enum；缺少／無效 correlation 不輸出自訂診斷事件；Provider success／HTTP failure 都輸出 correlated start／completion；Transit fallback 的兩次 fetch 使用不同 providerAttemptId、相同 correlationId 及遞增 attemptIndex。
 - Google fetch attempt／HTTP response／Cloud Billing 聚合分開統計；billable count 無來源時保持 UNKNOWN。
 - Estimate invalidation、attachment、save、Cloud readback 與 reload source 分開判讀。
 - 不重做已 PASS 的新增卡片／刪除中間卡片案例。
@@ -615,6 +616,13 @@ Session／Export 必須分開記錄：
 - **已解決的設計衝突：** traceId／operationRef 語意混用、Target／Estimate fingerprint 隱私、跨 reload ref 假配對、每線 event budget 不一致、typed allowlist 不足、write failure 後無 partial export 規格、null／fallback ID 不一致。
 - **已核准（2026-12-01）：** 共用 v2 event envelope／v1 相容原則、統一 operation／correlation ID、opaque refs 與 runtime 邊界、每 Session 10,000-event cap、Recorder integrity／partial export、typed allowlist、隱私保護、UI 階段語意、不新增診斷用遠端讀取、保留 ADR-005 S4／BUG039 既有行為、診斷開關主動呼叫 `startDiagnosticSession`／`stopDiagnosticSession`、Route POST action 自訂 log 與 Provider attempt 記錄僅在有效 Session 下執行、JSON body correlation、Billing 不主動查詢且無資料時標示 UNKNOWN。
 - **仍待核對：** Edge log retention／sampling／查詢完整度；核對完成前缺失記錄維持 `not_observed`。
-- **不在本次核准內：** targeted version read（已明確不新增）、前端／Edge 程式實作、測試執行、正式 Edge deploy、正式 DB／Secrets 操作及 Git commit／push。
-- **目前狀態：** 部分 Accepted；僅 Edge log 可用性仍待核對。W-01、M-01、T-01 根因調查仍各自 BLOCKED。
-- **下一步：** 依核准設計整理後續實作工作，但程式修改、測試及正式 Edge 部署仍須分別取得明確授權。
+- **2026-12-01 平台文件核對（非專案設定證據）：** Supabase 文件將 Edge invocation 與 console output 分為 `function_edge_logs`／`function_logs`，可用 `execution_id` 關聯；自訂 console log 上限為每 Function 每 10 秒 100 筆、單筆訊息 10,000 字元，這是平台速率限制，不等同可設定 sampling rate。官方公開 retention 表只明確列出 API／Database logs，不能據此推定 Edge Function logs 的實際保留期。Logs Query allowance 超額可能使查詢降級、縮短 retention 或暫停存取，但本專案方案／用量狀態未取得。專案 ref `omnnmpcbcicpltkkobae`，目前 `weather-forecast` v17、`travel-route` v21 為 ACTIVE；此資訊不代表診斷版本已部署。**
+- **2026-12-01 Dashboard 實證（Free plan）：** Logs 頁面篩選 Edge Function、Last 24 hours 顯示 140 筆；Log Drains 頁明確要求升級 Pro／Team／Enterprise，Free plan 無外部 Log Drain。`travel-route` Overview 列出 4 筆過去 24 小時 502 POST（10:19:11、09:23:05、09:22:50、09:22:40）；該頁提示統計可能延遲最多 24 小時。從 Overview 的 View logs 開啟歷史錯誤後，單筆 2026-12-01 10:19:11 POST 502 明細 Raw JSON 提供完整 `execution_id`、`function_id`、`version=21`、`execution_time_ms=793`、`response.headers.sb_error_code=EDGE_FUNCTION_ERROR`，並內嵌 `function_log_count=1` 及 `function_logs` 陣列。該陣列只有 `booted (time: 32ms)`（event_type=Boot），時間為 10:19:10.877；Timeline 顯示 OPTIONS 200、+52ms、POST 502、+861ms，之後 shutdown +75.02s。這已實證平台能在同一筆 invocation detail 中以 execution_id 對應並內嵌 Function log，但該案例只證明 boot event；未證實可取出自訂 route action／correlation log。該 event 不應被當成程式錯誤根因。
+- **仍待核對：** 專案實際 Edge log retention、平台是否有 sampling（目前只能確認 rate limit，不等同 sampling）、跨頁查詢完整度／延遲；單筆實證不足以證明整段時間或所有 Function logs 完整。依既有規則不重試 `query_logs`。
+- **後續明確授權與實作：** 使用者於 2026-12-01 另行明確要求依核准計畫開始程式落地，並於完成後要求 commit/push。實作已提交於 `560ea756b3920e5b616161e10d3987be6eb3aad1`（`實作共用診斷 Session 與三主線事件追蹤`）；範圍包含前端共用 Session／Recorder、Weather／Route／Trip Editor 診斷事件，以及 Weather／Route Edge 診斷記錄。targeted version read 仍明確不新增。
+- **本次後續驗證（2026-12-01）：** `npm run lint` PASS；`npm run build` PASS（含 App／Node TypeScript no-emit、專案 regression、PWA build 與 postbuild security checks）；`verify:temporary-route-diagnostics`、`verify:weather-request-diagnostics`、`test:weather-diagnostic-recorder`、`test:weather-request-diagnostics`、`test:weather-edge-diagnostics` PASS；`verify:travel-route`、`verify:v3913-commons-batch`、`verify:v3913-commons-contract`、`verify:v390-place-photos` PASS；`deno check --cached-only supabase/functions/travel-route/index.ts` 與 `deno check --cached-only supabase/functions/weather-forecast/index.ts` 均 PASS。原 `travel-route` 23 個型別錯誤根因已確認：`ReturnType<typeof createClient>` 擷取泛型函式回傳型別時，Supabase schema 泛型退化為 `never`，造成資料表欄位推斷及 Client 參數相容性錯誤；改用明確 `SupabaseClient` 型別別名後 23 個錯誤全數消失，未修改資料表 schema 或 runtime 行為。一般非 cached-only `deno check` 本輪因依賴解析長時間無輸出而取消；cached-only 檢查已在既有依賴快取下完成完整型別檢查。另為通過 lint，`src/utils/temporaryRouteDiagnostics.ts` 啟動失敗包裝錯誤補上 `{ cause: error }`。上述本輪程式與文件修改尚未 commit。
+- **2026-12-02 Route Edge 自動化測試補強：** 新增 `supabase/functions/travel-route/diagnostics.ts`，將 Route action correlation gate 與 Provider fetch 診斷封裝為可獨立測試、並由 `index.ts` 實際呼叫的共用 helper。新增 `supabase/functions/travel-route/diagnostics.test.ts`（4 tests）及 npm 入口 `npm run test:route-edge-diagnostics`。測試涵蓋有效／無效 correlation、固定 action enum／未知 action 降級、Provider success 與 HTTP 503 failure、無有效診斷 context 時靜默，以及 Transit fallback 兩次 fetch 的相同 correlation／不同 providerAttemptId／attemptIndex 1、2。測試揭露舊實作缺少 providerAttemptId，現已在每次實際 fetch 產生獨立 UUID v4，start／completion 共用該 ID。此為本機 mock fetch 測試，不呼叫 Google、Supabase 或正式環境；不證明正式 Edge logs 已部署或可查詢。
+- **2026-12-02 驗證：** `npm run test:route-edge-diagnostics` 4/4 PASS；`npm run verify:travel-route` PASS；`deno check --cached-only` 對 `travel-route/index.ts`、`travel-route/diagnostics.test.ts`、`weather-forecast/index.ts` 均 PASS。`verify:travel-route` 曾因原本斷言 Provider fetch 必須位於 `index.ts` 而失敗；已更新靜態契約檢查，改核對抽出的 `diagnostics.ts` 並確認 `index.ts` 呼叫該 helper，重跑後 PASS。
+- **仍未驗證／未授權：** 正式 Edge deploy、正式 DB／Secrets 操作、Edge log retention／sampling／查詢完整度、正式環境跨層 log correlation，以及實機／PWA lifecycle 驗證。不得以本機 build／測試代替正式端到端驗收。
+- **目前狀態：** Route Edge 診斷 helper、4 項 Route Edge 自動化測試、Weather Edge diagnostics test、Route 原有 contract regression、Route／Weather Edge cached type check、完整 `npm run lint`、`npm run build`（含 PWA build／postbuild security checks）、`npm run verify:docs-links`（191 份 Markdown／475 個本地目標）及 `git diff --check` 均 PASS。Edge log 可用性仍待核對。W-01、M-01、T-01 根因調查仍各自 BLOCKED，DIAG-01 不改變其 PASS 門檻或工作順序。
+- **下一步：** 自動化測試補強完成；後續須另行授權才能進行正式 Edge deploy、正式環境跨層 log correlation 及實機驗收。
