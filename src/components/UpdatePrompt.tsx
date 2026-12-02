@@ -16,10 +16,12 @@ type UpdatePromptProps = {
   releaseNotes: string[];
   isMandatoryUpdate: boolean;
   updateError: string | null;
+  handoffRecoveryRequired: boolean;
+  canRetryHandoff: boolean;
   isChecking: boolean;
   updatePhase: AppUpdatePhase;
   onUpdate: () => void;
-  onRestart: () => void;
+  onRetryHandoff: () => void;
   onDismiss: () => void;
 };
 
@@ -32,10 +34,12 @@ export function UpdatePrompt({
   releaseNotes,
   isMandatoryUpdate,
   updateError,
+  handoffRecoveryRequired,
+  canRetryHandoff,
   isChecking,
   updatePhase,
   onUpdate,
-  onRestart,
+  onRetryHandoff,
   onDismiss,
 }: UpdatePromptProps) {
   if (!isOpen) return null;
@@ -54,7 +58,7 @@ export function UpdatePrompt({
           : updatePhase === "waiting-control"
             ? "正在切換新版…"
             : "正在檢查更新…"
-      : updateError
+      : updateError && !handoffRecoveryRequired
         ? "重試更新"
         : isMandatoryUpdate
           ? "立即更新"
@@ -138,24 +142,29 @@ export function UpdatePrompt({
               className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold leading-relaxed text-rose-800"
             >
               <p>{updateError}</p>
-              <p className="mt-2 font-normal text-rose-700">若自動更新未完成，可再次嘗試安全接管；若仍失敗，請從 Android 最近使用的 App 關閉 Travel-Companion，再重新開啟。</p>
-              <button
-                type="button"
-                onClick={onRestart}
-                disabled={isChecking}
-                className="mt-3 flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-rose-300 bg-white px-3 text-sm font-bold text-rose-800 hover:bg-rose-100 disabled:cursor-wait disabled:opacity-60"
-              >
-                <RefreshCw size={15} />
-                重新啟動 App
-              </button>
-              <p className="mt-1 text-center font-normal text-rose-700">再次檢查新版並嘗試完成接管，成功後自動重新載入</p>
+              {handoffRecoveryRequired && canRetryHandoff ? (
+                <>
+                  <p className="mt-2 font-normal text-rose-700">只會對目前等待中的新版 Worker 再嘗試一次接管，不會重新下載。</p>
+                  <button
+                    type="button"
+                    onClick={onRetryHandoff}
+                    disabled={isChecking}
+                    className="mt-3 flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-rose-300 bg-white px-3 text-sm font-bold text-rose-800 hover:bg-rose-100 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    <RefreshCw size={15} />
+                    重新接管
+                  </button>
+                </>
+              ) : handoffRecoveryRequired ? (
+                <p className="mt-2 font-normal text-rose-700">請從 Android 最近使用的 App 完整關閉 Travel-Companion，再重新開啟。不要只重新整理頁面。</p>
+              ) : null}
             </div>
           )}
         </div>
 
         <div
           className={`grid min-h-[68px] shrink-0 gap-2 border-t border-slate-100 bg-white px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] ${
-            !isUpdateAvailable || isMandatoryUpdate ? "grid-cols-1" : "grid-cols-2"
+            !isUpdateAvailable || isMandatoryUpdate || (updateError && handoffRecoveryRequired) ? "grid-cols-1" : "grid-cols-2"
           }`}
         >
           {isUpdateAvailable && !isMandatoryUpdate && (
@@ -167,14 +176,16 @@ export function UpdatePrompt({
               {secondaryActionLabel}
             </button>
           )}
-          <button
-            type="button"
-            onClick={isUpdateAvailable ? onUpdate : onDismiss}
-            disabled={isChecking}
-            className="flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-3 text-sm font-bold leading-none text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-70"
-          >
-            {isUpdateAvailable ? primaryActionLabel : "我知道了"}
-          </button>
+          {(!updateError || !isUpdateAvailable || !handoffRecoveryRequired) && (
+            <button
+              type="button"
+              onClick={isUpdateAvailable ? onUpdate : onDismiss}
+              disabled={isChecking}
+              className="flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-3 text-sm font-bold leading-none text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-70"
+            >
+              {isUpdateAvailable ? primaryActionLabel : "我知道了"}
+            </button>
+          )}
         </div>
       </div>
     </div>

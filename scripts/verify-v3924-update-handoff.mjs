@@ -43,15 +43,17 @@ assert.match(
 );
 assert.match(
   updateHook,
-  /if \(waitingWorker\) \{[\s\S]*recordUpdateDiagnostic\("skip-waiting-requested"[\s\S]*updateServiceWorker!\(false\)[\s\S]*\}/,
-  "只有本次捕捉到 waiting worker 時才送出單次 SKIP_WAITING，並留下診斷紀錄",
+  /if \(waitingWorker\) \{[\s\S]*recordUpdateDiagnostic\("skip-waiting-requested"[\s\S]*sendSkipWaitingWithAck\(waitingWorker\)/,
+  "初始更新只能對當次捕捉到的 waiting Worker 發送一次 SKIP_WAITING，並等待 Worker ACK",
 );
 
 assert.match(
   updateHook,
-  /setPendingUpdateVersion\(latestMetadata\.version\)[\s\S]*if \(waitingWorker\) \{[\s\S]*updateServiceWorker!\(false\)/,
+  /setPendingUpdateVersion\(latestMetadata\.version\)[\s\S]*if \(waitingWorker\) \{[\s\S]*sendSkipWaitingWithAck\(waitingWorker\)/,
   "發出單次 SKIP_WAITING 前必須保存待套用版本，讓新 document 能核對目標版本",
 );
+assert.doesNotMatch(updateHook, /updateServiceWorkerRef|updateServiceWorker!\(false\)/,
+  "handoff 不得依賴 Workbox helper Promise 冒充 Worker ACK");
 
 assert.match(
   updateHook,
@@ -100,14 +102,44 @@ assert.match(updateHook, /UPDATE_DIAGNOSTICS_KEY[\s\S]*MAX_UPDATE_DIAGNOSTICS = 
   "更新診斷必須限制本機保存筆數並記錄 Worker 快照");
 assert.match(updateHook, /controllerchange[\s\S]*expected-worker-statechange[\s\S]*handoff-result/,
   "更新診斷必須保留 controller 與 Worker 生命週期事件及最終結果");
-assert.match(updateHook, /MANUAL_RECOVERY_ATTEMPT_KEY[\s\S]*recoveryCount >= 1[\s\S]*manual-recovery-start/,
-  "手動恢復必須有單次重試上限並留下診斷紀錄");
+assert.match(updateHook, /MANUAL_HANDOFF_RETRY_VERSION_KEY[\s\S]*markManualHandoffRetryVersion[\s\S]*getManualHandoffRetryVersion/,
+  "人工 handoff retry 必須以 target version 持久限制一次");
+const retryBlock = updateHook.match(
+  /const retryHandoff = useCallback\(async \(\) => \{([\s\S]*?)\n  \}, \[reloadOnce\]\);/,
+)?.[1] ?? "";
+assert.match(retryBlock, /registration\.waiting !== worker[\s\S]*worker\.state !== "installed"/,
+  "人工 retry 必須重新確認原 Worker 仍是 waiting／installed");
+assert.match(retryBlock, /markManualHandoffRetryVersion\(targetVersion\)[\s\S]*sendSkipWaitingWithAck\(worker\)/,
+  "人工 retry 必須先持久記錄 target version，再只對原 waiting Worker 發送 SKIP_WAITING 並取得 ACK");
+assert.doesNotMatch(retryBlock, /registration\.update\(|checkVersionPolicy\(|beforeUpdate|fetchLatestVersionMetadata/,
+  "人工 retry 不得重新下載、檢查版本或執行資料 preflight");
+assert.match(updateHook, /getManualHandoffRetryVersion\(\) === currentTargetVersion[\s\S]*restoreManualHandoffRetryExhausted\(\)[\s\S]*return;/,
+  "同一 target version 的人工 retry 用完後，即使重新載入頁面也不得再次進入更新流程");
+
+const workerAck = readFileSync("public/sw-handoff-ack.js", "utf8");
+const viteConfig = readFileSync("vite.config.ts", "utf8");
+assert.match(viteConfig, /importScripts:\s*\[\s*['"]sw-handoff-ack\.js['"]\s*\]/,
+  "Workbox generated Service Worker 必須載入 Worker ACK listener");
+assert.match(workerAck, /event\.data\?\.type !== "SKIP_WAITING"[\s\S]*event\.ports\?\.\[0\][\s\S]*SKIP_WAITING_ACK/,
+  "Worker 只對既有 SKIP_WAITING message 的 MessagePort 回覆 ACK");
+assert.doesNotMatch(workerAck, /self\.skipWaiting\(/,
+  "ACK listener 不得自行呼叫 skipWaiting；接管仍由 Workbox 既有 handler 執行");
 
 const updatePrompt = readFileSync("src/components/UpdatePrompt.tsx", "utf8");
 const versionInfo = readFileSync("src/components/VersionInfoModal.tsx", "utf8");
 const app = readFileSync("src/App.tsx", "utf8");
-assert.match(updatePrompt, /onRestart[\s\S]*重新啟動 App/,
-  "更新失敗時必須提供獨立的重新啟動 App 恢復按鈕");
+assert.match(updatePrompt, /handoffRecoveryRequired && canRetryHandoff[\s\S]*重新接管/,
+  "只有符合條件時才顯示真正的重新接管按鈕");
+assert.doesNotMatch(updatePrompt, /重新啟動 App|onRestart/,
+  "錯誤 UI 不得再顯示與實際行為不符的重新啟動 App 按鈕");
+assert.match(updatePrompt, /updateError && !handoffRecoveryRequired[\s\S]*重試更新/,
+  "只有尚未進入 handoff recovery 的下載／preflight 錯誤才可重試更新");
+assert.match(updatePrompt, /!updateError \|\| !isUpdateAvailable \|\| !handoffRecoveryRequired/,
+  "handoff recovery 狀態不得顯示重新下載／重試更新主按鈕");
+assert.match(updatePrompt, /請從 Android 最近使用的 App 完整關閉 Travel-Companion/,
+  "沒有可用 waiting Worker 或人工 retry 失敗時必須提示完整關閉重開");
+assert.match(app, /onRetryHandoff=\{handleHandoffRetry\}/,
+  "UpdatePrompt 的重新接管入口必須連接 hook 專用 handoff retry");
 assert.doesNotMatch(updatePrompt, /onCopyDiagnostics|複製診斷資訊/,
   "診斷匯出入口不得留在不固定出現的更新錯誤提示");
 assert.match(versionInfo, /onCopyPwaDiagnostics[\s\S]*複製 PWA 更新診斷/,

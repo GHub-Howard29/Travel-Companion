@@ -81,6 +81,7 @@ export default defineConfig(({ mode }) => {
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,json}'],
         globIgnores: ['**/app-version.json'],
+        importScripts: ['sw-handoff-ack.js'],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         navigateFallback: '/Travel-Companion/index.html',

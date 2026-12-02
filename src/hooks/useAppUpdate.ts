@@ -17,8 +17,7 @@ import {
   type AppVersionMetadata,
 } from "../utils/appVersionPolicy";
 import { hasStableActivatedReplacement } from "../utils/serviceWorkerUpdatePolicy";
-
-type UpdateServiceWorker = (reloadPage?: boolean) => Promise<void>;
+import { sendSkipWaitingWithAck } from "../utils/serviceWorkerHandoff";
 export type AppUpdatePromptMode = "update" | "releaseNotice";
 export type AppUpdatePhase =
   | "idle"
@@ -33,6 +32,7 @@ const UPDATE_RELOAD_ATTEMPT_KEY = "travel_companion_update_reload_attempt";
 const HANDOFF_TIMEOUT_MS = 15000;
 const UPDATE_DIAGNOSTICS_KEY = "travel_companion_update_diagnostics";
 const MANUAL_RECOVERY_ATTEMPT_KEY = "travel_companion_manual_recovery_attempt";
+const MANUAL_HANDOFF_RETRY_VERSION_KEY = "travel_companion_manual_handoff_retry_version";
 const MAX_UPDATE_DIAGNOSTICS = 20;
 
 type UpdateDiagnosticEvent = { at: string; event: string; details?: Record<string, unknown> };
@@ -132,6 +132,16 @@ const setReloadAttemptVersion = (version: string) => {
 const clearReloadAttemptVersion = () => {
   localStorage.removeItem(UPDATE_RELOAD_ATTEMPT_KEY);
 };
+const getManualHandoffRetryVersion = () =>
+  readLocalStorageDiagnosticValue(MANUAL_HANDOFF_RETRY_VERSION_KEY);
+const markManualHandoffRetryVersion = (version: string) => {
+  try {
+    localStorage.setItem(MANUAL_HANDOFF_RETRY_VERSION_KEY, version);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const confirmPendingUpdateForCurrentBundle = () => {
   const pendingVersion = getPendingUpdateVersion();
@@ -156,6 +166,7 @@ const confirmPendingUpdateForCurrentBundle = () => {
   setStoredAppVersion(APP_VERSION);
   clearPendingUpdateVersion();
   clearReloadAttemptVersion();
+  localStorage.removeItem(MANUAL_HANDOFF_RETRY_VERSION_KEY);
   sessionStorage.removeItem(MANUAL_RECOVERY_ATTEMPT_KEY);
   return true;
 };
@@ -356,6 +367,8 @@ export const useAppUpdate = () => {
   const [isChecking, setIsChecking] = useState(false);
   const [updatePhase, setUpdatePhase] = useState<AppUpdatePhase>("idle");
   const [hasPreparedUpdate, setHasPreparedUpdate] = useState(false);
+  const [canRetryHandoff, setCanRetryHandoff] = useState(false);
+  const [handoffRecoveryRequired, setHandoffRecoveryRequired] = useState(false);
   const [releaseNoticeVisible, setReleaseNoticeVisible] = useState(() => {
     if (!canShowGeneralPrompt) return false;
     const storedVersion = getStoredAppVersion();
@@ -368,11 +381,28 @@ export const useAppUpdate = () => {
   useEffect(() => {
     confirmPendingUpdateForCurrentBundle();
   }, []);
-  const updateServiceWorkerRef = useRef<UpdateServiceWorker | null>(null);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
+  const failedHandoffRef = useRef<{
+    registration: ServiceWorkerRegistration;
+    worker: ServiceWorker;
+    targetVersion: string;
+  } | null>(null);
   const updateInProgressRef = useRef(false);
   const reloadStartedRef = useRef(false);
   const lastWorkerUpdateCheckAtRef = useRef(0);
+
+  const restoreManualHandoffRetryExhausted = useCallback(() => {
+    const retryVersion = getManualHandoffRetryVersion();
+    const storedTargetVersion = getStoredVersionPolicy()?.version ?? latestMetadata.version;
+    if (!retryVersion || retryVersion === APP_VERSION || retryVersion !== storedTargetVersion) return false;
+
+    failedHandoffRef.current = null;
+    setCanRetryHandoff(false);
+    setHandoffRecoveryRequired(true);
+    setUpdateError("此版本已用完一次人工重新接管。請從 Android 最近使用的 App 完整關閉 Travel-Companion，再重新開啟。");
+    setUpdatePhase("idle");
+    return true;
+  }, [latestMetadata.version]);
 
   const reloadOnce = useCallback((targetVersion: string) => {
     if (reloadStartedRef.current) return;
@@ -457,16 +487,22 @@ export const useAppUpdate = () => {
   }, [checkVersionPolicy, requestServiceWorkerUpdate]);
 
   useEffect(() => {
-    updateServiceWorkerRef.current = registerSW({
+    registerSW({
       immediate: true,
       onRegisteredSW(_serviceWorkerUrl, registration) {
         registrationRef.current = registration ?? null;
+        restoreManualHandoffRetryExhausted();
         requestServiceWorkerUpdate(registration ?? null, true);
       },
       async onNeedRefresh() {
         setHasPreparedUpdate(true);
-        setUpdateError(null);
         await checkVersionPolicy();
+        if (!restoreManualHandoffRetryExhausted()) {
+          setCanRetryHandoff(false);
+          setHandoffRecoveryRequired(false);
+          failedHandoffRef.current = null;
+          setUpdateError(null);
+        }
       },
       onNeedReload: () => {
         // Workbox 的 controlling 事件只代表接管訊號；實際 reload 一律由 update()
@@ -476,24 +512,22 @@ export const useAppUpdate = () => {
         console.warn("PWA Service Worker registration failed.", error);
       },
     });
-  }, [checkVersionPolicy, requestServiceWorkerUpdate]);
+  }, [checkVersionPolicy, requestServiceWorkerUpdate, restoreManualHandoffRetryExhausted]);
 
-  const update = useCallback(async (beforeUpdate?: () => Promise<void>, recovery = false) => {
+  const update = useCallback(async (beforeUpdate?: () => Promise<void>) => {
     if (updateInProgressRef.current) return;
-    if (recovery) {
-      const recoveryCount = Number(sessionStorage.getItem(MANUAL_RECOVERY_ATTEMPT_KEY) ?? "0");
-      if (recoveryCount >= 1) {
-        setUpdateError("本次已完成一次手動恢復嘗試。為避免反覆重新載入，請從 Android 最近使用的 App 關閉 Travel-Companion，再重新開啟。");
-        return;
-      }
-      sessionStorage.setItem(MANUAL_RECOVERY_ATTEMPT_KEY, String(recoveryCount + 1));
-      clearReloadAttemptVersion();
-      recordUpdateDiagnostic("manual-recovery-start", { currentVersion: APP_VERSION, targetVersion: latestMetadata.version });
-    } else {
-      // A deliberate user retry starts a new bounded attempt after a prior reload failed to confirm.
-      clearReloadAttemptVersion();
+
+    const currentTargetVersion = getStoredVersionPolicy()?.version ?? latestMetadata.version;
+    if (getManualHandoffRetryVersion() === currentTargetVersion) {
+      restoreManualHandoffRetryExhausted();
+      return;
     }
-    if (!policy.hasUpdate && !recovery) {
+
+    setCanRetryHandoff(false);
+    setHandoffRecoveryRequired(false);
+    failedHandoffRef.current = null;
+    clearReloadAttemptVersion();
+    if (!policy.hasUpdate) {
       setStoredAppVersion(APP_VERSION);
       setReleaseNoticeVisible(false);
       return;
@@ -502,6 +536,7 @@ export const useAppUpdate = () => {
     updateInProgressRef.current = true;
     setUpdateError(null);
     setIsChecking(true);
+    let handoffStarted = false;
     try {
       if (!navigator.onLine) {
         setUpdateError("目前離線，需要網路才能完成更新。");
@@ -523,7 +558,7 @@ export const useAppUpdate = () => {
 
       setUpdatePhase("checking-metadata");
       const refreshedPolicy = await checkVersionPolicy();
-      if (refreshedPolicy && !refreshedPolicy.hasUpdate && !recovery) {
+      if (refreshedPolicy && !refreshedPolicy.hasUpdate) {
         setUpdatePhase("idle");
         return;
       }
@@ -563,19 +598,14 @@ export const useAppUpdate = () => {
       const expectedWorker = waitingWorker ?? (activatedReplacement ? registration.active : null);
       recordWorkerSnapshot("worker-ready", latestMetadata.version, registration, expectedWorker);
       if (!expectedWorker) {
-        setUpdateError("新版尚未進入可接管狀態，請稍後再試；目前版本仍可正常使用。");
-        setUpdatePhase("idle");
-        return;
-      }
-
-      const updateServiceWorker = updateServiceWorkerRef.current;
-      if (waitingWorker && !updateServiceWorker) {
-        setUpdateError("新版已偵測到，但更新處理器尚未就緒，請稍後再試。");
+        setHandoffRecoveryRequired(true);
+        setUpdateError("新版尚未進入可接管狀態。請從 Android 最近使用的 App 完整關閉 Travel-Companion，再重新開啟。");
         setUpdatePhase("idle");
         return;
       }
 
       setUpdatePhase("waiting-control");
+      handoffStarted = true;
       const handoffStartedAt = Date.now();
       recordWorkerSnapshot("handoff-wait-start", latestMetadata.version, registration, expectedWorker);
       const handoffPromise = waitForServiceWorkerHandoff(
@@ -586,18 +616,20 @@ export const useAppUpdate = () => {
       // 先記錄目標版本；只有新 document 的 bundle 版本吻合時才會確認完成。
       setPendingUpdateVersion(latestMetadata.version);
 
-      // waiting worker 才送一次 SKIP_WAITING；已 active 的 replacement 只等待 clientsClaim 接管。
+      // 初始更新只對本次捕捉到的 waiting Worker 發送一次既有 SKIP_WAITING。
       let handoffState: ServiceWorkerHandoffState;
       if (waitingWorker) {
-        recordUpdateDiagnostic("skip-waiting-requested", { targetVersion: latestMetadata.version, workerState: waitingWorker.state });
-        const skipWaitingPromise = updateServiceWorker!(false).then(() => {
-          recordUpdateDiagnostic("skip-waiting-call-resolved", { elapsedMs: Date.now() - handoffStartedAt });
-        });
-        // A stuck Workbox callback must not prevent the handoff timeout from being handled.
-        handoffState = await Promise.race([
+        recordUpdateDiagnostic("skip-waiting-requested", { targetVersion: latestMetadata.version, workerState: waitingWorker.state, attempt: "automatic" });
+        const [state, ackReceived] = await Promise.all([
           handoffPromise,
-          skipWaitingPromise.then(() => handoffPromise),
+          sendSkipWaitingWithAck(waitingWorker),
         ]);
+        handoffState = state;
+        recordUpdateDiagnostic(ackReceived ? "skip-waiting-acknowledged" : "skip-waiting-ack-timeout", {
+          targetVersion: latestMetadata.version,
+          attempt: "automatic",
+          elapsedMs: Date.now() - handoffStartedAt,
+        });
       } else {
         handoffState = await handoffPromise;
       }
@@ -609,18 +641,40 @@ export const useAppUpdate = () => {
         return;
       }
 
+      const canRetry = Boolean(
+        waitingWorker &&
+        registration.waiting === waitingWorker &&
+        waitingWorker.state === "installed" &&
+        getManualHandoffRetryVersion() !== latestMetadata.version,
+      );
+      if (canRetry && waitingWorker) {
+        failedHandoffRef.current = {
+          registration,
+          worker: waitingWorker,
+          targetVersion: latestMetadata.version,
+        };
+      }
+      setCanRetryHandoff(canRetry);
+      setHandoffRecoveryRequired(true);
       setUpdateError(
-        `新版已要求接管，但 ${HANDOFF_TIMEOUT_MS / 1000} 秒內未確認由新版 Service Worker 控制。請稍後重試，或重新開啟 App；不會自動重複刷新。`,
+        canRetry
+          ? `新版已要求接管，但 ${HANDOFF_TIMEOUT_MS / 1000} 秒內未確認由新版 Service Worker 控制。可對目前等待中的新版 Worker 再嘗試一次重新接管。`
+          : "新版尚未完成接管。請從 Android 最近使用的 App 完整關閉 Travel-Companion，再重新開啟。",
       );
       setUpdatePhase("idle");
     } catch (error) {
       console.warn("PWA Service Worker update failed.", error);
+      setCanRetryHandoff(false);
+      setHandoffRecoveryRequired(handoffStarted);
+      failedHandoffRef.current = null;
       recordWorkerSnapshot("update-exception", latestMetadata.version, registrationRef.current);
       recordUpdateDiagnostic("update-error", { message: error instanceof Error ? error.message.slice(0, 240) : "unknown" });
       setUpdateError(
-        navigator.onLine
-          ? "更新處理發生錯誤，請稍後重新嘗試。"
-          : "更新期間網路已中斷，請恢復連線後重試。",
+        handoffStarted
+          ? "接管流程發生錯誤。請從 Android 最近使用的 App 完整關閉 Travel-Companion，再重新開啟。"
+          : navigator.onLine
+            ? "更新處理發生錯誤，請確認網路連線後重試更新。"
+            : "更新期間網路已中斷，請恢復連線後重試更新。",
       );
       setUpdatePhase("idle");
     } finally {
@@ -632,7 +686,112 @@ export const useAppUpdate = () => {
     latestMetadata.version,
     policy.hasUpdate,
     reloadOnce,
+    restoreManualHandoffRetryExhausted,
   ]);
+
+  const retryHandoff = useCallback(async () => {
+    if (updateInProgressRef.current) return;
+
+    const failedHandoff = failedHandoffRef.current;
+    if (!failedHandoff) {
+      setCanRetryHandoff(false);
+      return;
+    }
+
+    const { registration, worker, targetVersion } = failedHandoff;
+    const workerAlreadyControlsPage =
+      worker.state === "activated" &&
+      registration.active === worker &&
+      navigator.serviceWorker.controller === worker;
+    if (workerAlreadyControlsPage) {
+      failedHandoffRef.current = null;
+      setCanRetryHandoff(false);
+      reloadOnce(targetVersion);
+      return;
+    }
+
+    if (
+      registration.waiting !== worker ||
+      worker.state !== "installed" ||
+      getManualHandoffRetryVersion() === targetVersion
+    ) {
+      failedHandoffRef.current = null;
+      setCanRetryHandoff(false);
+      setHandoffRecoveryRequired(true);
+      setUpdateError("目前已沒有可重新接管的等待中 Worker。請從 Android 最近使用的 App 完整關閉 Travel-Companion，再重新開啟。");
+      setUpdatePhase("idle");
+      recordWorkerSnapshot("manual-handoff-retry-unavailable", targetVersion, registration, worker);
+      return;
+    }
+
+    if (!markManualHandoffRetryVersion(targetVersion)) {
+      failedHandoffRef.current = null;
+      setCanRetryHandoff(false);
+      setHandoffRecoveryRequired(true);
+      setUpdateError("無法安全記錄本次重新接管次數。請完整關閉並重新開啟 Travel-Companion。");
+      setUpdatePhase("idle");
+      return;
+    }
+
+    failedHandoffRef.current = null;
+    setCanRetryHandoff(false);
+    updateInProgressRef.current = true;
+    setIsChecking(true);
+    setHandoffRecoveryRequired(true);
+    setUpdateError(null);
+    setUpdatePhase("waiting-control");
+
+    const handoffStartedAt = Date.now();
+    recordUpdateDiagnostic("manual-handoff-retry-start", {
+      currentVersion: APP_VERSION,
+      targetVersion,
+      workerState: worker.state,
+    });
+    recordWorkerSnapshot("manual-handoff-retry-wait-start", targetVersion, registration, worker);
+
+    try {
+      const handoffPromise = waitForServiceWorkerHandoff(registration, worker);
+      const [handoffState, ackReceived] = await Promise.all([
+        handoffPromise,
+        sendSkipWaitingWithAck(worker),
+      ]);
+      recordUpdateDiagnostic(ackReceived ? "manual-handoff-retry-acknowledged" : "manual-handoff-retry-ack-timeout", {
+        targetVersion,
+        elapsedMs: Date.now() - handoffStartedAt,
+      });
+      recordWorkerSnapshot(
+        handoffState === "controlled" ? "manual-handoff-retry-controlled" : "manual-handoff-retry-timeout",
+        targetVersion,
+        registration,
+        worker,
+      );
+      recordUpdateDiagnostic("manual-handoff-retry-result", {
+        targetVersion,
+        result: handoffState,
+        ackReceived,
+        elapsedMs: Date.now() - handoffStartedAt,
+      });
+
+      if (handoffState === "controlled") {
+        reloadOnce(targetVersion);
+        return;
+      }
+
+      setUpdateError("重新接管仍未成功。請從 Android 最近使用的 App 完整關閉 Travel-Companion，再重新開啟。");
+      setUpdatePhase("idle");
+    } catch (error) {
+      recordUpdateDiagnostic("manual-handoff-retry-error", {
+        targetVersion,
+        message: error instanceof Error ? error.message.slice(0, 240) : "unknown",
+      });
+      recordWorkerSnapshot("manual-handoff-retry-exception", targetVersion, registration, worker);
+      setUpdateError("重新接管發生錯誤。請從 Android 最近使用的 App 完整關閉 Travel-Companion，再重新開啟。");
+      setUpdatePhase("idle");
+    } finally {
+      updateInProgressRef.current = false;
+      setIsChecking(false);
+    }
+  }, [reloadOnce]);
 
   const copyUpdateDiagnostics = useCallback(async (): Promise<boolean> => {
     const payload = {
@@ -640,6 +799,7 @@ export const useAppUpdate = () => {
       targetVersion: latestMetadata.version,
       pendingTargetVersion: readLocalStorageDiagnosticValue(PENDING_UPDATE_VERSION_KEY),
       reloadAttemptVersion: readLocalStorageDiagnosticValue(UPDATE_RELOAD_ATTEMPT_KEY),
+      manualHandoffRetryVersion: getManualHandoffRetryVersion(),
       sessionRecoveryCount: readSessionRecoveryCount(),
       diagnostics: readUpdateDiagnostics(),
     };
@@ -675,11 +835,14 @@ export const useAppUpdate = () => {
     currentReleaseNotes: RELEASE_NOTES,
     isMandatoryForCurrentClient: policy.isMandatoryForCurrentClient,
     updateError,
+    handoffRecoveryRequired,
     isChecking,
     updatePhase,
     hasPreparedUpdate,
+    canRetryHandoff,
     isUpdateInProgress: isChecking,
     update,
+    retryHandoff,
     copyUpdateDiagnostics,
     dismiss,
   };

@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.17",
+    date: "2026-12-02",
+    isMandatoryRelease: false,
+    notes: [
+      "補齊 Weather 逐 target／eligibility／Effect／State／DOM／showWeather 診斷，以及 Route correlation／Edge stage／Provider attempt／Estimate save／reload 診斷。",
+      "診斷僅觀測既有流程；正式登入 Session 診斷 logs E2E 與 Android standalone PWA 實機驗收仍待補。",
+    ],
+  },
+  {
     version: "3.11.16",
     date: "2026-12-02",
     isMandatoryRelease: false,

@@ -88,10 +88,10 @@ assert.match(updateHook, /UPDATE_RELOAD_ATTEMPT_KEY/);
 assert.match(updateHook, /setReloadAttemptVersion\(targetVersion\)/);
 assert.match(updateHook, /window\.location\.reload\(\)/);
 assert.match(updateHook, /HANDOFF_TIMEOUT_MS = 15000/);
-assert.match(updateHook, /不會自動重複刷新/);
+assert.match(updateHook, /每個 target version 最多一次人工 retry|重新接管/);
 
 const waitingFlow = updateBody.match(
-  /const waitingWorker = registration\.waiting;[\s\S]*?setPendingUpdateVersion\(latestMetadata\.version\)[\s\S]*?if \(waitingWorker\) \{[\s\S]*?updateServiceWorker!\(false\)[\s\S]*?Promise\.race\(/,
+  /const waitingWorker = registration\.waiting;[\s\S]*?setPendingUpdateVersion\(latestMetadata\.version\)[\s\S]*?if \(waitingWorker\) \{[\s\S]*?sendSkipWaitingWithAck\(waitingWorker\)[\s\S]*?Promise\.all\(/,
 )?.[0] ?? "";
 assert.ok(waitingFlow, "waiting worker 流程必須在送出單次 SKIP_WAITING 前保存 pending version");
 

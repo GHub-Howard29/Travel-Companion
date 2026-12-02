@@ -314,9 +314,12 @@ function ConfiguredApp({
     currentReleaseNotes,
     isMandatoryForCurrentClient,
     updateError,
+    handoffRecoveryRequired,
+    canRetryHandoff,
     isChecking,
     updatePhase,
     update,
+    retryHandoff,
     copyUpdateDiagnostics,
     dismiss,
   } = useAppUpdate();
@@ -1574,12 +1577,12 @@ function ConfiguredApp({
     });
   }, [currentTrip, isOnline, supabase]);
 
-  const runAppUpdate = useCallback((recovery = false) => {
+  const runAppUpdate = useCallback(() => {
     void update(async () => {
       if (!isSessionReady || !isOnline || !hasAnyManagementRole) return;
       await reconcileTripWorkspace();
       await reloadCurrentTrip();
-    }, recovery);
+    });
   }, [
     hasAnyManagementRole,
     isOnline,
@@ -1588,8 +1591,10 @@ function ConfiguredApp({
     reloadCurrentTrip,
     update,
   ]);
-  const handleAppUpdate = useCallback(() => runAppUpdate(false), [runAppUpdate]);
-  const handleAppRestart = useCallback(() => runAppUpdate(true), [runAppUpdate]);
+  const handleAppUpdate = useCallback(() => runAppUpdate(), [runAppUpdate]);
+  const handleHandoffRetry = useCallback(() => {
+    void retryHandoff();
+  }, [retryHandoff]);
 
   return (
     <AppContext.Provider value={appContextValue}>
@@ -1603,10 +1608,12 @@ function ConfiguredApp({
       releaseNotes={releaseNotes}
       isMandatoryUpdate={isMandatoryForCurrentClient}
       updateError={updateError}
+      handoffRecoveryRequired={handoffRecoveryRequired}
+      canRetryHandoff={canRetryHandoff}
       isChecking={isChecking}
       updatePhase={updatePhase}
       onUpdate={handleAppUpdate}
-      onRestart={handleAppRestart}
+      onRetryHandoff={handleHandoffRetry}
       onDismiss={dismiss}
     />
     <InstallAppPrompt

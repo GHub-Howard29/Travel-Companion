@@ -1,10 +1,10 @@
 # ADR-005：PWA 接管執行過程記錄及後續改善判定
 
 - **ID：** ADR-005
-- **狀態：** Accepted（2026-11-30；S4 已核准 A+B 與管理者專用診斷入口）
+- **狀態：** Accepted（2026-11-30；2026-12-02 核准 S5 有界人工重新接管與 Worker ACK 修訂）
 - **記錄日期：** 2026-11-30
 - **適用範圍：** PWA Service Worker 更新接管、跨 reload 更新結果確認、PWA 診斷匯出及管理者權限
-- **既有政策依據：** 根目錄 `AGENTS.md`「PWA 更新接管硬性規則」；既有更新行為與專責驗證維持原狀
+- **既有政策依據：** 根目錄 `AGENTS.md`「PWA 更新接管硬性規則」；既有更新行為與專責驗證維持原狀，僅依 2026-12-02 S5 核准範圍增加 Worker ACK 與一次有界人工重新接管
 - **目前階段紀錄：** [ADR-005-S5 實作與自動化驗證](ADR-005-S5-diagnostic-export-admin-access-implementation.md)；S4 核准：[S4](ADR-005-S4-diagnostic-export-and-admin-access-approval.md)；前序：[S3](ADR-005-S3-localstorage-cross-reload-diagnostics-assessment.md)、[S1](ADR-005-S1-pwa-handoff-execution-trace.md)、[S2](ADR-005-S2-dynamic-evidence-and-failure-snapshot.md)
 - **相關既有證據：** [V3.11.12 更新接管失敗證據／路段診斷紀錄](ADR-002-2026-11-30-route-flicker-diagnostics.md) §10；[ADR-003](ADR-003-weather-interval-forecast.md) 部署後回歸脈絡
 - **專案狀態入口：** [決策總索引](../README.md)
@@ -13,7 +13,7 @@
 
 針對 Android standalone PWA 更新過程中，曾觀察到新 Service Worker 安裝後停留於 waiting、接管等待逾時，以及手動恢復後再次發生 worker-ready timeout 的情況，建立可追溯的執行過程記錄，查明接管流程實際發生了什麼，並依證據判定後續是否需要改善及其最小範圍。
 
-本 ADR 管理調查、診斷改善及驗收。S4 已核准沿用既有 LocalStorage／SessionStorage 補足 bundle confirmation events 與匯出 marker snapshot，並將 PWA 診斷匯出固定放在版本資訊、限制現有兩位 super_admin Email 使用；不改變更新協定、儲存架構或既有更新政策。
+本 ADR 管理調查、診斷改善及驗收。S4 已核准沿用既有 LocalStorage／SessionStorage 補足 bundle confirmation events 與匯出 marker snapshot，並將 PWA 診斷匯出固定放在版本資訊、限制現有兩位 super_admin Email 使用。2026-12-02 另核准 S5 最小更新接管修訂：加入 Worker message ACK／狀態觀測，並在首次 handoff timeout 後，僅對仍為 `registration.waiting` 且 `installed` 的同一 Worker 提供一次人工 `SKIP_WAITING` retry；不重新下載、不重跑 `registration.update()`／版本檢查／資料 preflight。只有預期 Worker 已 activated 且同時成為 `registration.active` 與頁面 controller 才 reload；沒有符合條件的 waiting Worker 或人工 retry 失敗，則停止並提示完整關閉／重新開啟 PWA。
 
 ## 現況與待釐清因果鏈
 
@@ -78,7 +78,9 @@
 
 S4 已取得明確程式修改授權，依 S4 核准範圍執行：
 
-- 只實作核准的最小變更，不順帶重構更新流程或建立通用診斷平台。
+- 只實作 S4 與 2026-12-02 S5 修訂核准的最小變更，不順帶重構更新流程或建立通用診斷平台。
+- 增加現有 `SKIP_WAITING` message 的 Worker ACK；初始自動接管失敗 timeout 後，只對同一個仍為 `registration.waiting`／`installed` 的 Worker 開放一次人工 retry，且不得重跑更新檢查、下載或資料 preflight。
+- 人工 retry 成功與否仍以預期 Worker activated、`registration.active` 與頁面 controller 一致為準；成功後沿用唯一 reload owner，失敗或無 waiting Worker 則提示完整關閉／重新開啟 PWA。
 - 保留並更新既有專責驗證，不重複建立相同測試：
   - `npm run verify:pwa-update-policy`
   - `npm run verify:v3924-update-handoff`
@@ -91,14 +93,16 @@ S4 已取得明確程式修改授權，依 S4 核准範圍執行：
 
 ## 全程硬性邊界
 
-1. 不延長 handoff timeout，不以第二次「重試更新」點擊取代接管狀態修正。
-2. 唯一 reload owner 維持不變；`skipWaiting` 僅送出一次。
-3. 只有既有規則允許的 active／controller 確認狀態才能 reload；timeout／error 必須保留目前版本並停止本次流程。
-4. 不新增 ACK、MessageChannel、自訂 `SKIP_WAITING` message contract 或第二套 handoff protocol，除非另有明確核准的決策。
-5. 不新增 IndexedDB、全域 UpdateSession ID 或長期保留機制。S4 已明確核准 PWA 手動複製匯出入口，固定位於 `VersionInfoModal`，並限現有兩位 super_admin Email 使用；BUG039 既有入口沿用相同權限判斷。
-6. 診斷資料採本機最小化保存；不得增加遠端記錄、DB/RPC 或自動上傳。
-7. 不執行 commit、push、部署或正式資料庫操作；須依各自流程另行授權。
-8. 一個 Step 完成即檢查交付物與退出條件；若失敗只處理該失敗點，不重跑已通過項目、不無限換方式調查。確實無法取得證據時記錄 BLOCKED、原因與唯一下一步。
+1. 不延長 handoff timeout；handoff recovery 狀態不得保留會重新執行下載檢查的「重試更新」入口。尚未進入 handoff 的下載／資料 preflight 錯誤可保留原本合法的更新重試。
+2. 唯一 reload owner 維持不變；初始自動更新流程只送一次 `SKIP_WAITING`。只有首次 handoff timeout 且同一 Worker 仍為 waiting／installed 時，才允許一次使用者明確觸發的人工 retry。
+3. 人工 retry 不得呼叫 `registration.update()`、重新下載、重跑版本檢查或資料 preflight；以 target version 限制每次更新最多一次人工 retry。
+4. Worker ACK 只證明訊息抵達；只有預期 Worker 已 activated，且 `registration.active` 與 `navigator.serviceWorker.controller` 均指向該 Worker，才可 reload。
+5. 沒有符合條件的 waiting Worker 或人工 retry 失敗時，停止更新並提示使用者完整關閉／重新開啟 PWA；不得單純 reload。
+6. 不新增第二套 handoff protocol；ACK 僅使用現有 `SKIP_WAITING` message 搭配 MessageChannel 回覆。
+7. 不新增 IndexedDB、全域 UpdateSession ID 或長期保留機制。S4 已明確核准 PWA 手動複製匯出入口，固定位於 `VersionInfoModal`，並限現有兩位 super_admin Email 使用；BUG039 既有入口沿用相同權限判斷。
+8. 診斷資料採本機最小化保存；不得增加遠端記錄、DB/RPC 或自動上傳。
+9. 不執行 commit、push、部署或正式資料庫操作；須依各自流程另行授權。
+10. 一個 Step 完成即檢查交付物與退出條件；若失敗只處理該失敗點，不重跑已通過項目、不無限換方式調查。確實無法取得證據時記錄 BLOCKED、原因與唯一下一步。
 
 ## 驗證層級
 
