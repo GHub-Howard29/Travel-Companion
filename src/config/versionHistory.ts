@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.15",
+    date: "2026-12-02",
+    isMandatoryRelease: false,
+    notes: [
+      "新增共用診斷 Session／Recorder，整合 Weather、Route、Trip Editor 診斷事件。",
+      "補齊 Route Edge action correlation 與每次 Provider fetch 的獨立 attempt ID，附 4 項自動化測試。",
+    ],
+  },
+  {
     version: "3.11.14",
     date: "2026-11-30",
     isMandatoryRelease: false,

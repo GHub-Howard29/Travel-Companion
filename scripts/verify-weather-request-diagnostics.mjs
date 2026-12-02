@@ -39,8 +39,12 @@ assert.match(edgeFunction, /lease_claim_result/);
 assert.match(edgeFunction, /open_meteo_http_dispatched/);
 assert.match(edgeFunction, /open_meteo_http_response/);
 assert.match(edgeFunction, /WEATHER_DIAGNOSTICS_ENABLED/);
-assert.match(edgeFunction, /logWeatherDiagnostic\("daily_cache_decision"[\s\S]*?\}, true\)/);
-assert.match(edgeFunction, /logWeatherDiagnostic\("open_meteo_http_dispatched"[\s\S]*?\}, true\)/);
+assert.match(edgeFunction, /logWeatherDiagnostic\("daily_cache_decision"[\s\S]*?\}, true, sessionCorrelationId\)/);
+assert.match(edgeFunction, /logWeatherDiagnostic\("open_meteo_http_dispatched"[\s\S]*?\}, true, sessionCorrelationId\)/);
+assert.match(edgeFunction, /!isCorrelationId\(sessionCorrelationId\)/);
+assert.match(edgeFunction, /sessionCorrelationId: string \| null = null/);
+assert.match(edgeFunction, /correlationId = isCorrelationId\(body\.correlation_id\) \? body\.correlation_id : null/);
+assert.match(edgeFunction, /\.\.\.\(correlationId \? \{ correlation_id: correlationId \} : \{\}\)/);
 assert.match(edgeFunction, /correlation_id:/);
 
 assert.match(hourlyProvider, /fetcher: typeof fetch = fetch/);

@@ -1,7 +1,7 @@
 {
   "name": "travel-companion",
   "private": true,
-  "version": "3.11.15",
+  "version": "3.11.16",
   "type": "module",
   "engines": {
     "node": "22.23.2",
@@ -22,7 +22,7 @@
     "verify:weather-request-diagnostics": "node scripts/verify-weather-request-diagnostics.mjs",
     "test:weather-request-diagnostics": "node scripts/test-weather-request-diagnostics.mjs",
     "test:weather-diagnostic-recorder": "node scripts/test-weather-diagnostic-recorder.mjs",
-    "test:weather-edge-diagnostics": "deno test --allow-env=WEATHER_DIAGNOSTICS_ENABLED supabase/functions/weather-forecast/diagnostics.test.ts",
+    "test:weather-edge-diagnostics": "deno test --allow-env=WEATHER_DIAGNOSTICS_ENABLED,SUPABASE_URL,SUPABASE_ANON_KEY,SUPABASE_PUBLISHABLE_KEY,SUPABASE_SERVICE_ROLE_KEY,SUPABASE_SECRET_KEY,WEATHER_CRON_SECRET supabase/functions/weather-forecast/diagnostics.test.ts",
     "test:weather-timezone-eligibility": "node --experimental-strip-types --no-warnings scripts/test-weather-timezone-eligibility.mjs",
     "test:weather-request-dedupe": "node scripts/test-weather-request-dedupe.mjs",
     "test:weather-timezone-utc": "deno test supabase/functions/weather-forecast/timezone-utc.test.ts",

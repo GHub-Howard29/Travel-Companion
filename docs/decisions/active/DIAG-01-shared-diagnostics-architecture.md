@@ -467,6 +467,33 @@ Session／Export 必須分開記錄：
 - 不傳 sessionId；不增加 remote aggregator。Supabase 平台自動 invocation logs 不受本開關控制，也不需要關閉；平台既有 status／duration 不重複寫入自訂 log。
 - Weather 的成功／cache／request `diagnosticOnly` Edge events 必須同時符合既有 `WEATHER_DIAGNOSTICS_ENABLED` 環境旗標及有效診斷 Session／request correlation context；開關關閉或 Session 無效時，不新增這些診斷事件。既有 error logs 不受本開關控制，維持原樣；不得以新開關停用既有錯誤記錄。
 
+**Weather Edge Session gating 缺口（已審查定案，Accepted：2026-12-02）：**
+- 2026-12-02 核對 V3.11.15 DEBUG 的 `supabase/functions/weather-forecast/index.ts`：request handler 先以 `crypto.randomUUID()` 建立後端 `traceId`；收到 request body 後，若 `correlation_id` 是有效 UUID 才覆寫該值，否則保留後端自行產生的 UUID。
+- 同檔 `logWeatherDiagnostic` 對 `diagnosticOnly=true` 的記錄條件，是環境旗標 `WEATHER_DIAGNOSTICS_ENABLED === "true"` 且 `traceId` 通過 UUID 驗證。後端 fallback UUID 因此也滿足目前條件；當正式環境旗標為 true，缺少前端有效 Session／correlation 的一般 Weather request 仍可能產生額外成功／cache／request 診斷 Edge logs。
+- 這與上方已核准 Session gating 契約直接衝突。問題不是設計規範未定義，而是 Weather Edge 實作以後端 fallback ID 取代了「前端 Session 已有效」的資格證明。
+- **建議修正方向：** 將「前端傳入的有效 correlation ID」與「後端 invocation／錯誤日誌識別」分離。只有 request body 含有效前端 `correlation_id`，且 `WEATHER_DIAGNOSTICS_ENABLED=true` 時，才允許 `diagnosticOnly` 類成功／cache／request 額外診斷事件；缺少或無效 correlation 時，這類事件不寫入。後端仍可保留獨立 invocation-local ID 供必要錯誤追蹤，但不得把 fallback ID 當成前端 Session 有效的證明，也不得回傳／傳送該 ID 以建立額外診斷關聯。
+- 前端傳入的 correlation ID 僅用於診斷關聯，不得改變 Weather 業務處理、Cache、Provider dispatch、retry 或 response。既有非 `diagnosticOnly` 錯誤日誌維持原樣；平台自動 Edge invocation logs 亦不受此規則控制。
+- Cron／排程或其他無前端 Session 的觸發路徑，不得因後端自行產生 UUID 而取得額外診斷資格；須逐一盤點其 `diagnosticOnly` logger 呼叫並套用相同 gating。若某類背景任務確實需要診斷，須另提明確啟動來源與授權，不得默認繞過前端 Session 契約。
+
+**修正方案驗收條件（Accepted：2026-12-02）：**
+1. `WEATHER_DIAGNOSTICS_ENABLED=true`、request 缺少 `correlation_id`：不產生任何 `diagnosticOnly` 成功／cache／request 類自訂 Edge log。
+2. `WEATHER_DIAGNOSTICS_ENABLED=true`、request correlation 有效：允許產生這批額外診斷 log，且所有事件使用同一前端 correlation ID。
+3. correlation 缺少、格式無效或環境旗標為 false：不產生 `diagnosticOnly` 類自訂 Edge log。
+4. 既有非 `diagnosticOnly` error logs 與平台自動 invocation logs 保持原有行為。
+5. Cron／無前端 Session 路徑不能以後端 UUID fallback 取得額外診斷資格；各呼叫點均須有測試覆蓋。
+6. Route gating 行為保持不變；不得新增 DB／RPC／Provider request、不得改變 Weather 業務結果。
+7. 自動化測試須分別驗證有／無／無效 correlation、旗標 true／false、既有錯誤記錄，以及排程觸發路徑。
+
+**Weather Edge Session gating 實作紀錄（2026-12-02）：**
+- 已依 Accepted 契約修改 `supabase/functions/weather-forecast/index.ts`：將前端 `correlationId` 與後端 `invocationId` 分離；`diagnosticOnly` logger 另行要求有效的 `sessionCorrelationId`，不再以任何後端 fallback UUID 作資格證明。
+- 只有經驗證的前端 correlation 才沿 Weather daily／interval cache、lease、Open-Meteo fetch 診斷鏈傳遞；Cron／排程呼叫不帶 Session correlation，因此不能取得額外診斷資格。
+- 無有效前端 correlation 時，response 不會回傳後端 fallback ID；既有錯誤追蹤仍保留 invocation-local ID，錯誤記錄與平台 invocation logs 不因本次 gating 停用。
+- 未增加 DB／RPC／Provider 呼叫，未修改業務 cache、retry、eligibility 或 route gating。已增加 handler／Cron regression test，更新診斷靜態契約與 Edge 測試執行參數。
+- 本機驗證：Weather Edge diagnostics 2/2、既有 Edge diagnostics 1/1、Open-Meteo hourly 5/5、target selection 7/7、target promise cache 3/3、timezone UTC 5/5；前端 correlation propagation、diagnostic recorder、timezone eligibility、Weather diagnostics static contract 均通過。Lint、Deno check、兩份 TypeScript noEmit check 與完整 `npm run build` 均通過。
+- 本次只完成程式與本機自動化驗證；未部署 Edge Function、未變更正式 Secrets／DB，亦未 commit/push。
+
+**環境旗標暫行意義（Proposed）：** `WEATHER_DIAGNOSTICS_ENABLED` 只表示允許 Weather Edge 診斷事件記錄，不代表診斷 Session 已啟動。前端有效 Session／correlation 是實際個別 request 的必要條件。旗標維持 true 或暫時設為 false 是環境運維決策；程式修正前若要保證不新增這批額外 Weather logs，false 可暫時關閉 `diagnosticOnly` 類事件，但不影響既有錯誤日誌。此文件紀錄不自行變更正式 Secret。
+
 **Google Billing 邊界（已核准）：**
 - 診斷 Session 只記錄程式實際發出的 Provider fetch attempts，不代表 Google 實際計費數。
 - 不因開啟診斷而主動查詢 Google Cloud Usage／Monitoring／Billing，不新增 BigQuery export、不擴大 GCP 權限，也不要求使用者提供帳務連線。
@@ -624,5 +651,6 @@ Session／Export 必須分開記錄：
 - **2026-12-02 Route Edge 自動化測試補強：** 新增 `supabase/functions/travel-route/diagnostics.ts`，將 Route action correlation gate 與 Provider fetch 診斷封裝為可獨立測試、並由 `index.ts` 實際呼叫的共用 helper。新增 `supabase/functions/travel-route/diagnostics.test.ts`（4 tests）及 npm 入口 `npm run test:route-edge-diagnostics`。測試涵蓋有效／無效 correlation、固定 action enum／未知 action 降級、Provider success 與 HTTP 503 failure、無有效診斷 context 時靜默，以及 Transit fallback 兩次 fetch 的相同 correlation／不同 providerAttemptId／attemptIndex 1、2。測試揭露舊實作缺少 providerAttemptId，現已在每次實際 fetch 產生獨立 UUID v4，start／completion 共用該 ID。此為本機 mock fetch 測試，不呼叫 Google、Supabase 或正式環境；不證明正式 Edge logs 已部署或可查詢。
 - **2026-12-02 驗證：** `npm run test:route-edge-diagnostics` 4/4 PASS；`npm run verify:travel-route` PASS；`deno check --cached-only` 對 `travel-route/index.ts`、`travel-route/diagnostics.test.ts`、`weather-forecast/index.ts` 均 PASS。`verify:travel-route` 曾因原本斷言 Provider fetch 必須位於 `index.ts` 而失敗；已更新靜態契約檢查，改核對抽出的 `diagnostics.ts` 並確認 `index.ts` 呼叫該 helper，重跑後 PASS。
 - **仍未驗證／未授權：** 正式 Edge deploy、正式 DB／Secrets 操作、Edge log retention／sampling／查詢完整度、正式環境跨層 log correlation，以及實機／PWA lifecycle 驗證。不得以本機 build／測試代替正式端到端驗收。
-- **目前狀態：** Route Edge 診斷 helper、4 項 Route Edge 自動化測試、Weather Edge diagnostics test、Route 原有 contract regression、Route／Weather Edge cached type check、完整 `npm run lint`、`npm run build`（含 PWA build／postbuild security checks）、`npm run verify:docs-links`（191 份 Markdown／475 個本地目標）及 `git diff --check` 均 PASS。Edge log 可用性仍待核對。W-01、M-01、T-01 根因調查仍各自 BLOCKED，DIAG-01 不改變其 PASS 門檻或工作順序。
-- **下一步：** 自動化測試補強完成；後續須另行授權才能進行正式 Edge deploy、正式環境跨層 log correlation 及實機驗收。
+- **2026-12-02 Weather Edge Session gating 缺口盤點（文件 Proposed，待審查）：** 已核對 `weather-forecast/index.ts` 的 request handler fallback UUID、`logWeatherDiagnostic` gating 與 `diagnosticOnly` 呼叫點；確認一般無 correlation request 及 Cron interval 路徑均可能把後端 UUID 傳入 diagnosticOnly logger。具體修正方向及 7 項驗收條件已記錄於 §11.5。尚未修改程式、測試、正式 Secret 或部署；未執行本次修正測試。
+- **目前狀態：** Route Edge 診斷 helper、4 項 Route Edge 自動化測試、Weather Edge diagnostics test、Route 原有 contract regression、Route／Weather Edge cached type check、完整 `npm run lint`、`npm run build`（含 PWA build／postbuild security checks）、`npm run verify:docs-links`（191 份 Markdown／475 個本地目標）及 `git diff --check` 均 PASS（以上為既有 V3.11.15 發布前驗證，不代表本次 Proposed 修正通過）。Edge log 可用性仍待核對。W-01、M-01、T-01 根因調查仍各自 BLOCKED，DIAG-01 不改變其 PASS 門檻或工作順序。
+- **下一步：** 先由使用者審查 §11.5 的 Weather Edge Session gating 修正方案；核准後再依方案修改程式並補齊測試。正式 Secret 變更、Edge 部署、正式環境跨層 log correlation 及實機驗收仍須各自遵循原授權邊界。

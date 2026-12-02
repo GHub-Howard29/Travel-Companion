@@ -90,7 +90,7 @@ assert.match(itinerary, /目前為長期預報，請於出發前再次確認天�
 assert.doesNotMatch(itinerary, /長期預報，仍可能變動/);
 assert.match(edgeFunction, /utcDaysAhead > 11/);
 assert.match(edgeFunction, /utcDaysAhead >= -1 && utcDaysAhead <= 11/);
-assert.match(edgeFunction, /getDestinationTimezone\(coords\.latitude, coords\.longitude, traceId\)/);
+assert.match(edgeFunction, /getDestinationTimezone\(\s*coords\.latitude, coords\.longitude, traceId, sessionCorrelationId,\s*\)/);
 assert.match(edgeFunction, /forecast_days: "1"/);
 const timezoneEligibility = read("../supabase/functions/weather-forecast/timezone-eligibility.ts");
 assert.match(timezoneEligibility, /timeZone: timezone/);
