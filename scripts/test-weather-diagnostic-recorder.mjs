@@ -194,6 +194,46 @@ try {
     assert.equal(routeValidationRecord.data[refKey], undefined, `opaque ref ${refKey} must not be stored in domain data`);
   }
   assert.equal(statusAfterRouteValidation.rejectedFieldCount, rejectedFieldCountBeforeRoute, "valid envelope refs must not increase rejectedFieldCount");
+
+  const endpointEstimateRef = diagnostics.createDiagnosticRef();
+  const endpointOperationRef = diagnostics.createRouteDiagnosticOperationRef();
+  const endpointCorrelationId = diagnostics.createRouteDiagnosticTraceId();
+  for (const [endpointRole, cardRef, placeRef, generation] of [
+    ["origin", routeCardRef, routePlaceRef, 2],
+    ["destination", diagnostics.getRouteDiagnosticCardRef("route-destination-card"), diagnostics.getRouteDiagnosticPlaceRef("route-destination-place"), 3],
+  ]) {
+    const eventId = diagnostics.recordDiagnosticEvent({
+      domain: "route", event: "route_estimate_endpoint_observed",
+      refs: { estimateRef: endpointEstimateRef, operationRef: endpointOperationRef, correlationId: endpointCorrelationId, generation, cardRef, placeRef },
+      data: { endpointRole },
+    });
+    assert.ok(eventId, `${endpointRole} endpoint event must be accepted`);
+  }
+  await diagnostics.getRouteDiagnosticsStatus();
+  const endpointRecords = events.filter((event) => event.event === "route_estimate_endpoint_observed");
+  assert.equal(endpointRecords.length, 2, "origin and destination must remain separate observations");
+  const endpointByRole = Object.fromEntries(endpointRecords.map((event) => [event.data.endpointRole, event]));
+  assert.deepEqual(Object.keys(endpointByRole).sort(), ["destination", "origin"]);
+  assert.ok(endpointRecords.every((event) => event.estimateRef === endpointEstimateRef));
+  assert.ok(endpointRecords.every((event) => event.operationRef === endpointOperationRef));
+  assert.ok(endpointRecords.every((event) => event.correlationId === endpointCorrelationId));
+  assert.equal(endpointByRole.origin.generation, 2, "origin generation must remain a top-level envelope field");
+  assert.equal(endpointByRole.destination.generation, 3, "destination generation must remain a top-level envelope field");
+  assert.equal(endpointByRole.origin.cardRef, routeCardRef);
+  assert.equal(endpointByRole.origin.placeRef, routePlaceRef);
+  assert.notEqual(endpointByRole.origin.cardRef, endpointByRole.destination.cardRef);
+  assert.notEqual(endpointByRole.origin.placeRef, endpointByRole.destination.placeRef);
+  const rejectedBeforeInvalidTypedFields = (await diagnostics.getRouteDiagnosticsStatus()).rejectedFieldCount;
+  diagnostics.recordDiagnosticEvent({
+    domain: "route", event: "route_estimate_endpoint_observed",
+    refs: { operationRef: endpointOperationRef, generation: 1.5 },
+    data: { endpointRole: "sideways" },
+  });
+  await diagnostics.getRouteDiagnosticsStatus();
+  const invalidTypedFieldEvent = events.at(-1);
+  assert.equal(invalidTypedFieldEvent.generation, undefined, "fractional envelope generation must be rejected");
+  assert.equal(invalidTypedFieldEvent.data.endpointRole, undefined, "unknown endpointRole enum must be rejected");
+  assert.equal((await diagnostics.getRouteDiagnosticsStatus()).rejectedFieldCount, rejectedBeforeInvalidTypedFields + 2);
   diagnostics.setCurrentDiagnosticOperationRef(null);
   assert.deepEqual(weatherRecord.data, {
     triggerReason: "itinerary_weather_effect",
@@ -207,22 +247,26 @@ try {
   });
 
   const downloadCountBeforeStop = exportedBlob ? 1 : 0;
+  let sessionStopNotifications = 0;
+  const unregisterSessionStop = diagnostics.registerDiagnosticSessionStopListener(() => { sessionStopNotifications += 1; });
   const stopped = await diagnostics.stopDiagnosticSession();
   assert.equal(stopped.active, false, "stopDiagnosticSession must deactivate the recorder");
+  assert.equal(sessionStopNotifications, 1, "Session stop must notify runtime-only context stores for cleanup");
+  unregisterSessionStop();
   assert.equal(exportedBlob ? 1 : 0, downloadCountBeforeStop, "stopping must not implicitly export");
   assert.equal(diagnostics.createRouteDiagnosticTraceId(), null, "停止後不得再產生 correlation ID");
   const stopRecord = events.find((event) => event.event === "diagnostic_session_stopped");
   assert.ok(stopRecord, "stop command must persist a stop event");
   assert.equal(stopRecord.domain, "diagnostics");
   const exportResult = await diagnostics.exportRouteDiagnosticsSession();
-  assert.equal(exportResult.eventCount, 8);
+  assert.equal(exportResult.eventCount, 11);
   assert.ok(exportedBlob, "the explicit export action must create an export payload");
   const exported = JSON.parse(await exportedBlob.text());
   assert.equal(exported.schemaVersion, 2);
   assert.equal(exported.integrity.integrityStatus, "incomplete");
   assert.ok(exported.integrity.rejectedFieldCount > 0);
-  assert.equal(exported.integrity.attemptedEventCount, 8);
-  assert.equal(exported.integrity.persistedEventCount, 8);
+  assert.equal(exported.integrity.attemptedEventCount, 11);
+  assert.equal(exported.integrity.persistedEventCount, 11);
   assert.equal(exported.integrity.queueDrained, true);
   const weatherEvent = exported.events.find((event) => event.event === "weather_local_cache_skipped");
   assert.ok(weatherEvent, "the weather diagnostic event must be present in the exported JSON");
@@ -236,6 +280,18 @@ try {
   for (const refKey of ["originCardRef", "destinationCardRef", "originPlaceRef", "destinationPlaceRef", "estimateOriginPlaceRef", "estimateDestinationPlaceRef"]) {
     assert.equal(exportedRouteValidation.data[refKey], undefined, `exported domain data must omit ${refKey}`);
   }
+  const exportedEndpointRecords = exported.events.filter((event) => event.event === "route_estimate_endpoint_observed" && event.data.endpointRole);
+  assert.equal(exportedEndpointRecords.length, 2);
+  const exportedEndpointByRole = Object.fromEntries(exportedEndpointRecords.map((event) => [event.data.endpointRole, event]));
+  assert.deepEqual(Object.keys(exportedEndpointByRole).sort(), ["destination", "origin"]);
+  assert.ok(exportedEndpointRecords.every((event) => event.estimateRef === endpointEstimateRef));
+  assert.equal(exportedEndpointByRole.origin.generation, 2);
+  assert.equal(exportedEndpointByRole.destination.generation, 3);
+  assert.equal(exportedEndpointByRole.origin.cardRef, routeCardRef);
+  assert.equal(exportedEndpointByRole.origin.placeRef, routePlaceRef);
+  const exportedInvalidEndpoint = exported.events.at(-2);
+  assert.equal(exportedInvalidEndpoint.data.endpointRole, undefined);
+  assert.equal(exportedInvalidEndpoint.generation, undefined);
   const exportedTripEditorEvents = exported.events.filter((record) => record.domain === "trip_editor");
   assert.equal(exportedTripEditorEvents.length, 4);
   assert.ok(exportedTripEditorEvents.every((record) => record.operationRef === operationRef));

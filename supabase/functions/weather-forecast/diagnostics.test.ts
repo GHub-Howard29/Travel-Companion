@@ -276,6 +276,7 @@ Deno.test("Weather per-target diagnostics echo target refs and correlate validat
   };
   const logs: string[] = [];
   const correlationId = "6d6b3e7a-1f8c-4b5a-9c2d-8e7f6a5b4c3d";
+  const edgeRequestId = "5d6b3e7a-1f8c-4b5a-9c2d-8e7f6a5b4c3d";
   const validTargetRef = "f0b37db7-7a26-42f0-a799-3a72b2e4a601";
   const invalidTargetRef = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
   const trip = {
@@ -336,6 +337,7 @@ Deno.test("Weather per-target diagnostics echo target refs and correlate validat
       body: JSON.stringify({
         trip_id: trip.id,
         correlation_id: correlationId,
+        edge_request_id: edgeRequestId,
         items: [
           {
             card_id: "card-private-id",
@@ -359,8 +361,8 @@ Deno.test("Weather per-target diagnostics echo target refs and correlate validat
       }),
     });
     const response = await handleRequest(request);
-    const payload = await response.json() as { correlation_id?: string; results?: Array<Record<string, unknown>> };
-    if (response.status !== 200 || payload.correlation_id !== correlationId || payload.results?.length !== 2) {
+    const payload = await response.json() as { correlation_id?: string; edge_request_id?: string; results?: Array<Record<string, unknown>> };
+    if (response.status !== 200 || payload.correlation_id !== correlationId || payload.edge_request_id !== edgeRequestId || payload.results?.length !== 2) {
       throw new Error("per-target diagnostics changed the Weather response contract");
     }
     const validResult = payload.results.find((item) => item.diagnostic_target_ref === validTargetRef);
@@ -372,6 +374,7 @@ Deno.test("Weather per-target diagnostics echo target refs and correlate validat
       throw new Error("valid target response omitted its opaque provider group ref");
     }
     const events = logs.map((entry) => JSON.parse(entry));
+    const ingress = events.find((event) => event.event === "weather_request_received");
     const validation = events.filter((event) => event.event === "weather_target_validation_result");
     const decisions = events.filter((event) => event.event === "daily_cache_decision");
     const emitted = events.filter((event) => event.event === "weather_target_result_emitted");
@@ -382,6 +385,11 @@ Deno.test("Weather per-target diagnostics echo target refs and correlate validat
     const rejected = validation.find((event) => event.diagnostic_target_ref === invalidTargetRef);
     if (accepted?.validation_result !== "accepted" || rejected?.validation_result !== "rejected") {
       throw new Error("per-target validation outcomes do not match the request");
+    }
+    if (ingress?.edge_request_id !== edgeRequestId ||
+      validation.some((event) => event.edge_request_id !== edgeRequestId) ||
+      emitted.some((event) => event.edge_request_id !== edgeRequestId)) {
+      throw new Error("Edge ingress, per-target structured logs and response events must share one edgeRequestId");
     }
     if (decisions[0].correlation_id !== correlationId ||
       decisions[0].diagnostic_target_ref !== validTargetRef ||
@@ -407,5 +415,105 @@ Deno.test("Weather per-target diagnostics echo target refs and correlate validat
     restoreEnv("SUPABASE_SERVICE_ROLE_KEY", originalEnv.service);
     restoreEnv("WEATHER_DIAGNOSTICS_ENABLED", originalEnv.diagnostics);
     restoreEnv("WEATHER_CRON_SECRET", originalEnv.cron);
+  }
+});
+
+Deno.test("Weather target validation diagnostics distinguish snapshot subreasons without extra Trip reads", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalInfo = console.info;
+  const originalError = console.error;
+  const originalEnv = {
+    url: Deno.env.get("SUPABASE_URL"), anon: Deno.env.get("SUPABASE_ANON_KEY"),
+    service: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"), diagnostics: Deno.env.get("WEATHER_DIAGNOSTICS_ENABLED"),
+  };
+  const logs: string[] = [];
+  const correlationId = "6d6b3e7a-1f8c-4b5a-9c2d-8e7f6a5b4c3d";
+  const trip = {
+    id: "trip-private-id", departure_date: "2026-12-03",
+    content: { daysData: { "1": [
+      { id: "invalid-data", showWeather: "true", place: { placeId: "place-invalid" } },
+      { id: "show-false", showWeather: false, place: { placeId: "place-false" } },
+      { id: "place-missing", showWeather: true },
+      { id: "place-mismatch", showWeather: true, place: { placeId: "actual-place" } },
+      { id: "date-mismatch", showWeather: true, place: { placeId: "place-date" } },
+      { id: "time-mismatch", showWeather: true, place: { placeId: "place-time" } },
+      { id: "valid-card", showWeather: true, place: { placeId: "place-valid" } },
+    ] } },
+  };
+  const cachedForecast = {
+    fetched_at: new Date().toISOString(), last_refresh_attempt_at: new Date().toISOString(), last_refresh_failed_at: null,
+    timezone: "Asia/Taipei", latitude: 25.03, longitude: 121.56, weather_code: 1,
+    temperature_2m_max: 24, temperature_2m_min: 18, precipitation_probability_max: 10,
+    source_url: "https://open-meteo.com/en/docs",
+  };
+  let tripReads = 0;
+  const restoreEnv = (name: string, value: string | undefined) => value === undefined ? Deno.env.delete(name) : Deno.env.set(name, value);
+  try {
+    console.info = (...args: unknown[]) => logs.push(String(args[0]));
+    console.error = (...args: unknown[]) => logs.push(String(args[0]));
+    Deno.env.set("SUPABASE_URL", "https://weather-diagnostics-test.supabase.co");
+    Deno.env.set("SUPABASE_ANON_KEY", "test-anon-key");
+    Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key");
+    Deno.env.set("WEATHER_DIAGNOSTICS_ENABLED", "true");
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/rest/v1/trips?")) { tripReads += 1; return Response.json(trip); }
+      if (url.includes("/rest/v1/weather_daily_forecasts?")) return Response.json(cachedForecast);
+      if (url.includes("/rest/v1/weather_place_coordinates?")) return Response.json({
+        latitude: 25.03, longitude: 121.56, status: "valid", expires_at: new Date(Date.now() + 86400000).toISOString(),
+      });
+      if (url.includes("/rpc/tc_weather_mark_scheduled_refresh")) return Response.json(true);
+      throw new Error(`Unexpected request in validation subreason test: ${url}`);
+    };
+    const item = (cardId: string, placeId: string, dayNumber = 1, forecastDate = "2026-12-03", arrivalTime = "", departureTime = "") => ({
+      card_id: cardId, place_id: placeId, day_number: dayNumber, forecast_date: forecastDate,
+      arrival_time: arrivalTime, departure_time: departureTime,
+      diagnostic_target_ref: crypto.randomUUID(),
+    });
+    const request = new Request("https://weather-diagnostics-test.supabase.co/functions/v1/weather-forecast", {
+      method: "POST", headers: { authorization: "Bearer test-user", "content-type": "application/json" },
+      body: JSON.stringify({
+        trip_id: trip.id, correlation_id: correlationId,
+        items: [
+          item("day-missing", "place-day", 2, "2026-12-04"),
+          item("card-missing", "place-card"),
+          item("invalid-data", "place-invalid"),
+          item("show-false", "place-false"),
+          item("place-missing", "place-missing"),
+          item("place-mismatch", "place-expected"),
+          item("date-mismatch", "place-date", 1, "2026-12-04"),
+          item("time-mismatch", "place-time", 1, "2026-12-03", "08:00", "10:00"),
+          item("valid-card", "place-valid"),
+        ],
+      }),
+    });
+    const response = await handleRequest(request);
+    const payload = await response.json() as { results?: Array<Record<string, unknown>> };
+    if (response.status !== 200 || payload.results?.length !== 9) throw new Error("validation reason diagnostics changed response contract");
+    if (tripReads !== 1) throw new Error(`validation subreasons added Trip reads: ${tripReads}`);
+    const validationEvents = logs.map((entry) => JSON.parse(entry)).filter((event) => event.event === "weather_target_validation_result");
+    const expectedReasons: Record<string, string> = {
+      "day-missing": "day_missing", "card-missing": "card_missing", "invalid-data": "invalid_card_data",
+      "show-false": "show_weather_false", "place-missing": "place_missing", "place-mismatch": "place_mismatch",
+      "date-mismatch": "forecast_date_mismatch", "time-mismatch": "time_snapshot_mismatch",
+    };
+    for (const reason of Object.values(expectedReasons)) {
+      const event = validationEvents.find((candidate) => candidate.validation_reason === reason);
+      if (!event || event.validation_result !== "rejected") throw new Error(`missing validation subreason ${reason}`);
+    }
+    if (!validationEvents.some((event) => event.validation_result === "accepted")) throw new Error("valid snapshot was not accepted");
+    const resultById = new Map(payload.results.map((result) => [result.request_id, result]));
+    if (resultById.get("valid-card")?.status !== "fresh" ||
+      [...Object.keys(expectedReasons)].some((cardId) => resultById.get(cardId)?.status !== "unavailable")) {
+      throw new Error("validation subreason changed accepted/rejected business results");
+    }
+    const serializedLogs = logs.join("\n");
+    if (serializedLogs.includes("trip-private-id") || serializedLogs.includes("place-expected") || serializedLogs.includes("invalid-data")) {
+      throw new Error("validation subreason logs leaked raw IDs or card data");
+    }
+  } finally {
+    globalThis.fetch = originalFetch; console.info = originalInfo; console.error = originalError;
+    restoreEnv("SUPABASE_URL", originalEnv.url); restoreEnv("SUPABASE_ANON_KEY", originalEnv.anon);
+    restoreEnv("SUPABASE_SERVICE_ROLE_KEY", originalEnv.service); restoreEnv("WEATHER_DIAGNOSTICS_ENABLED", originalEnv.diagnostics);
   }
 });

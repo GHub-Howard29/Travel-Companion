@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.18",
+    date: "2026-12-02",
+    isMandatoryRelease: false,
+    notes: [
+      "修正 PWA handoff timeout 後的恢復入口，提供一次有界人工重新接管並以 MessageChannel ACK 與 active／controller lifecycle 確認結果。",
+      "Android standalone PWA 實機驗收仍待補；桌面 Chrome lifecycle integration 不等同 Android 實機驗收。",
+    ],
+  },
+  {
     version: "3.11.17",
     date: "2026-12-02",
     isMandatoryRelease: false,

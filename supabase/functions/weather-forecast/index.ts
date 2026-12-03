@@ -200,21 +200,44 @@ const makeCandidate = (tripId: string, departureDate: string, dayNumber: number,
   };
 };
 
-const getStoredCandidate = (trip: Record<string, unknown>, candidate: Candidate): Candidate | null => {
+type StoredCandidateValidationReason =
+  | "day_missing" | "card_missing" | "invalid_card_data" | "show_weather_false"
+  | "place_missing" | "place_mismatch" | "forecast_date_mismatch";
+
+const getStoredCandidateValidation = (
+  trip: Record<string, unknown>,
+  candidate: Candidate,
+): { candidate: Candidate | null; reason: StoredCandidateValidationReason | null } => {
   const departureDate = typeof trip.departure_date === "string" ? trip.departure_date : "";
   const content = isRecord(trip.content) ? trip.content : {};
   const daysData = isRecord(content.daysData) ? content.daysData : {};
   const cards = daysData[String(candidate.dayNumber)];
-  if (!Array.isArray(cards)) return null;
+  if (!Array.isArray(cards)) return { candidate: null, reason: "day_missing" };
   const card = cards.find((item) => isRecord(item) && item.id === candidate.cardId);
+  if (!card) return { candidate: null, reason: "card_missing" };
+  if (!isRecord(card) || typeof card.showWeather !== "boolean") return { candidate: null, reason: "invalid_card_data" };
+  if (card.showWeather !== true) return { candidate: null, reason: "show_weather_false" };
+  if (!isRecord(card.place) || typeof card.place.placeId !== "string" || !card.place.placeId.trim()) {
+    return { candidate: null, reason: "place_missing" };
+  }
+  if (card.place.placeId.trim() !== candidate.placeId) return { candidate: null, reason: "place_mismatch" };
+  if (dayDate(departureDate, candidate.dayNumber) !== candidate.forecastDate) {
+    return { candidate: null, reason: "forecast_date_mismatch" };
+  }
   const verified = makeCandidate(String(trip.id), departureDate, candidate.dayNumber, card);
-  if (!verified || verified.placeId !== candidate.placeId || verified.forecastDate !== candidate.forecastDate) return null;
+  if (!verified) return { candidate: null, reason: "invalid_card_data" };
   return {
-    ...verified,
-    diagnosticTargetRef: candidate.diagnosticTargetRef,
-    providerGroupRef: candidate.providerGroupRef,
+    candidate: {
+      ...verified,
+      diagnosticTargetRef: candidate.diagnosticTargetRef,
+      providerGroupRef: candidate.providerGroupRef,
+    },
+    reason: null,
   };
 };
+
+const getStoredCandidate = (trip: Record<string, unknown>, candidate: Candidate): Candidate | null =>
+  getStoredCandidateValidation(trip, candidate).candidate;
 
 const getCoordinates = async (admin: WeatherSupabaseClient, placeId: string, traceId: string) => {
   const now = new Date();
@@ -1071,6 +1094,7 @@ const handleRequest = async (request: Request) => {
   // Keep backend invocation identity separate from frontend Session correlation.
   const invocationId = crypto.randomUUID();
   let correlationId: string | null = null;
+  let edgeRequestId: string | null = null;
   let stage = "environment_configuration";
   try {
     const url = env("SUPABASE_URL");
@@ -1163,9 +1187,13 @@ const handleRequest = async (request: Request) => {
     const body = await request.json();
     if (!isRecord(body) || typeof body.trip_id !== "string" || !body.trip_id.trim()) return json({ error: "INVALID_REQUEST" }, 400);
     correlationId = isCorrelationId(body.correlation_id) ? body.correlation_id : null;
+    edgeRequestId = correlationId && Deno.env.get("WEATHER_DIAGNOSTICS_ENABLED") === "true" && isDiagnosticOpaqueRef(body.edge_request_id)
+      ? body.edge_request_id
+      : null;
     logWeatherDiagnostic("weather_request_received", correlationId ?? invocationId, "request_body_validation", {
       request_item_count: Array.isArray(body.items) ? Math.min(body.items.length, 100) : 0,
       correlation_id_supplied: isCorrelationId(body.correlation_id),
+      ...(edgeRequestId ? { edge_request_id: edgeRequestId } : {}),
     }, true, correlationId);
     stage = "trip_read";
     const { data: trip, error: tripError } = await withTimeout(
@@ -1187,6 +1215,7 @@ const handleRequest = async (request: Request) => {
           : undefined;
         if (correlationId && invalidTargetRef) logWeatherDiagnostic("weather_target_validation_result", traceId, "target_validation", {
           diagnostic_target_ref: invalidTargetRef,
+          ...(edgeRequestId ? { edge_request_id: edgeRequestId } : {}),
           validation_result: "rejected",
           validation_reason: "invalid_request_item",
         }, true, correlationId);
@@ -1196,7 +1225,8 @@ const handleRequest = async (request: Request) => {
         tripId: trip.id, dayNumber: item.day_number as number, cardId: item.card_id,
         placeId: item.place_id, forecastDate: item.forecast_date, arrivalTime: "", departureTime: "",
       };
-      const verified = getStoredCandidate(trip as Record<string, unknown>, candidate);
+      const validation = getStoredCandidateValidation(trip as Record<string, unknown>, candidate);
+      const verified = validation.candidate;
       const timeSnapshotMatches = Boolean(verified && matchesStoredWeatherCardTimeSnapshot(
         verified, item.arrival_time, item.departure_time,
       ));
@@ -1213,6 +1243,7 @@ const handleRequest = async (request: Request) => {
         candidates.push(accepted);
         if (correlationId) logWeatherDiagnostic("weather_target_validation_result", traceId, "target_validation", {
           diagnostic_target_ref: diagnosticTargetRef ?? null,
+          ...(edgeRequestId ? { edge_request_id: edgeRequestId } : {}),
           provider_group_ref: providerGroupRef ?? null,
           validation_result: "accepted",
           forecast_type: accepted.arrivalTime ? (accepted.arrivalTime === accepted.departureTime ? "arrival_hour" : "interval") : "daily",
@@ -1220,8 +1251,9 @@ const handleRequest = async (request: Request) => {
       } else {
         if (correlationId) logWeatherDiagnostic("weather_target_validation_result", traceId, "target_validation", {
           diagnostic_target_ref: diagnosticTargetRef ?? null,
+          ...(edgeRequestId ? { edge_request_id: edgeRequestId } : {}),
           validation_result: "rejected",
-          validation_reason: verified ? "time_snapshot_mismatch" : "stored_card_mismatch",
+          validation_reason: verified ? "time_snapshot_mismatch" : validation.reason ?? "invalid_card_data",
         }, true, correlationId);
         // 不回傳 card／place 內容；只回傳安全診斷碼，避免前端將「卡片不存在」誤判成服務逾時。
         rejectedItems.push({
@@ -1351,6 +1383,7 @@ const handleRequest = async (request: Request) => {
     if (correlationId) for (const result of responseResults) {
       logWeatherDiagnostic("weather_target_result_emitted", traceId, "target_result", {
         diagnostic_target_ref: result.diagnostic_target_ref ?? null,
+        ...(edgeRequestId ? { edge_request_id: edgeRequestId } : {}),
         provider_group_ref: result.provider_group_ref ?? null,
         result_status: result.status,
         result_present: Boolean(result.weather),
@@ -1360,6 +1393,7 @@ const handleRequest = async (request: Request) => {
     return json({
       results: responseResults,
       ...(correlationId ? { correlation_id: correlationId } : {}),
+      ...(edgeRequestId ? { edge_request_id: edgeRequestId } : {}),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "WEATHER_SERVICE_FAILED";
@@ -1369,8 +1403,8 @@ const handleRequest = async (request: Request) => {
       correlationId ?? invocationId,
       stage,
       missingVariable
-        ? { variable: missingVariable, configured: false, error_code: "WEATHER_SERVICE_NOT_CONFIGURED" }
-        : { error_code: safeErrorCode(error) },
+        ? { variable: missingVariable, configured: false, error_code: "WEATHER_SERVICE_NOT_CONFIGURED", ...(edgeRequestId ? { edge_request_id: edgeRequestId } : {}) }
+        : { error_code: safeErrorCode(error), ...(edgeRequestId ? { edge_request_id: edgeRequestId } : {}) },
     );
     return json({ error: missingVariable ? "WEATHER_SERVICE_NOT_CONFIGURED" : "WEATHER_SERVICE_FAILED" }, 500);
   }

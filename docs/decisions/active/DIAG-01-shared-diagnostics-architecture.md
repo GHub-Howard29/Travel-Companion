@@ -660,3 +660,259 @@ Session／Export 必須分開記錄：
 - **仍待核對：** Edge log retention／sampling／查詢完整度，及使用者端實機 T-01 三種操作的事件鏈／UI commit；缺失 Edge 記錄仍標記 `not_observed`，不得推論未執行。
 - **目前狀態：** 共用 Recorder、W-01 Weather、M-01 Route 及 T-01 Trip Editor 診斷 instrumentation 均已進入本機程式；本次 W／M／T-01 相關 TypeScript、Deno、Recorder／request tests、lint、production build 與 docs links 驗證 PASS。2026-12-02 W-01／M-01 新增前端與 Edge 診斷已隨 V3.11.17 部署；正式 Edge 為 weather-forecast v21、travel-route v24。W-01、M-01、T-01 根因調查仍各自 BLOCKED；設計、instrumentation 完成或 Edge 部署均不等於根因調查 PASS。
 - **下一步：** 在有效登入 Session 分別重現 W-01 Weather 新增／修改卡片、M-01 Route request／estimate save／正常 Cloud reload，以及 T-01 三種已定義操作並匯出診斷 JSON；核對各自事件鏈與正式 Edge logs。依觀察到的證據判定根因，不新增遠端讀取。正式 Edge log retention／sampling／查詢完整度，以及有效 Session 的自訂 log 端到端查閱仍待完成；本次部署未變更 DB／Secrets／Cron。
+
+---
+
+## 17. 2026-12-03 M／W／T 新紀錄需求整合審查
+
+### 17.1 審查範圍與基準
+
+本輪依 `docs/decisions/README.md`、本文件 §3–§14、W-01 設計 §18、M-01 診斷缺口計畫、T-01 主線文件 §9、ADR-001／ADR-002 保存契約及目前 develop 工作樹進行唯讀整合審查。審查目的為確認新提案與既有 Accepted 契約的相容性、辨識需補充的 schema／生命週期條件，以及分開診斷需求與產品行為變更。
+
+- Git 基準為 `develop`／`origin/develop` 同步於 `8db94d3`。審查開始時工作樹已有 5 個修改檔案；均屬既存工作，不覆寫、不重設、不提交。
+- 本節僅記錄審查結果；不把 Proposed 升為 Accepted，不授權新程式／測試實作、Edge 部署、DB／Secrets／Cron 操作或 Git 操作。
+- W-01、M-01、T-01 根因調查各自維持 BLOCKED；本輪的設計審查結果不能取代各主線實機證據及 Exit Gate。
+
+### 17.2 共用契約核對
+
+以下既有 Accepted 契約不因新提案而修訂：
+
+1. v2 envelope 頂層識別碼及 opaque refs、typed allowlist、每 Session 共用 10,000-event cap、Recorder integrity／partial export、v1／v2 相容及隱私規則。
+2. 只在有效診斷 Session 中產生新增的診斷事件／correlation；診斷關閉時不增加診斷資料。
+3. 診斷只觀測既有業務流程；不增加 DB／RPC／Provider fetch／成功後 Readback，不改業務 Eligibility、Cache、Retry、Lease、CAS 或 UI 行為。
+4. 前端 JSON 與 Edge structured logs 是兩個獨立證據來源；Edge log coverage、retention、sampling、查詢完整度未核實前，缺少事件只能標示 `not_observed`，不得推論該階段未執行。
+5. ADR-005 S4／BUG039 既有入口、權限、紀錄與去重行為保持不變。
+
+### 17.3 W-01 §18 提案審查
+
+**審查結論：方向與既有診斷契約大致相容，仍為 Proposed；其中 WP-01 是修正目前程式未正確實現既有 Accepted envelope 型別的必要缺口。**
+
+| 工作包 | 審查結果 | 必要邊界／待補條件 |
+|---|---|---|
+| WP-01 generation typed refs（P0） | 符合 DIAG-01 §5 的頂層 `generation` 整數語意；目前 `buildV2Event()` 對 `input.refs` 一律呼叫 UUID v4 validator，會拒絕合法整數 generation，並增加 rejectedFieldCount。 | 頂層 generation／previousGeneration／nextGeneration 使用各自既有 bounded integer 規則；所有 opaque refs 仍須 cryptographically secure UUID v4。不得放寬成任意 number/string，也不得變更 schemaVersion、Session、cap 或其他 ref 語意。 |
+| WP-02 parent operation continuity（P0） | 可補足 toggle／save／target 因果鏈，與 operationRef 語意相符。 | 同一 create/edit operation 才共用 parent operationRef；新卡在正式 card identity 建立前不得產生 cardRef。並行卡片操作不可共用／覆寫單一全域 current operation context；事件須沿明確操作 context 傳遞，避免交錯污染。 |
+| WP-03 Effect-to-target context（P0/P1） | effectRef／generation 從 target create 延續到 UI，可強化現有階段關聯。 | 只傳遞已存在的 Effect context；不改 Effect dependencies、cleanup、abort、cache、State 或 request 行為。generation 依 WP-01 的頂層整數契約處理。 |
+| WP-04 Edge validation subreason（P0） | 可用同一次已取得的 Trip snapshot 將既有 broad rejection reason 細分為安全 enum。 | 必須證明 accepted／rejected 結果、HTTP／response 業務語意與 Provider dispatch 完全不變；不可增加 SELECT／DB read、RPC 或把原始 ID／內容寫入 log。 |
+| WP-05 per-POST edgeRequestId（P1） | 與 DIAG-01 每 POST 一個 Edge request identity、每次 retry 使用新 request ID 的語意一致。 | 一次 POST 內 batch items／ingress／response 使用同一 ID；retry 產生新 edgeRequestId，logical correlationId 與 targetRef 維持原關聯。不得把 Supabase execution_id 當作自訂 edgeRequestId，兩者只有在有可驗證關聯時才可互相對照。 |
+| WP-06 showWeather provenance（P1） | 可觀測既有 merge／readback 的欄位來源與結果。 | 僅記錄既有流程已取得的 boolean／enum／version presence 等摘要；不得加讀取、匯出原始 Trip/Card 欄位或完整 payload。 |
+| WP-07 auto-disable save outcome（P2） | 可補足 Promise resolved 與實際 local／cloud save outcome 的差異。 | 只能使用既有 callback 回傳值；不得重複保存、增加 readback 或改 auto-disable 行為。 |
+| WP-08 viewport observation（Conditional P2） | 非第一輪必要。 | 僅當 R1 證明 DOM connected／computed visible 仍不足以解釋實際不可見症狀時再考慮；不先行加入長期 observer。 |
+
+**W-01 額外整合條件：**
+
+- 現有 typed data allowlist 尚無 M 提案的 `endpointRole` enum；這是 domain data schema 缺項，不得將其混入頂層 refs。W 的 generation 則是頂層 envelope 數字，必須在 ref sanitizer 與 data sanitizer 之間明確分流。
+- WP-02 與 WP-03 應以同一 operation／Effect context 傳遞模型整合，不能各自引入互相競爭的 context store。
+- R1（原始症狀／Trip A→B→A）與 R2（Effect signature）需分開 Session；不混合測試。
+- 本輪沒有新 Android 實機證據；W-01 根因仍 BLOCKED，不開始 W-02。
+
+### 17.4 M-01 M-D1／M-D2／M-D4 提案審查
+
+**審查結論：三項方向均可在既有 Recorder／v2 envelope 範圍內處理，但需先補足事件 schema、context 清理及 equality 定義；全數維持 Proposed。**
+
+| 工作包 | 審查結果 | 必要邊界／待補條件 |
+|---|---|---|
+| M-D1 endpoint opaque refs | 與既有 top-level `estimateRef`／`cardRef`／`placeRef` 相容；一筆 Estimate 以 origin／destination 兩筆 observation 能避免把端點折疊。 | `endpointRole` 必須新增為 domain data 的明確 enum（僅 `origin`／`destination`）；目前 sanitizer 尚未定義此 key／enum。raw Card／Place ID、place key、地址、座標與 Estimate payload 不得輸出。五種 caller 均須使用既有 travel node adjacency 語意，不能假設陣列下一項就是 destination。 |
+| M-D2 same-runtime context accumulation | 只在記憶體累積 Trip＋estimateRef context，並在對應的既有 Cloud hydration／error-recovery snapshot 上比較，符合不新增 remote read／不跨 runtime 持久化原則。 | 必須定義 consume／retain／discard 生命週期：僅正確 Trip、有效 revision 及真正 Cloud snapshot 可消費；Local／Pending、offline、null／failed snapshot、stale revision 不得消費。另需設定有限的 context 數量／生命週期及清理點；超限或 runtime 結束時只能標示不可比較／unknown，不可靜默遺失後宣稱完整，也不可把 context 寫入 LocalStorage／IndexedDB。 |
+| M-D4 Estimate persistence equality | 將 content equality、expiry validity、hydration source 分開是正確方向；missing baseline 必須為 UNKNOWN。 | endpoint refs 是 runtime-scoped alias，不是 Cloud 持久化欄位；只能在同一 runtime 由既有 snapshot 重新映射同一 opaque refs 後比較，不可持久化或跨 reload 配對。原始 originKey／destinationKey、queriedAt／expiresAt、地址／日期時間不得寫入診斷 JSON；只能在記憶體內比較並輸出安全結果／boolean／enum。 |
+
+**M-01 equality 欄位未決項：**
+
+- `mode`、`durationSeconds`、`distanceMeters`、起訖端點身份及 Transit `departureTimeBasis` 是既有 Estimate 資料的語意欄位候選；仍需確認各欄位的精確比較規則及 optional/missing 語意。
+- `expiresAt` 需拆成「保存欄位是否一致」與「目前 expiryValid」；已過期但保存內容相同，不得直接判為 persistence mismatch。
+- `queriedAt`、`transitDaytimeFallback`、`transitVehicle` 暫不升為必要 equality 欄位；須先決定它們是 persisted content、calculation semantics 或 provenance。未定義前不得以缺少它們宣告 mismatch。
+- 不論本次 hydration 選取 Cloud、Local 或 Pending，均須分開記錄 source 與 comparison result。沒有既有 Cloud snapshot 或 baseline 時為 comparison unavailable／UNKNOWN，不能以新增讀取補足。
+- 工作樹既有 M-01 變更已將 Estimate owner refs 移入 v2 envelope 並擴充 dedupe signature；此變更與本提案方向相容，但不等同 M-D1 endpoint pair／M-D2 context／M-D4 完整 equality 已完成。
+
+### 17.5 T-01 §9 提案範圍審查
+
+**審查結論：T-01 診斷事件契約相容；但 §9.2 的主要修改不是「紀錄功能」，而是 Trip 保存產品行為與交易順序變更，不能納入 DIAG-01 診斷實作授權。**
+
+- 已有 Trip Editor instrumentation 的 operationRef／rpcOperationId／pendingRevisionId／Lease／CAS／Save RPC／Readback／Pending／UI 階段語意，均符合 DIAG-01 §6、§7、§8、§12；現有已授權的本機診斷事件不需另造第二套。
+- §9.2 的 per-Trip coordinator、Editor／autosync 互斥、修改 Pending dispatch 時點，以及增加天數 Save RPC→Metadata CAS、減少天數 Metadata CAS→Save RPC，會改變真正的保存順序、版本推進及中間雲端狀態，屬產品保存流程修正，而非單純 diagnostics instrumentation。
+- 這些變更觸及 DIAG-01 §1.2／§14「只觀測、不改產品 Lease／CAS／Save／Retry 行為」邊界。不得以 DIAG-01 審查或既有 T-01 diagnostics 授權推導為已核准修改。
+- T-01 §9.4 的 TDD-01～04、05～20 可作為獨立保存流程修正的候選驗收，但必須先由 T-01／ADR 決策路徑另行確認保存順序、CAS version／updated_at 與 DB trigger 相容性、部分成功 recovery 及 immutable Cloud baseline；尤其增加天數先 Save RPC 後 CAS 的版本基準與 CAS 失敗後 Pending recovery，尚不能只靠 Gateway 時序或靜態 parser 規則認定安全。
+- 本輪不修訂 ADR-001、不放寬 `isTripContent()`／`toTripRecord()`、不變更 Lease／RPC／DB，也不開始 T-01 產品流程實作。T-01 根因與三種真實登入 Session Exit gate 仍 BLOCKED；T-02／T-03 不開始。
+
+### 17.6 整合後的工作邊界與交付順序建議
+
+1. **共用 Recorder contract 修正：** 先以 TDD 修正頂層 generation 數值驗證，保留 opaque UUID v4 驗證；同時在 schema 審查通過後為 M 的 `endpointRole` 加入明確 enum 與 privacy/export regression。這是共用 Recorder 層，不改 event schemaVersion、event cap、queue、Session 或歷史 v1 格式。
+2. **W-01 diagnostic refinement：** WP-01 至 WP-07 依 P0→P1→P2 的相依順序補齊；WP-08 只由 R1 實機結果決定。WP-02／WP-03 共用 parent／Effect context，不建立第二套追蹤機制。
+3. **M-01 Route Estimate diagnostic refinement：** M-D1 先建立雙 endpoint envelope observation 與五 caller pairing；M-D2 再驗證同 runtime context 累積／Trip 隔離／有限清理；M-D4 最後依明確欄位契約比較。不得加入成功 Save 後 Readback。
+4. **T-01 保存流程方案：** 從 DIAG-01 instrumentation workstream 分離，沿 T-01／ADR 專案決策程序獨立審查。只有在另行核准保存行為變更後才可進行相應實作與 20 項 TDD。
+5. 所有 Proposed 工作包均須使用 Red→Green→Regression，並分別記錄本機測試與 Android／正式 Edge 驗收；任何診斷 incomplete／not_observed 不可宣稱領域端到端 PASS。
+
+### 17.7 審查狀態與下一步
+
+- **本輪整合審查：** Review completed；沒有修改或取代既有 Accepted 契約。
+- **仍為 Proposed：** W-01 §18 WP-01～WP-08；M-01 M-D1／M-D2／M-D4；以及 T-01 §9 的保存流程修正提案。
+- **可確認符合既有契約的方向：** W generation typed validation、W operation／Effect continuity、W same-snapshot validation subreason、M endpoint opaque refs／same-runtime readback context／unknown equality、T 現有診斷階段事件語意。
+- **尚待明確決策：** M `endpointRole` enum 及 equality 欄位；M context 清理政策；W／M 新診斷工作包的實作授權；T-01 保存順序與 coordinator 的獨立產品決策。
+- **仍待外部證據：** 有效登入 Session 的 W／M／T 操作事件鏈、Android R1／R2、正式 Edge 自訂 log 可查閱性及 retention／sampling／query coverage。缺失資料仍標示 `not_observed`。
+- **Git／程式狀態：** 本輪僅更新本文件與決策索引；未修改程式、測試、DB、Secrets、Cron、Edge 部署，未 stage／commit／push。原有工作樹修改保留。
+- **下一步：** 等候使用者對 Proposed 診斷工作包與 T-01 獨立保存流程方案分別作成決策；未取得明確授權前，不開始新提案的程式／測試實作。
+
+---
+
+## 18. 2026-12-03 第二輪整合審查：DIAG-01 統一負責跨線診斷實作與 TDD
+
+### 18.1 責任界定與本輪證據
+
+DIAG-01 是 M／W／T 診斷紀錄程式的統合工作線，負責跨線需求審查、共用事件與 Recorder 契約、整合修改設計、跨線 TDD、實際整合及回歸驗收。W／M／T 保留領域問題定義、專屬事件語意及各自根因 Exit Gate；不得因此把共用診斷需求退回三條線分別設計／實作，也不得建立第二套 Recorder。
+
+本輪重新讀取目前 develop 的 M-01 診斷設計、M-01 2026-12-03 gap／TDD plan、M-01 A–E 調查主檔、W-01 §15–§18、T-01 diagnostics design、T-01 §9 保存流程提案、DIAG-01 §5–§14、ADR-001／ADR-002 相關契約及實際 Recorder／caller 程式。不是沿用先前摘要作為審查證據。
+
+Git 基準：develop／origin/develop 同步於 cdb33f9；工作樹僅有 DIAG-01 主檔及 docs/decisions/README.md 兩份既存修改。本輪保留，未重設、覆寫、commit／push。
+
+本輪交付為重新審查與整合修改計畫；尚未開始程式／測試修改。Proposed 內容仍須使用者核准後實作。T-01 §9 產品保存交易變更另列，不因 DIAG-01 統合責任而自動納入診斷程式授權。
+
+### 18.2 實際程式事實與上一輪更正
+
+1. src/utils/temporaryRouteDiagnostics.ts 的 RouteDiagnosticEvent.generation 型別及 numberBounds 已定義 bounded integer；但 buildV2Event() 目前對 input.refs 逐欄一律呼叫 isUuidV4(value)。因此放在 envelope refs 的 generation／previousGeneration／nextGeneration 整數會被拒絕。這是共用 Recorder 對既有 DIAG-01 envelope 型別的實作缺口，應由 DIAG-01 統一修正。
+2. 同檔 SAFE_DIAGNOSTIC_KEYS／stringEnums 尚未定義 M-01 提案的 endpointRole。它是 domain data 固定 enum，不是 opaque ref；須加入明確 enum allowlist，沿用一般 typed sanitizer 的拒絕及 rejectedFieldCount 行為。
+3. src/hooks/useTripWorkspace.ts 的 routeEstimateReadbackContextRef 現在已是 array，但 Save 時仍以 routeEstimateReadbackContextRef.current = routeEstimateDiagnostics 覆蓋前一批。M-D2 真正缺口是多批 context 的累積、去重、Trip 隔離、revision 配對、成功消費及有限清理生命週期，不是把 scalar 改成 array。
+4. M-01 gap plan 已將先前 owner refs 修正排除於 M-D1：saved_estimate_validation 的 origin owner cardRef/placeRef 已放入 envelope；尚缺每筆 Estimate 的 origin／destination paired endpoint observation 與五種 Save caller 正確配對。新計畫不應重做既有修正。
+5. ItineraryPage 的五種 Save caller 為 manual-save、card-save-auto-route、card-delete-auto-route、copy-cards-auto-route、time-adjustment。端點配對必須沿用 itineraryTravel.ts 的有效旅行節點／相鄰路段語意，不可用陣列下一項推定 destination。
+6. T-01 diagnostics design 的 operationRef／rpcOperationId／pendingRevisionId、Lease／Metadata CAS／Version／Save RPC／既有 Readback／Pending／UI 分層事件，已於 2026-12-02 取得明確授權並完成本機實作／驗證。這不是本輪待重新設計的 Proposed diagnostics 工作；DIAG-01 應將它納入共用 schema／privacy／cap／Session gating／跨 domain regression。
+7. M-01 新計畫明確排除 M-D3 跨完整 runtime reload baseline 持久化，並禁止成功 Save 後新增 Cloud readback；兩者是整合硬性拒絕項，不得重新引入。
+
+### 18.3 逐項審查意見
+
+| 來源 | 審查決定 | DIAG-01 統合意見 |
+|---|---|---|
+| W WP-01 generation typed refs | 接受，修正實作 | 頂層 generation 依欄位 schema 做 bounded integer 驗證；opaque UUID refs 繼續 UUID v4 驗證。不能把 number 一概放行，也不能只在 data sanitizer 修補。 |
+| W WP-02 parent operation continuity | 接受，修正 context 傳遞 | 一次 create/edit 使用單一 parent operationRef，連結 toggle／save／target；新卡正式 identity 建立前不產生 cardRef，Save 後僅使用既有正式 refs 補齊。並行操作不可使用單一 mutable global context。 |
+| W WP-03 Effect-to-target context | 接受 | 沿既有 Effect context 傳遞 effectRef／generation／tripRef；不得改 Effect dependency、cleanup、abort、cache、State 或 request 行為。與 WP-02 共用明確 operation context。 |
+| W WP-04 Edge validation subreason | 接受 | 以同一份已取得 Trip snapshot 的驗證結果回傳固定安全 enum；不得增加 SELECT／RPC，不得改 accepted/rejected、HTTP response 或 Provider dispatch。 |
+| W WP-05 per-POST edgeRequestId | 接受 | 每次實際 POST 一個 edgeRequestId；POST 內 batch items／Edge events／response 共用；retry POST 使用新 ID，logical correlationId／targetRef 不變。不得與 Supabase execution_id 混為一談。 |
+| W WP-06 showWeather provenance | 接受，限既有值 | 記錄現有 merge／readback 已取得的 boolean／enum／version presence、source／conflict 摘要；不得新增 readback 或輸出原始 Trip／Card。 |
+| W WP-07 auto-disable save outcome | 接受，限既有 callback | 區分 Promise resolved 與 localSaved／cloudSynced；不重複保存、不新增 readback、不改 auto-disable。 |
+| W WP-08 viewport observer | 暫不接受第一輪 | 只有 R1 仍證明 DOM connected／computed visible 不足以解釋症狀時，才另評估一次性 viewport observation；不加入常駐 observer。 |
+| M M-D1 endpoint pair | 接受，補 schema | 每筆 Estimate 產生 origin／destination 兩筆 endpoint observation，共用 estimateRef／correlationId／operationRef；envelope cardRef／placeRef 分別指向端點；data 只增加 endpointRole=origin／destination enum。既有 owner refs 修正不重做。 |
+| M M-D2 context accumulation | 接受，補生命週期 | 以 Trip＋estimateRef 作 runtime 內待核對 context identity；支援同 Trip 多次 Save、跨 Trip 隔離、重複 hydration 去重。只在對應既有 Cloud snapshot／既有 error-recovery readback 真正取得時消費。Local／Pending／offline／null／failed／stale revision 不得消費。須定義有界容量／TTL／Session stop／runtime teardown 清理；超限標 incomplete／UNKNOWN，不可靜默丟棄後宣稱完整。 |
+| M M-D4 equality | 接受，收斂欄位語意 | 同一 runtime 有可核實 baseline 與既有 Cloud snapshot 才比較。endpoint identity、originKey／destinationKey、mode、durationSeconds、distanceMeters、expiresAt 欄位內容、Transit departureTimeBasis 為 content equality 候選；expiryValid 獨立計算。queriedAt、transitDaytimeFallback、transitVehicle 暫列 provenance，不列必要 equality。缺 baseline／欄位為 UNKNOWN，不推定 mismatch。 |
+| M-D3 跨完整 runtime 持久化 | 拒絕 | 不寫 LocalStorage／IndexedDB／DB／遠端，不用 fingerprint／hash／時間近似跨 runtime 配對。reload／PWA restart 後沒有 baseline 即 UNKNOWN。 |
+| 成功 Save 後新增 Cloud readback／targeted version RPC | 拒絕 | 違反 DIAG-01 §11.6；僅觀察既有正常 hydration 與既有 Save error recovery readback。 |
+| T 已有 Trip Editor diagnostics instrumentation | 維持 Accepted／已完成 | 不另造 T 專屬 Recorder，不重新實作已完成 instrumentation；納入共用 schema／privacy／cap／Session gating／跨 domain regression。 |
+| T-01 §9 per-Trip coordinator 與天數保存順序 | 不納入 DIAG-01 診斷實作 | 這是產品寫入互斥與交易順序變更，不是紀錄埋點。保留 T-01 Proposed，由獨立產品／ADR 決策核准後執行其 20 項 TDD。DIAG-01 只確認現有 diagnostics 能觀測其階段，不改 Lease／CAS／Save RPC／Pending。 |
+
+### 18.4 M-01 尚需補足的設計細節
+
+1. Endpoint pair 採兩筆 observation；每筆 event 只使用一組 envelope cardRef／placeRef，endpointRole 為 domain enum。若 Place ref 不存在則省略，不產生假值；兩端事件以相同 estimateRef／operationRef 關聯。
+2. 五種 caller 的 destination 由 caller 當時有效旅行節點／segment 結果取得，不在 Recorder 層重新計算路段。無法證明 destination 時標 endpoint coverage incomplete，不可猜測。
+3. M-D2 使用 runtime memory only；依 Session／Trip／estimateRef 管理。只對可配對 Cloud snapshot 消費。容量上限及 TTL 須於實作前依現有 event budget／合理最大同時保存數訂出保守常數；達上限時停止新增 context 並記 incomplete，不可驅逐仍可能被 hydration 核對的項目而回報完整。Session stop 與 runtime teardown 清理；Trip A hydration 不清除 Trip B。
+4. M-D4 的 originKey／destinationKey 只在記憶體內比較，輸出 boolean／enum，不輸出 key。expiresAt 欄位 equality 與 expiry validity 分離。無 baseline、Cloud snapshot 或必要欄位時為 UNKNOWN；Cloud／Local／Pending source 獨立記錄。
+5. Save RPC saved=true、version 前進或 readbackObserved=false 均不等於 Estimate equality PASS；沒有既有 Cloud hydration 時維持 not_observed／UNKNOWN。
+
+### 18.5 DIAG-01 統合修改計畫（同一工作線負責實作及 TDD）
+
+使用者核准實作後，由 DIAG-01 統一建立測試、修改共用 Recorder，再完成 W／M domain wiring 與跨線 regression。W／M 不各自另建 Recorder／schema；T 已完成 instrumentation 只納入回歸。
+
+**既有成果保留與差異導向測試規則（所有工作包均適用）：**
+
+1. 以 `cdb33f9` 為既有成果基準，先核對並保留已完成的 Estimate owner refs、v2 envelope refs 與 dedupe 實作；不得回退、重寫或以新實作取代，也不得把已完成項目重新列為待辦。
+2. 基準盤點須逐一核對既有 tests／verifier 已覆蓋的行為與案例。原有測試及 verifier 已完整驗證的相同案例，不得再建立重複測試；只為本次確認的差異、缺口或新回歸風險增加測試。
+3. 每個程式修改工作包開始修改前，先執行其相關既有測試／verifier，確認舊測試仍通過並記錄基準結果；若既有測試已失敗，先判明是否為基準既存問題，不得把它混入新測試或宣稱由本次修改造成。修改後再執行新增差異測試及必要的既有回歸。
+4. M-D1 僅新增 Estimate origin／destination endpoint pair 與五種 Save caller 的正確配對測試；不得重測或重做已完成的 owner refs、envelope refs、dedupe 案例。`endpointRole` enum 若確有缺漏，僅補足此配對所需的 schema 欄位與型別驗證，不擴張成既有 refs／dedupe 重建。
+5. M-D2 僅處理 context 覆寫、累積、Trip 隔離、重複去重，以及正確消費／保留／丟棄與清理生命週期；不重複測試 owner refs、endpoint pair 或 equality。
+6. M-D4 僅補齊核准欄位的完整 equality 比較與 `UNKNOWN` 判斷（含缺少 baseline／必要欄位／可用 Cloud snapshot）；不重測 M-D1 配對或 M-D2 context lifecycle，也不新增 Readback。
+
+| 順序 | 工作包 | 預定檔案／元件 | RED → GREEN → REGRESSION |
+|---|---|---|---|
+| 0 | 基準與測試盤點 | AGENTS.md、DIAG-01、Recorder／Weather／Route／Trip tests | 固定 `cdb33f9` 基準，逐項盤點既有測試／verifier 覆蓋及尚缺差異；先執行相關舊測試確認基準，不改程式。 |
+| 1 | 共用 envelope typed refs | src/utils/temporaryRouteDiagnostics.ts、scripts/test-weather-diagnostic-recorder.mjs | RED：generation number 在 envelope refs 被拒絕；測有效／非法 UUID、負數／小數／超界 generation。GREEN：依欄位型別分流驗證，保留 UUID v4 與 bounded integer。REGRESSION：IndexedDB persistence、export、rejectedFieldCount、10,000 cap、v1／v2 fixture、partial export。 |
+| 2 | 共用 domain enum | 同上 Recorder、scripts/verify-temporary-route-diagnostics.mjs | RED：endpointRole 缺 allowlist；任意字串／錯誤 enum 被拒絕。GREEN：只允許 origin／destination。REGRESSION：既有 domain allowlist、敏感欄位拒絕、診斷關閉無額外事件。 |
+| 3 | M-D1 endpoint observations | src/components/ItineraryPage.tsx、src/utils/itineraryTravel.ts、必要 Recorder／Route tests | RED：只針對 origin／destination endpoint pair 缺口及五種 Save caller 配對錯誤建立測試；涵蓋會暴露錯配的非旅行節點與中間節點刪除情境。GREEN：沿用既有 owner refs／envelope refs／dedupe，僅補兩端 observation 與五 caller pairing。REGRESSION：只執行相關既有 Route verifier 確認未破壞相鄰節點語意及業務 request；不複製既有案例。 |
+| 4 | M-D2 context lifecycle | src/hooks/useTripWorkspace.ts、必要純 helper／Hook tests | RED：只針對 context 覆寫造成前批遺失、同 Trip 多次 Save 累積、Trip 隔離、重複 hydration 去重，以及錯誤 consume／retain／discard／清理時機建立測試。GREEN：修正上述 context 管理與生命週期；不改 endpoint pairing 或 equality。REGRESSION：只核對既有 Pending／Local／error-recovery 路徑及 hydration／遠端呼叫數不變，不重建其既有案例。 |
+| 5 | M-D4 equality | src/hooks/useTripWorkspace.ts 或純 comparison helper、M tests | RED：只針對核准欄位完整 equality、欄位差異、expiry 欄位相等但已過期，以及 baseline／必要欄位／Cloud snapshot 缺失時的 UNKNOWN 建立測試。GREEN：補齊 content equality、expiry validity 分離及 UNKNOWN 判斷；不改 context lifecycle 或 endpoint pairing。REGRESSION：確認 Cloud／Local／Pending source 判斷及不新增 Readback；不重複 M-D1／M-D2 測試。 |
+| 6 | W WP-02／WP-03 context integration | src/components/ItineraryPage.tsx、src/services/weatherForecastService.ts、Weather request tests | RED：toggle／save／target operationRef 斷鏈；Effect context 在 target／UI 缺漏。GREEN：沿明確 per-operation context 傳遞，不用 global current context。REGRESSION：並行卡片、Effect replacement、stale response、cleanup／abort 區分、cache／State／DOM 原有行為不變。 |
+| 7 | W WP-04 validation subreason | supabase/functions/weather-forecast/index.ts、diagnostics.test.ts | RED：同一 snapshot 不同拒絕原因被折疊。GREEN：固定安全 enum 描述既有驗證結果。REGRESSION：accepted/rejected、HTTP、Provider dispatch、Trip read 次數不變；Cron 無 Session 不取得 diagnosticOnly 資格。 |
+| 8 | W WP-05 per-POST edgeRequestId | src/services/weatherForecastService.ts、Weather Edge handler／tests、前端 request tests | RED：同一 correlation 下首次 POST／retry 無法區分。GREEN：每 POST 一個 edgeRequestId；batch 共用，retry 新 ID。REGRESSION：不增加 POST 數、不取代 correlationId／execution_id。 |
+| 9 | W WP-06／WP-07 provenance | src/components/ItineraryPage.tsx、src/hooks/useTripWorkspace.ts、Recorder／Hook tests | RED：既有 merge／readback／auto-disable outcome 欄位缺失。GREEN：只記錄已取得的安全摘要與 callback result。REGRESSION：不增加 readback／save，不改 showWeather。WP-08 不列入首輪。 |
+| 10 | T instrumentation 共用回歸 | T-01 diagnostics tests、Recorder tests | 驗證 operationRef／rpcOperationId／pendingRevisionId 不混用；Metadata-only、Save RPC not_started、RPC error＋既有 readback、outcome_unknown、Pending revision guard、UI outcome 語意維持。只修診斷缺口，不實作 T-01 §9 coordinator／保存順序。 |
+| 11 | 跨線整合驗收 | Recorder／Weather／Route／Trip diagnostics tests、相關 verifier、TypeScript／Deno／lint／build／docs links | 同一有效 Session 四 domain 共存；診斷 off 無新增 correlation／events；cap／integrity／privacy／v1-v2 compatibility PASS；業務呼叫計數與既有產品行為不變。 |
+
+整合硬限制：不新增 DB／RPC／Provider fetch／成功 Save 後 Readback／遠端診斷儲存／新匯出入口；不改 Weather eligibility／cache／retry／showWeather、Route eligibility／cache／Reservation／quota／Provider fallback、Trip Lease／CAS／Save RPC／Pending／UI。Edge logs 僅在有效前端 Session correlation 及既有環境旗標符合契約時新增。前端 JSON 與 Edge logs 是獨立證據來源；coverage 未證明時標 not_observed。
+
+### 18.6 T-01 §9 獨立審查意見（不併入診斷程式修改）
+
+T-01 §9 的 per-Trip coordinator 方向有競爭寫入證據支持，但兩種天數保存順序仍是 Proposed，不能只依 Gateway 時序接受為安全交易設計。
+
+- 可接受為待驗假設：Editor 與 Pending autosync 共用同一 Trip coordinator；鎖定權在 useTripWorkspace.ts；autosync 取得鎖後重讀 Pending revision；不同 Trip 可並行；所有路徑釋放鎖。
+- 保存順序需額外證明：增加天數先 Save RPC 再 Metadata CAS，可能先擴大 daysData 而 days 尚未擴大；減少天數先 Metadata CAS 再 Save RPC，可能留下多餘 daysData。須用實際 DB trigger／updated_at／itinerary version／isTripContent()／toTripRecord() 契約驗證每個中間狀態及競爭寫入。
+- 最高風險是部分成功恢復：增加天數 Save RPC 成功但後續 Metadata CAS 失敗時，重試必須辨識 Cloud 已存在的 daysData，不能盲目重送 Save RPC 或使用舊 expectedUpdatedAt；減少天數 Metadata CAS 成功但 Save RPC 失敗時，必須保留可解析的多餘 keys，並能安全完成清理。TDD-07／10／13／14／19 應提供可重入狀態轉換，而不只是保留 Pending。
+- 不得以放寬 parser 解決：isTripContent()／toTripRecord() 是雲端內容有效性保護。若 proposed ordering 產生無法解析的中間 snapshot，先修正交易設計，不得先放寬 parser。
+- ADR-001 邊界：Trip Lease、Save RPC 權限／期限／expected version、Trigger version 推進及 CAS 語意不得被 coordinator 取代或弱化。若保存順序需要改動既有 Accepted 契約，須先提出 ADR 修訂並取得核准。
+- TDD-01～04 coordinator／交錯競態；05～10 增減天數兩段保存及部分成功；11 metadata-only；12／17 Pending revision settle；13／14 RPC outcome unknown；15 跨裝置 Lease／CAS；16 跨 Trip 並行；18 participant hydration／parser；19 recovery 重試；20 既有 Pending／merge／version regression。保留 deferred Promise 動態測試，不接受僅 source regex。
+- 本輪不授權 T-01 §9 程式／測試實作；DIAG-01 只負責目前已 Accepted Trip diagnostics 及跨線整合回歸。
+
+### 18.7 §18.5 核准後實作落地結果（2026-12-03）
+
+**授權與基準**
+
+- 使用者已核准 §18.5；DIAG-01 依同一工作線完成共用 Recorder、W-01、M-01 診斷修改及既有 T-01 instrumentation regression。
+- 實作基準維持 `cdb33f9`。已完成的 Estimate owner refs、v2 envelope refs 與 dedupe 實作完整保留；未回退、重寫或重複建立其既有測試案例。
+- 另以 detached worktree 在原始 `cdb33f9` 執行完整 `npm run build`，既有 tests／verifiers、TypeScript checks 與 production build 全數 PASS；本次 develop 修改後再次執行完整 build 亦 PASS。新增測試只覆蓋本輪差異與缺口。
+
+**落地範圍**
+
+1. **共用 Recorder：** generation／previousGeneration／nextGeneration 依 bounded integer 規則驗證；opaque refs 維持 UUID v4。新增 `endpointRole` 僅允許 `origin`／`destination`，並保留既有 privacy、export、cap 與 v1／v2 相容規則。
+2. **M-D1：** 每筆 Estimate 輸出 origin／destination paired endpoint observations；五種 Save caller 依既有 travel-node adjacency 配對。既有 owner refs、envelope refs、dedupe 不重做。
+3. **M-D2：** runtime memory context store 支援覆寫修正、多批累積、Trip 隔離、Trip＋estimateRef 去重、revision guard、Cloud snapshot 成功消費、Local／Pending／offline／null／failed／stale 保留；TTL 10 分鐘、容量 100，超限／過期標 incomplete／UNKNOWN，不靜默驅逐。Session stop 與 hook teardown 清理；不寫入 LocalStorage／IndexedDB。
+4. **M-D4：** 比較 endpoint identity、originKey／destinationKey、mode、durationSeconds、distanceMeters、expiresAt 欄位內容及 Transit departureTimeBasis；expiry validity 獨立判斷。缺 baseline／必要欄位／Cloud snapshot 回報 UNKNOWN，不輸出原始 keys。
+5. **W WP-02／WP-03：** per-card operationRef 從 showWeather toggle／Save 延續至 target create／dispatch、result、cache write、state commit、DOM observation；effectRef／generation 逐 target 傳遞。in-flight reuse 保留原 POST 的 target／operation／effect identity，另記錄 reuse 關聯；不使用 global current context。
+6. **W WP-04：** 同一既有 Trip snapshot 細分 day_missing、card_missing、invalid_card_data、show_weather_false、place_missing、place_mismatch、forecast_date_mismatch、time_snapshot_mismatch；未增加 Trip read，accepted／rejected 與 response 業務結果不變。
+7. **W WP-05：** 每次實際 POST／retry 產生獨立 edgeRequestId；同一 batch 共用，retry 使用新 ID。前端 dispatch、Edge ingress／structured logs、response 與後續 cache／state evidence 可對應；不增加 POST 數。
+8. **W WP-06／WP-07：** showWeather merge 記錄 base／local／latest／resolved boolean、presence、conflict、chosenSource；既有 readback 記錄 expected／actual、version（可取得時）及 UNKNOWN；auto-disable 僅使用既有 Save callback 的 localSaved／cloudSynced 結果。不新增 Readback／Save。
+9. **T instrumentation：** 既有 Trip diagnostics 僅納入共用 regression；未修改 T-01 §9 coordinator、Lease／CAS／Save RPC 或天數保存順序。M-D3、W WP-08 仍不納入本輪。
+
+**驗證結果**
+
+- `npm run build`：PASS；完整既有 verifier、Recorder／Route context／Weather request tests、TypeScript app/node checks、production Vite build、PWA precache 與 postbuild security／bundle checks 均通過。
+- `npm run test:weather-edge-diagnostics`：4 passed、0 failed；包含 subreason、單次 Trip read、業務結果不變及 edgeRequestId ingress／response 關聯。
+- `node scripts/test-trip-workspace-recovery-lifecycle.mjs`：PASS。
+- `git diff --check`：PASS。
+
+**未執行事項與狀態邊界**
+
+- 未新增 DB／RPC／Provider fetch／成功 Save 後 Readback／遠端診斷儲存；未修改業務 eligibility、cache、retry、Lease、CAS、Save RPC 或 UI 行為。
+- Edge Function 只有本機程式與測試變更，未部署；未操作 DB、Secrets、Cron。
+- Git 未 stage／commit／push；既存 `docs/decisions/README.md` 修改保留。工作成果仍在 `develop` 本機工作樹。
+- W-01、M-01、T-01 根因調查仍各自 BLOCKED；本輪診斷程式與本機測試 PASS 不代表 Android／正式 Edge 端到端證據完成，也不代表領域根因 Exit PASS。
+- T-01 §9 產品保存方案仍須沿獨立 ADR／T-01 決策路徑核准；不得由本次 §18.5 授權推導實作權限。
+
+### 18.8 2026-12-03 DIAG-01 重新驗收與缺陷修正紀錄
+
+**重新驗收責任界線**
+
+本次只處理 DIAG-01 已接受的共用診斷實作、跨 domain 整合、TDD 與驗證程序；不追蹤 W／T／M 領域根因調查進度，也不把領域根因 Exit Gate 納入本次 DIAG-01 本機整合驗收。未取得本節所列本機驗收證據前，不得宣告整合完成。
+
+**本輪重新審查發現並修正**
+
+1. **M-D4 非 Transit equality 缺陷：** 原 comparison 將非 Transit 的 `departureTimeBasis` 比較值直接作為 `contentMatches` 條件。當非 Transit Estimate 沒有此欄位時，該值應為 not applicable，而不是 equality failure。新增 Drive fixture，先確認測試因 `departureTimeBasisMatches` 與 equality 結果失敗，再修正為非 Transit 回傳 `null` 並從 Transit-only equality 排除。Transit 仍要求 baseline／Cloud 均有 departureTimeBasis，缺失維持 UNKNOWN。
+2. **Weather cache diagnostic 欄位剝除：** 將診斷欄位從結果物件中明確刪除後再寫 LocalStorage，避免 destructuring 暫存變數觸發 no-unused-vars，同時保留診斷欄位不得進入產品 cache 的原契約。
+3. **Edge validation 測試清理：** 移除驗證迴圈未使用的 `cardId` 解構變數，仍逐一驗證所有 validation subreason。
+4. **靜態 verifier 語法耦合：** `verify:temporary-route-diagnostics` 原先只接受 `diagnostic_edge_request_id: _edgeRequestId` 解構寫法，無法驗證等效的明確欄位刪除。已改為只檢查 cache persistence 區段是否剝除四個診斷欄位：`diagnostic_edge_request_id`、`diagnostic_effect_ref`、`diagnostic_generation`、`diagnostic_operation_ref`。
+
+**TDD／驗證證據**
+
+- M-D4：新增非 Transit 無 `departureTimeBasis` fixture；修正前 RED，修正後 `npm run test:route-estimate-diagnostic-context` PASS。
+- `npm run lint`：PASS（修正前 5 個 unused-vars 錯誤；修正後 0 error／0 warning）。
+- `npm run verify:temporary-route-diagnostics`：PASS（已改為驗證 cache privacy contract，不依賴特定解構語法）。
+- `npm run test:weather-diagnostic-recorder`：PASS；涵蓋 persistence、JSON export、privacy、v2 envelope refs、bounded generation、`endpointRole` enum、拒絕計數及 Session stop 清理通知。
+- `npm run test:weather-request-diagnostics`：PASS；涵蓋 per-target correlation、Edge echo 與 Route HTTP context preservation。
+- `npm run test:route-estimate-diagnostic-context`：PASS；涵蓋 context 累積、去重、Trip 隔離、revision guard、Cloud-only consume、TTL／capacity incomplete 及 equality／UNKNOWN。
+- `npm run test:trip-workspace-recovery-lifecycle`：PASS。
+- `npm run test:weather-edge-diagnostics`：4 passed、0 failed；涵蓋有效 Session／flag gating、Provider dispatch／response、per-target correlation、validation subreason 與單次 Trip read。
+- `npm run build`：PASS；完整既有 build verifier、App／Node TypeScript no-emit、production Vite build、PWA precache、postbuild browser-security 及 weather bundle checks 均成功。
+- `deno check --cached-only supabase/functions/weather-forecast/index.ts`：PASS。
+- `npm run verify:docs-links`：PASS，192 份 Markdown／496 個本地目標。
+- `git diff --check`：PASS。
+
+**程式流核對與限制**
+
+- Route Estimate context 僅在既有 `getCloudTripRecord` 已取得 Cloud snapshot，且 `getTripDetail` 成功後才可消費；未新增成功 Save 後 readback、targeted RPC 或其他 Cloud read。
+- Context 僅存 runtime memory；Session stop listener 與 hook teardown 清理；未寫 LocalStorage／IndexedDB。
+- Weather Edge 測試確認 validation subreason 共用單一既有 Trip snapshot，Trip read 次數維持 1；本輪未增加 DB／RPC／Provider fetch。
+- Weather cache 只保存產品資料；四個 Edge diagnostic correlation 欄位不寫 LocalStorage。
+- 本次未修改 Lease／CAS／Save RPC／Pending／產品 eligibility、cache、retry 或 UI 行為；未部署 Edge Function，未操作 DB／Secrets／Cron。
+- 本機 DIAG-01 整合驗收依目前列出的檢查為 PASS；這不代表 Android 實機與正式 Edge log 的端到端證據已取得，也不代表 W／T／M 領域根因已完成。V3.11.19 是本輪 DIAG-01 整合修正的發布版本；本輪 DIAG-01 工作於此版本暫時結束。後續若有新診斷需求待使用者重新下達指令後才重新啟動；不自動追蹤 W／T／M 根因進度。

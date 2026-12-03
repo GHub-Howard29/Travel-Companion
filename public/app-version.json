@@ -1,12 +1,13 @@
 {
-  "version": "3.11.18",
+  "version": "3.11.19",
   "minimumSupportedVersion": "3.9.27",
-  "releaseDate": "2026-12-02",
+  "releaseDate": "2026-12-03",
   "releaseNotes": [
     "此為 DEBUG／PATCH 版本。",
-    "修正 PWA 更新失敗後的恢復入口：僅在同一新版 Service Worker 仍為 waiting／installed 時，提供一次真正的「重新接管」，不重新下載或重跑更新檢查。",
-    "新增 Service Worker SKIP_WAITING MessageChannel ACK；只有預期 Worker 已 activated 且 active／controller 均完成接管，才會重新載入新版頁面。",
-    "接管不可用或唯一一次人工重試失敗時，提示完整關閉並重新開啟 Travel-Companion。Android standalone 實機驗收仍待完成，尚不宣稱原始 Android handoff timeout 根因已排除。"
+    "整合並修正 DIAG-01 本輪 Weather／Route 診斷觀測缺口及驗收缺陷，保留既有業務流程與診斷資料隱私邊界。",
+    "修正非 Transit Route Estimate equality 對 Transit departureTimeBasis 的不適用比較；診斷差異不再誤判為 mismatch。",
+    "明確剝除 Weather Edge diagnostic correlation 欄位，避免寫入 LocalStorage cache；校正靜態 verifier 以驗證契約而非特定語法。",
+    "DIAG-01 本輪工作於 V3.11.19 暫時結束；後續新整合需求待使用者重新下達指令。此版本不代表 W／T／M 領域根因調查完成。"
   ],
   "forceUpdate": false
 }

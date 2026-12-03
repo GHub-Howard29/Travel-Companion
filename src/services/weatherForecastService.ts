@@ -47,6 +47,10 @@ export interface WeatherForecastItem {
   diagnostic_target_ref?: string;
   diagnostic_requested_target_ref?: string;
   diagnostic_target_ref_echoed?: boolean;
+  diagnostic_edge_request_id?: string;
+  diagnostic_effect_ref?: string;
+  diagnostic_generation?: number;
+  diagnostic_operation_ref?: string;
   provider_group_ref?: string;
 }
 
@@ -244,15 +248,20 @@ export const storeWeatherForecastResults = (
   const existing = loadWeatherForecastCache(tripId);
   const merged = { ...existing };
   for (const result of results) {
-    if (result.weather && result.fetched_at) merged[result.request_id] = result;
+    const persistedResult = { ...result };
+    delete persistedResult.diagnostic_edge_request_id;
+    delete persistedResult.diagnostic_effect_ref;
+    delete persistedResult.diagnostic_generation;
+    delete persistedResult.diagnostic_operation_ref;
+    if (result.weather && result.fetched_at) merged[result.request_id] = persistedResult;
     else if (result.status === "ineligible") merged[result.request_id] = {
-      ...result,
+      ...persistedResult,
       refresh_stopped: true,
       arrival_time: result.arrival_time,
       departure_time: result.departure_time,
     };
     else if (result.status === "long_range") merged[result.request_id] = {
-      ...result,
+      ...persistedResult,
       retry_after: result.retry_after ?? new Date(Date.now() + 6 * 3600000).toISOString(),
     };
     else if ((result.status === "unavailable" || result.status === "waiting") &&
@@ -261,7 +270,7 @@ export const storeWeatherForecastResults = (
       message: result.message ?? "更新失敗，顯示上次資料",
       refresh_retry_required: true,
     };
-    else merged[result.request_id] = result;
+    else merged[result.request_id] = persistedResult;
   }
   let writeSucceeded = false;
   if (typeof window !== "undefined") {
@@ -277,6 +286,10 @@ export const storeWeatherForecastResults = (
       event: "weather_local_cache_write",
       refs: {
         correlationId: result.trace_id,
+        edgeRequestId: result.diagnostic_edge_request_id,
+        effectRef: result.diagnostic_effect_ref,
+        generation: result.diagnostic_generation,
+        operationRef: result.diagnostic_operation_ref,
         tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
         cardRef: getRouteDiagnosticCardRef(result.request_id) ?? undefined,
         placeRef: getRouteDiagnosticPlaceRef(result.place_id) ?? undefined,
@@ -295,6 +308,13 @@ export const storeWeatherForecastResults = (
   return merged;
 };
 
+export interface WeatherRequestDiagnosticContext {
+  effectRef: string | null;
+  generation: number;
+  tripRef: string | null;
+  operationRefsByCard?: ReadonlyMap<string, string>;
+}
+
 type WeatherRequestItem = {
   card_id: string;
   place_id: string;
@@ -303,6 +323,9 @@ type WeatherRequestItem = {
   arrival_time: string;
   departure_time: string;
   diagnostic_target_ref?: string;
+  diagnostic_effect_ref?: string;
+  diagnostic_generation?: number;
+  diagnostic_operation_ref?: string;
 };
 
 const getWeatherRequestItems = (
@@ -311,6 +334,7 @@ const getWeatherRequestItems = (
   diagnosticsActive: boolean,
   correlationId: string | null,
   tripId: string,
+  diagnosticContext?: WeatherRequestDiagnosticContext,
 ): WeatherRequestItem[] => Object.entries(daysData).flatMap(([dayKey, cards]) => {
   const dayNumber = Number(dayKey);
   if (!Number.isSafeInteger(dayNumber) || dayNumber < 1) return [];
@@ -322,12 +346,16 @@ const getWeatherRequestItems = (
       const targetRef = diagnosticsActive
         ? getRouteDiagnosticTargetRef(`${card.id}|${card.place.placeId}|${forecastDate}|${time.arrivalTime}|${time.departureTime}`)
         : null;
+      const operationRef = diagnosticContext?.operationRefsByCard?.get(card.id);
       if (diagnosticsActive && correlationId) recordDiagnosticEvent({
         domain: "weather",
         event: "weather_target_created",
         refs: {
           correlationId,
-          tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
+          effectRef: diagnosticContext?.effectRef ?? undefined,
+          generation: diagnosticContext?.generation,
+          operationRef,
+          tripRef: diagnosticContext?.tripRef ?? getRouteDiagnosticTripRef(tripId) ?? undefined,
           cardRef: getRouteDiagnosticCardRef(card.id) ?? undefined,
           placeRef: getRouteDiagnosticPlaceRef(card.place.placeId) ?? undefined,
           targetRef: targetRef ?? undefined,
@@ -339,6 +367,9 @@ const getWeatherRequestItems = (
         arrival_time: getWeatherTimeSnapshot(card).arrivalTime,
         departure_time: getWeatherTimeSnapshot(card).departureTime,
         ...(targetRef ? { diagnostic_target_ref: targetRef } : {}),
+        ...(diagnosticContext?.effectRef ? { diagnostic_effect_ref: diagnosticContext.effectRef } : {}),
+        ...(diagnosticContext ? { diagnostic_generation: diagnosticContext.generation } : {}),
+        ...(operationRef ? { diagnostic_operation_ref: operationRef } : {}),
       }];
     })()
     : []);
@@ -376,9 +407,12 @@ const requestTripWeatherBatch = async (
   const targetGroups = [...targets.values()];
   const batchCount = Math.ceil(targetGroups.length / 10);
   const results: WeatherForecastItem[] = [];
+  const edgeRequestIdsByCardId = new Map<string, string>();
   for (let offset = 0; offset < targetGroups.length; offset += 10) {
     const batch = targetGroups.slice(offset, offset + 10).flat();
     const batchIndex = Math.floor(offset / 10) + 1;
+    const edgeRequestId = correlationId ? createRouteDiagnosticTraceId() : null;
+    if (edgeRequestId) for (const item of batch) edgeRequestIdsByCardId.set(item.card_id, edgeRequestId);
     const startedAt = Date.now();
     const forecastTypes = new Set(batch.map((item) => !item.arrival_time && !item.departure_time
       ? "daily"
@@ -390,7 +424,7 @@ const requestTripWeatherBatch = async (
       retryAttempt,
       requestCount: batch.length,
       forecastType: forecastTypes.size === 1 ? [...forecastTypes][0] : "mixed",
-    }, { traceId: correlationId });
+    }, { traceId: correlationId, refs: edgeRequestId ? { edgeRequestId } : undefined });
     if (correlationId) {
       for (const [targetIndex, item] of batch.entries()) {
         recordDiagnosticEvent({
@@ -398,6 +432,10 @@ const requestTripWeatherBatch = async (
           event: "weather_target_dispatched",
           refs: {
             correlationId,
+            edgeRequestId: edgeRequestId ?? undefined,
+            effectRef: item.diagnostic_effect_ref,
+            generation: item.diagnostic_generation,
+            operationRef: item.diagnostic_operation_ref,
             tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
             cardRef: getRouteDiagnosticCardRef(item.card_id) ?? undefined,
             placeRef: getRouteDiagnosticPlaceRef(item.place_id) ?? undefined,
@@ -408,7 +446,7 @@ const requestTripWeatherBatch = async (
       }
     }
 
-    let data: { results?: unknown; correlation_id?: unknown } | null = null;
+    let data: { results?: unknown; correlation_id?: unknown; edge_request_id?: unknown } | null = null;
     let error: { context?: unknown } | null;
     let invokeRejected = false;
     try {
@@ -416,16 +454,22 @@ const requestTripWeatherBatch = async (
         body: {
           trip_id: tripId,
           items: batch.map((item) => ({
-            ...item,
+            card_id: item.card_id,
+            place_id: item.place_id,
+            day_number: item.day_number,
+            forecast_date: item.forecast_date,
+            arrival_time: item.arrival_time,
+            departure_time: item.departure_time,
             ...(correlationId && item.diagnostic_target_ref
               ? { diagnostic_target_ref: item.diagnostic_target_ref }
               : {}),
           })),
           ...(correlationId ? { correlation_id: correlationId } : {}),
+          ...(edgeRequestId ? { edge_request_id: edgeRequestId } : {}),
         },
         timeout: 45_000,
       });
-      data = response.data as { results?: unknown; correlation_id?: unknown } | null;
+      data = response.data as { results?: unknown; correlation_id?: unknown; edge_request_id?: unknown } | null;
       error = response.error as { context?: unknown } | null;
     } catch {
       invokeRejected = true;
@@ -443,7 +487,7 @@ const requestTripWeatherBatch = async (
         durationMs,
         httpStatus,
         cacheReason: invokeRejected ? "invoke_rejected" : "invoke_error",
-      }, { traceId: correlationId });
+      }, { traceId: correlationId, refs: edgeRequestId ? { edgeRequestId } : undefined });
       console.warn("天氣 Edge Function 呼叫失敗。", {
         error_code: "WEATHER_FUNCTION_INVOKE_FAILED",
         http_status: httpStatus,
@@ -457,6 +501,7 @@ const requestTripWeatherBatch = async (
         departure_time: item.departure_time,
         message: "天氣服務逾時，請稍後重試",
         diagnostic_code: "WEATHER_FUNCTION_INVOKE_FAILED",
+        ...(edgeRequestId ? { diagnostic_edge_request_id: edgeRequestId } : {}),
       })));
       continue;
     }
@@ -470,18 +515,24 @@ const requestTripWeatherBatch = async (
       resultCount: responseResults.length,
       durationMs,
       correlationMatched: !correlationId || data?.correlation_id === correlationId,
-    }, { traceId: correlationId });
-    results.push(...responseResults);
+      edgeRequestIdEchoed: !edgeRequestId || data?.edge_request_id === edgeRequestId,
+    }, { traceId: correlationId, refs: edgeRequestId ? { edgeRequestId } : undefined });
+    results.push(...responseResults.map((result) => ({
+      ...result,
+      ...(edgeRequestId ? { diagnostic_edge_request_id: edgeRequestId } : {}),
+    })));
   }
 
   const resultsByRequestId = new Map(results.map((result) => [result.request_id, result]));
   return items.map((item) => {
     const result = resultsByRequestId.get(item.card_id);
+    const edgeRequestIdForItem = edgeRequestIdsByCardId.get(item.card_id);
     if (result?.place_id === item.place_id && result.forecast_date === item.forecast_date) return {
       ...result,
       arrival_time: item.arrival_time,
       departure_time: item.departure_time,
       trace_id: correlationId ?? undefined,
+      ...(edgeRequestIdForItem ? { diagnostic_edge_request_id: edgeRequestIdForItem } : {}),
       ...(item.diagnostic_target_ref ? {
         diagnostic_requested_target_ref: item.diagnostic_target_ref,
         diagnostic_target_ref_echoed: result.diagnostic_target_ref === item.diagnostic_target_ref,
@@ -497,6 +548,7 @@ const requestTripWeatherBatch = async (
       departure_time: item.departure_time,
       message: "未取得有效天氣回應，請稍後重試",
       trace_id: correlationId ?? undefined,
+      ...(edgeRequestIdForItem ? { diagnostic_edge_request_id: edgeRequestIdForItem } : {}),
       ...(item.diagnostic_target_ref ? {
         diagnostic_requested_target_ref: item.diagnostic_target_ref,
         diagnostic_target_ref_echoed: false,
@@ -514,14 +566,30 @@ export const requestTripWeather = (
   tripId: string,
   departureDate: string,
   daysData: Record<string, ItineraryItem[]>,
+  diagnosticContext?: WeatherRequestDiagnosticContext,
 ): Promise<WeatherForecastItem[]> => {
   const diagnosticsActive = isRouteDiagnosticsActive();
   const correlationId = diagnosticsActive ? createRouteDiagnosticTraceId() : null;
-  const items = getWeatherRequestItems(departureDate, daysData, diagnosticsActive, correlationId, tripId);
+  const items = getWeatherRequestItems(departureDate, daysData, diagnosticsActive, correlationId, tripId, diagnosticContext);
   if (!items.length) return Promise.resolve([]);
 
   const fingerprint = items.map((item) => getWeatherTargetRequestKey(tripId, item)).sort().join(";");
   const requestKey = `${tripId}|${departureDate}|${fingerprint}`;
+  const itemsByCardId = new Map(items.map((item) => [item.card_id, item]));
+  const attachDiagnosticContext = (results: WeatherForecastItem[]) => results.map((result) => {
+    const item = itemsByCardId.get(result.request_id);
+    return {
+      ...result,
+      ...(correlationId ? { trace_id: result.trace_id ?? correlationId } : {}),
+      ...(item?.diagnostic_target_ref ? {
+        diagnostic_requested_target_ref: result.diagnostic_requested_target_ref ?? item.diagnostic_target_ref,
+        diagnostic_target_ref_echoed: result.diagnostic_target_ref_echoed ?? false,
+      } : {}),
+      ...(item?.diagnostic_effect_ref ? { diagnostic_effect_ref: result.diagnostic_effect_ref ?? item.diagnostic_effect_ref } : {}),
+      ...(item?.diagnostic_generation !== undefined ? { diagnostic_generation: result.diagnostic_generation ?? item.diagnostic_generation } : {}),
+      ...(item?.diagnostic_operation_ref ? { diagnostic_operation_ref: result.diagnostic_operation_ref ?? item.diagnostic_operation_ref } : {}),
+    };
+  });
   const existing = weatherRequestsInFlight.get(requestKey);
   if (existing) {
     recordRouteDiagnosticEvent("weather_request_inflight_reused", {
@@ -530,7 +598,37 @@ export const requestTripWeather = (
       cacheReason: "same_operation_pending",
       requestCount: items.length,
     }, { traceId: correlationId });
-    return existing;
+    return existing.then((results) => {
+      const hasOriginalDiagnosticContext = results.some((result) => Boolean(
+        result.trace_id || result.diagnostic_requested_target_ref || result.diagnostic_edge_request_id,
+      ));
+      if (diagnosticsActive && correlationId) {
+        const resultsByCardId = new Map(results.map((result) => [result.request_id, result]));
+        for (const item of items) {
+          const reusedResult = resultsByCardId.get(item.card_id);
+          const requestStatus = reusedResult?.status === "fresh" || reusedResult?.status === "stale"
+            ? "success"
+            : reusedResult?.status === "waiting" ? "pending" : reusedResult?.status === "unavailable" ? "unavailable" : "unknown";
+          recordDiagnosticEvent({
+            domain: "weather",
+            event: "weather_target_inflight_reused",
+            refs: {
+              correlationId: reusedResult?.trace_id ?? correlationId,
+              effectRef: item.diagnostic_effect_ref,
+              generation: item.diagnostic_generation,
+              operationRef: item.diagnostic_operation_ref,
+              edgeRequestId: reusedResult?.diagnostic_edge_request_id,
+              tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
+              cardRef: getRouteDiagnosticCardRef(item.card_id) ?? undefined,
+              placeRef: getRouteDiagnosticPlaceRef(item.place_id) ?? undefined,
+              targetRef: item.diagnostic_target_ref,
+            },
+            data: { source: "weather-effect", cacheDecision: "inflight_reuse", requestStatus, result: "unknown", hasWeather: Boolean(reusedResult?.weather) },
+          });
+        }
+      }
+      return hasOriginalDiagnosticContext ? attachDiagnosticContext(results) : results;
+    });
   }
 
   const request = (async () => {
@@ -558,12 +656,13 @@ export const requestTripWeather = (
     } : result);
   })();
 
-  weatherRequestsInFlight.set(requestKey, request);
+  const requestWithContext = request.then(attachDiagnosticContext);
+  weatherRequestsInFlight.set(requestKey, requestWithContext);
   const clearRequest = () => {
-    if (weatherRequestsInFlight.get(requestKey) === request) weatherRequestsInFlight.delete(requestKey);
+    if (weatherRequestsInFlight.get(requestKey) === requestWithContext) weatherRequestsInFlight.delete(requestKey);
   };
-  void request.then(clearRequest, clearRequest);
-  return request;
+  void requestWithContext.then(clearRequest, clearRequest);
+  return requestWithContext;
 };
 
 const requestWeatherTargets = async (
@@ -613,6 +712,9 @@ const requestWeatherTargets = async (
       event: "weather_local_cache_decision",
       refs: {
         correlationId,
+        effectRef: item.diagnostic_effect_ref,
+        generation: item.diagnostic_generation,
+        operationRef: item.diagnostic_operation_ref,
         tripRef: getRouteDiagnosticTripRef(tripId) ?? undefined,
         cardRef: getRouteDiagnosticCardRef(item.card_id) ?? undefined,
         placeRef: getRouteDiagnosticPlaceRef(item.place_id) ?? undefined,
