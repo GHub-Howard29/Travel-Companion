@@ -985,6 +985,7 @@ const runM01RouteRebaseScenario = async ({ pageA, baseUrl }) => {
       saveResult: result.saveResult,
       cloudVersion: result.cloudVersion,
       saveRpcCount: saveRpc.length,
+      saveRpcDayOneCardIds: savePayloadDayOne.map((item) => item.id),
       pendingStatus: result.local.pending?.status,
       recalculationInputBPlace: result.recalculationInput["1"].find((item) => item.id === "route-b")?.place?.placeId,
       localBtoC: recalculatedB?.travelToNext,
@@ -1112,8 +1113,8 @@ const main = async () => {
     await runIsolatedScenario(runMetadataCasFailureRetryScenario);
     await runIsolatedScenario(runSaveRpcReadbackScenario);
     await runIsolatedScenario(runShrinkFailureRecoveryScenario);
-    await runIsolatedScenario(runParticipantHydrationFallbackScenario);
     await runIsolatedScenario(runM01RouteRebaseScenario);
+    await runIsolatedScenario(runParticipantHydrationFallbackScenario);
 
     await mkdir(outputDir, { recursive: true });
     const report = {

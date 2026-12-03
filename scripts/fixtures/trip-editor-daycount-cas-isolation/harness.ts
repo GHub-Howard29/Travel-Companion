@@ -303,12 +303,14 @@ const api = {
     });
     localStorage.clear();
     upsertStoredTripRecord(record);
-    const seededCloudRecord = await getCloudTripRecord(supabase, TRIP_ID);
-    if (!seededCloudRecord) throw new Error(`Seeded ${scenario} Cloud Trip is not readable`);
-    await setWorkspaceRecord(seededCloudRecord);
+    const seededRecord = scenario === "M-01"
+      ? await getCloudTripRecord(supabase, TRIP_ID)
+      : record;
+    if (!seededRecord) throw new Error(`Seeded ${scenario} Cloud Trip is not readable`);
+    await setWorkspaceRecord(seededRecord);
     await new Promise((resolve) => setTimeout(resolve, 250));
-    await act(async () => { workspace.setCurrentTrip(seededCloudRecord.detail); });
-    return { clientId: ITINERARY_EDIT_CLIENT_ID, seedResponse, seededCloudRecord };
+    await act(async () => { workspace.setCurrentTrip(seededRecord.detail); });
+    return { clientId: ITINERARY_EDIT_CLIENT_ID, seedResponse, seededRecord };
   },
   async attach() {
     const state = await jsonFetch("state");
@@ -347,6 +349,26 @@ const api = {
     const currentTrip = workspace.currentTrip;
     const currentDaysData = currentTrip.content.daysData;
     const dayKey = "1";
+    const storedBeforeSave = readStoredTripRecords().find((record) => record.meta.id === TRIP_ID) ?? null;
+    const cloudBeforeSave = await getCloudTripRecord(supabase, TRIP_ID);
+    const preSaveCardIds = {
+      hook: (currentDaysData[dayKey] ?? []).map((item) => item.id),
+      local: (storedBeforeSave?.detail.content.daysData[dayKey] ?? []).map((item) => item.id),
+      cloud: (cloudBeforeSave?.detail.content.daysData[dayKey] ?? []).map((item) => item.id),
+      workspace: readWorkspaceSnapshot(),
+    };
+    if (!["route-a", "route-b", "route-c"].every((id) =>
+      preSaveCardIds.hook.includes(id) &&
+      preSaveCardIds.cloud.includes(id))) {
+      throw new Error(`M-01 Hook/Cloud pre-save data diverged: ${JSON.stringify(preSaveCardIds)}`);
+    }
+    if (!storedBeforeSave || !["route-a", "route-b", "route-c"].every((id) => preSaveCardIds.local.includes(id))) {
+      upsertStoredTripRecord(cloudBeforeSave);
+    }
+    const localForSave = readStoredTripRecords().find((record) => record.meta.id === TRIP_ID);
+    if (!localForSave || !["route-a", "route-b", "route-c"].every((id) => (localForSave.detail.content.daysData[dayKey] ?? []).some((item) => item.id === id))) {
+      throw new Error(`M-01 local Trip cache could not be initialized from the Fake Cloud seed: ${JSON.stringify(preSaveCardIds)}`);
+    }
     const baseDaysData = currentDaysData;
     const baseItems = currentDaysData[dayKey] ?? [];
     const routeCardIds = baseItems.map((item) => item.id);
@@ -364,11 +386,14 @@ const api = {
       content: { ...currentTrip.content, daysData: { ...currentDaysData, [dayKey]: localItems } },
     };
     let recalculationInput = null;
+    let recalculationOutput = null;
     let saveResult;
+    const nextTripCardIds = (nextTrip.content.daysData[dayKey] ?? []).map((item) => item.id);
     await act(async () => {
       saveResult = await workspace.saveItineraryTripDetail(nextTrip, baseDaysData, {
         recalculateRouteSegments: async (mergedDaysData) => {
-          recalculationInput = clone(mergedDaysData);
+          recalculationInput = JSON.parse(JSON.stringify(mergedDaysData));
+          recalculationOutput = null;
           const items = [...mergedDaysData[dayKey]];
           const bIndex = items.findIndex((item) => item.id === "route-b");
           const cIndex = items.findIndex((item) => item.id === "route-c");
@@ -383,7 +408,8 @@ const api = {
             expiresAt: new Date(Date.now() + 86400000).toISOString(),
           };
           items[bIndex] = { ...items[bIndex], travelModeToNext: "drive", travelToNext: estimate };
-          return { daysData: { ...mergedDaysData, [dayKey]: items }, routeEstimateDiagnostics: [] };
+          recalculationOutput = { ...mergedDaysData, [dayKey]: items };
+          return { daysData: recalculationOutput, routeEstimateDiagnostics: [] };
         },
       });
     });
@@ -391,7 +417,9 @@ const api = {
     const cloudVersion = await readItineraryCloudVersion(supabase, TRIP_ID);
     return {
       saveResult,
+      nextTripCardIds,
       recalculationInput,
+      recalculationOutput,
       cloudVersion,
       cloudRecord,
       local: readLocalSnapshot(),

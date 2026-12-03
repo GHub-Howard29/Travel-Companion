@@ -490,6 +490,18 @@
 - 本輪未部署、未操作正式 DB／Secrets、未執行 Git stage／commit／push；所有其他工作線修改保持原狀。
 - 判定：M-01-B 的 merge helper 本機 regression PASS；這只證明目前工作樹的 merge 行為及純 helper 合約，不等同原始 UI 操作及 Cloud 保存／reload 實機驗收。M-01-B 尚不能標記整體 PASS。
 
+**2026-12-03｜M-01-B React Hook + Fake Cloud 整合驗證**
+- 沿用 `scripts/test-trip-editor-daycount-cas-isolation.mjs` 既有 Headless Chrome／真實 `useTripWorkspace` Hook／in-memory Fake Cloud fixture，新增獨立 M-01 scenario；不連正式 Supabase、不部署、不操作正式 Trip。
+- 初始 Fake Cloud A→B→C：A→B 為舊端點估算，B→C 為舊 B→C estimate；編輯 B place 到 `place-bnewbbbb` 後，透過 Hook 的 `recalculateRouteSegments` callback 針對 merge 後 A/B/C snapshot 重算 B→C。
+- 驗證結果（2026-12-03 09:34:55 UTC 左右，完整結果見 `tmp/trip-editor-daycount-cas-isolation-20261203T093446Z/results.json`）：
+  - Hook 收到的 rebase/recalculation input 中 B place 為 `place-bnewbbbb`。
+  - Fake route recalculation output 的 B→C estimate endpoint keys 為 origin `place:place-bnewbbbb`、destination `place:place-ccccccccc`，expiry 有效。
+  - Save RPC 僅一次，version 1→2，`saved=true`；Save payload Day 1 卡片 ID 明確為 `route-a`、`route-b`、`route-c`，不是空資料或截斷行程；B 卡片的 B→C estimate 與 Cloud readback 完全一致。
+  - Fake Cloud readback：B→C estimate 保留；A→B 因 destination 已改變而清除；Pending 最終為 `synced`；整份 Cloud `daysData` 與 Pending `pendingDaysData` 完全相同。
+- 測試同時明確斷言 Save RPC payload 必須包含 A/B/C 三卡，避免先前測試摘要只有 route estimate 但 payload 空陣列的假陽性。Fake estimate 由 deterministic callback 建立；本測試不涵蓋真實 Route Edge／Provider fetch、實際 UI click，也不代表跨重新載入／瀏覽器重啟後實機驗收。
+- fixture 的 Fake Cloud metadata CAS 僅在 M-01 synthetic scenario 保留傳入的 `daysData`；既有 Trip day-count CAS scenario 仍保留原本隔離天數資料的行為。其他既有 scenario 已維持原 seed 流程。
+- 本機 merge regression `scripts/verify-v31012-itinerary-sync.mjs` 仍 PASS；M-01 Hook/Fake Cloud scenario PASS。未部署、未操作正式 DB／Secrets、未執行 Git stage／commit／push。
+
 **狀態與下一步**
 - M-01-B：本機 merge regression PASS；原始 A→B→C 編輯 B 的操作仍待使用者在本機修正版本重做，並確認 A→B、B→C 自動重估、無需手動切換交通方式，保存及重新載入後均維持有效。
 - M-01-D／E 的 Cloud equality／hydration readback 仍未驗證；M-01 整體維持 BLOCKED，M-02 不得開始。
