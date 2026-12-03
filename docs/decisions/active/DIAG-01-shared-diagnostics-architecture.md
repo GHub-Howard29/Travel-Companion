@@ -914,5 +914,6 @@ T-01 §9 的 per-Trip coordinator 方向有競爭寫入證據支持，但兩種�
 - Context 僅存 runtime memory；Session stop listener 與 hook teardown 清理；未寫 LocalStorage／IndexedDB。
 - Weather Edge 測試確認 validation subreason 共用單一既有 Trip snapshot，Trip read 次數維持 1；本輪未增加 DB／RPC／Provider fetch。
 - Weather cache 只保存產品資料；四個 Edge diagnostic correlation 欄位不寫 LocalStorage。
-- 本次未修改 Lease／CAS／Save RPC／Pending／產品 eligibility、cache、retry 或 UI 行為；未部署 Edge Function，未操作 DB／Secrets／Cron。
-- 本機 DIAG-01 整合驗收依目前列出的檢查為 PASS；這不代表 Android 實機與正式 Edge log 的端到端證據已取得，也不代表 W／T／M 領域根因已完成。V3.11.19 是本輪 DIAG-01 整合修正的發布版本；本輪 DIAG-01 工作於此版本暫時結束。後續若有新診斷需求待使用者重新下達指令後才重新啟動；不自動追蹤 W／T／M 根因進度。
+- 本次未修改 Lease／CAS／Save RPC／Pending／產品 eligibility、業務 cache、retry 或 UI 行為；無新增 DB／migration／schema／正式資料修改，未變更 Secrets／Cron。為使 Weather diagnostics ingress／validation／correlation 變更正式生效，已部署既有 `weather-forecast` Edge Function 至 ACTIVE v22；未重部署 `travel-route`（ACTIVE v24）。
+- V3.11.19 已完成 source Git、annotated tag、GitHub Pages 及必要 Weather Edge deployment。公開 metadata `3.11.19`、首頁引用資產／PWA runtime assets HTTP 200，已核對原始 bytes SHA-256 與本機 dist 一致；Weather Edge OPTIONS HTTP 200、未授權 POST HTTP 401。此為本機與公開部署整合驗收，不代表 Android 實機或有效登入 Session 的正式 Edge 自訂 log 端到端證據已取得，也不代表 W／T／M 領域根因已完成。
+- **DIAG-01 本輪暫於 V3.11.19 結束。** 後續若有新的診斷整合需求，待使用者重新下達指令才重新啟動；不自動追蹤 W／T／M 根因調查進度。
