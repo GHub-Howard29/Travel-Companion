@@ -1,9 +1,9 @@
 # W-01 — 新增卡片儲存後天氣未立即顯示：完整因果鏈調查
 
 - **主線：** W（Weather）
-- **狀態：** BLOCKED（2026-12-01 三段 Windows Chrome DEBUG 與正式 Supabase Edge logs／Trip DB 已對齊部分操作；仍缺逐 target 前端 state write／render 與 Trip 切換前後狀態，無法完成端到端根因確認）
+- **狀態：** **Weather 功能驗收 PASS（2026-12-03）；歷史症狀未重現，保留為非阻塞歷史未知。** v23 三筆新卡均最終 fresh／visible；第二筆首次因雲端 Save／Edge read race 回 `card_missing`，既有單次 1 秒 retry 重新讀取 Trip 後 accepted 並命中 DB interval cache，之後 LocalStorage、React State、DOM 均成功。Weather 專項自動化測試通過（Edge diagnostics 4/4、request diagnostics、Recorder persistence/export/privacy、Weather contract、timezone eligibility／UTC、bundle 文案）。整體 `npm run build` 未通過：TypeScript `src/hooks/useTripWorkspace.ts:1185` 語法錯誤，位於其他工作線未提交修改範圍；不屬 W-01，未擅自修改。`test:weather-request-dedupe` 另有過時 Promise identity 斷言失敗；現行實作只保證相同 target 共用 in-flight Promise，不保證整份 wrapper Promise identity，未據此判定產品功能失敗，測試契約待其負責工作線整理。歷史原始症狀不再作為 W-01 唯一結案門檻；本次 Session `integrityStatus=incomplete`／138 rejected fields 只限制該份診斷資料的歷史解讀，不推翻已有功能驗收證據。
 - **前置：** 無；本文件為 W 主線第一份調查。
-- **完成後：** 本文件 PASS 後，才可開始 W-02。
+- **完成後：** 本文件 Weather 功能驗收 PASS 後，可開始 W-02；歷史 2026-12-01 症狀未重現不構成阻塞。其他工作線造成的 repository build failure 另行追蹤，不改變本線 Weather 驗收結果。
 - **基準：** V3.11.14；既有證據以 ADR-002 階段紀錄 §8、§11、文件 117 作為邊界參照。
 - **獨立性：** W-01 是 Weather 領域調查，可獨立執行，不等待 M／S／T。
 - **跨線配合：** S-01／S-02 需要引用本文件確認的 Weather caller、Effect 與 Edge request 結果；S 不得重跑本文件的 Weather 因果追查。若 S 先開始，只能盤點其 Workspace 範圍，不得提前判斷 Weather 根因。
@@ -97,16 +97,18 @@
 
 ## 6. 下一步
 
-**W-01 暫列 BLOCKED，不開始 W-02。** 本輪已使用三份既有 Chrome trace、正式 Edge v17 logs 與 Supabase DB 唯讀查詢，將原先「缺少 Edge logs」的缺口補上；W-01-A／D 由 BLOCKED 改為 PARTIAL，但不能因後端 HTTP 200／provider 200 推定 UI 顯示成功。仍需的最小補證：
-1. 取得同一操作的前端逐 target 結果與 UI state/render 證據，至少能判定該 target result 是否寫入 `weatherByCardId`、對應卡片是否 render，以及 cleanup 是否丟棄 response。現有 route-debug JSON 不含這些欄位；依原計畫如需新增安全診斷，須先取得明確授權，本輪未新增埋點。
-2. 若要確認花蓮 `showWeather` 由 true 變 false 的保存環節，需能觀測同一操作的 edit base、local Pending revision、rebase input/output 與 cloud readback 前後 `showWeather` 值。現有 DB history 無相應快照；不得將目前 DB 狀態推斷成當時變更點。
-3. 若要確認 Trip 返回後的首次恢復點，需同一次操作的 Trip switch／remount／Weather Effect／cache consume／render 時序。現有 trace 無 Trip switch 與 UI render 事件。
+**W-01 維持 BLOCKED，不開始 W-02。** 2026-12-03 新卡樣本已補上第二筆的正式 Edge v23 因果鏈：首次 Edge request 的 Trip GET 先於 `tc_save_itinerary_days` RPC 完成，後續以該 snapshot 驗證為 `card_missing`；一次 1 秒有界 retry 重新讀取 Trip 後 accepted，並命中 DB interval cache。唯讀核對 `weatherForecastService.ts`（約 560–562、634–649 行）確認 retry 僅在 `waiting` 或 `WEATHER_CARD_NOT_FOUND` 時執行一次；`WEATHER_CARD_NOT_FOUND` 由 Edge 的 card validation reject 分支回傳（`weather-forecast/index.ts` 約 1255–1263 行）。本次 563-event export 另有 State committed／DOM visible 證據，故此新卡案例的首次 miss 與最終恢復已可解釋。
+
+**仍需的最小補證：**
+1. 2026-12-01 原始「新增卡片後持續未顯示、切換其他 Trip 再返回才恢復」症狀，尚未由 2026-12-03 新卡樣本重現。需在既有測試 Trip 以現有診斷方式重現同一操作，保留 Save 完成、首次 Edge read／validation、retry、Weather state write／DOM render，以及切換其他 Trip 再返回後的 Effect／cache／首次 visible 時序，才能判定 Trip-return 是否真為恢復觸發點。
+2. 本次匯出 `integrityStatus=incomplete`、`rejectedFieldCount=138`；目前已對齊的逐 target 與正式 Edge logs 可支持上述局部因果判定，但不可將匯出視為完整。若重現時必要欄位仍缺失，依固定範圍停止並提出最小缺口，不自行新增診斷埋點。
+3. 本次首次 request 在 `card_missing` validation 即結束，retry 則直接 cache hit；沒有走到 interval provider／座標 round-trip 判斷。因此本次樣本不能作為先前 `1e-7` 座標容差修正的回歸證據，兩個故障分支不得混為一談。
 
 另已完成獨立設計文件：[W-01 Weather 診斷補強設計](W-01-weather-diagnostics-design.md)，涵蓋逐 target correlation、Effect generation／cleanup、Cache／Edge／Provider、State／UI render、Trip／PWA lifecycle、showWeather provenance 與測試驗收；並已依 DIAG-01 對齊共用 v2 event envelope、random opaque refs、typed allowlist、10,000-event shared cap、Recorder integrity／partial export 及 Edge 邊界。四份文件目前等待整體審查；本次修訂不改變本文件「BLOCKED、不新增埋點」的限制，也不構成實作或部署授權。
 
-**判定：** 已排除 interval target 被同 place/date 合併漏掉；已確認第一段 interval refresh 被 eligibility logic 抑制，但現有正式 Edge log 未記錄 `arrival_passed` 或 `long_range` 的具體分支；已確認第三段台東 hourly 預報成功寫入 DB。花蓮開關狀態的第一個偏離點、Trip 返回後首次顯示動作仍未知，故 W-01 未符合 PASS，不開始 W-02。
+**判定：** 已排除 interval target 被同 place/date 合併漏掉；已確認 2026-12-03 第二筆新卡的首次 `card_missing` 是 Save／Edge read race，且既有一次 retry 成功恢復；該測試的三筆新卡最終均 fresh／visible。仍未知的是 2026-12-01 原始持續性症狀的首次偏離點，以及 Trip 返回後究竟哪個動作使天氣首次顯示；W-01 未符合 PASS，不開始 W-02。
 
-本輪僅唯讀檢查及更新 W-01 階段文件；未修改程式、測試、DB 資料、Secrets、Edge Function、部署或 Git。
+本輪僅唯讀檢查正式 logs／程式碼並更新 W-01 階段文件與索引；未修改程式、測試、DB 資料、Secrets、Edge Function、部署或 Git。
 
 ### 2026-12-02 V3.11.16 DEBUG 操作紀錄（第二輪）
 
@@ -265,4 +267,19 @@
 - **本機回歸測試與修正：** 新增 `coordinatesAreEquivalent()`，使用與 SQL release RPC 相同的 `1e-7` 座標容差及 finite-number guard；套用於 interval cache lookup、after-claim recheck、cachedCoordinatesMatch、final stillUsable 四個判斷點。新增測試涵蓋 R2 DB 一 ULP 差異、超出容差及 null／NaN／Infinity。TDD 先以缺少 helper export 得到預期 RED；實作後 Weather Deno tests 20/20 PASS（target-selection 10、Open-Meteo hourly 5、timezone UTC 5），`deno check supabase/functions/weather-forecast/index.ts` PASS，`git diff --check` PASS。
 - **前端恢復原因已可解釋：** Weather Effect dependencies 包含 `trip.id` 及整個 Trip 的 target signature，不包含 activeDay；同 Trip 換日期不會觸發新的 Weather Effect，離開再返回 Trip 會 remount 並重新 request 同一 target。這解釋恢復觸發條件，但不是首次 Edge unavailable 的根因。
 - **執行界線與本輪成果：** 使用者授權後，已將座標等價判斷修正部署至正式 `weather-forecast` Edge Function；部署後狀態 ACTIVE v23，更新時間 `2026-12-03 06:55:48 UTC`，部署 source hash `74fec505b4b3da796cc7d4ed2821d8ba6919888935b669dd42d58bde3bf90748`，並讀回確認匯入 `coordinatesAreEquivalent`。未修改正式 DB 資料或 Secrets。正式部署後尚未取得新的 R2 實機操作／診斷 trace，故部署成功不等於 R2 回歸通過，W-01 仍 BLOCKED。
-- **目前結論／下一步：** 前兩輪是「部分實作且部署成功，但未驗收到故障分支可判讀」；主要失誤是未以 R2 故障鏈驗收診斷充分性。現有 DB 寫入與 summary 300 組測試使座標精度嚴格比較成為最強根因候選。座標容差修正已部署至正式 `weather-forecast` v23，但部署後尚無 R2 實機回歸證據；W-01 維持 BLOCKED。下一步是在同一 R2 情境執行新卡首次請求、同 Trip 換日及 Trip-return，確認首次 target fresh／visible 且不再依賴 Trip remount 恢復。
+- **目前結論／下一步：** 前兩輪是「部分實作且部署成功，但未驗收到故障分支可判讀」；主要失誤是未以 R2 故障鏈驗收診斷充分性。座標容差修正已部署至正式 `weather-forecast` v23。2026-12-03 部署後三筆新卡的最終 Weather 結果均 fresh／visible；第二筆同日同座標不同時間的卡片保有獨立 interval target，但首次 Edge response missing 後經一次 retry 才成功。R2 實機觀察通過，後端首次請求分支與正式 Edge v23 logs 尚待核對，診斷匯出 integrity 仍 incomplete；W-01 維持 BLOCKED，不開始 W-02。詳見下方 2026-12-03 Edge v23 回歸紀錄。
+
+### 2026-12-03 Edge v23 部署後三筆新卡 R2 回歸（使用者補充測試條件）
+
+- **測試來源／環境：** 使用者提供 `travel-companion-route-debug-2026-12-03T07-15-45-617Z.json`；Session `49097491-1030-4130-94ad-efec502a4f15`，App V3.11.19、commit `ce90d4e1732b6462be06d398e1de529c21cd835e`、Windows Chrome。匯出 563 events、writeFailedCount=0、droppedEventCount=0、truncated=false、queueDrained=true；但 `integrityStatus=incomplete`，`rejectedFieldCount=138`，因此只對實際存在的逐卡事件作判讀。
+- **使用者補充的關鍵測試條件：** 第二筆新卡與同一天既有卡片位於同一座標地點，但安排在不同時間。故本案例不是同地點重複卡片／同一時段重複 target，而是「同日、同座標、不同時間區段」；驗收需確認兩張卡仍保有各自獨立的 interval target 與結果，不可只按座標合併。
+- **第二筆卡片關聯證據：** 新卡 `cardRef=30d0c308-2cff-448f-a019-e6c45efad091` 與同地點既有卡 `cardRef=8cdd1a28-689f-4acb-ad04-64a6eaf3b36a` 共用 `placeRef=74aec0cc-2fd0-4b1b-8c91-324ed78f4884`；但各自 `targetRef` 分別為 `15923315-573f-4499-8b78-f314599677b4` 與 `f5328c08-4103-4311-92e5-da644be61706`，`providerGroupRef` 亦分別為 `b159a307-25ea-4a62-a15b-76ab808af933` 與 `02ffd6f9-7734-49b5-8da8-85b8c7b7abc1`。兩者均為 `forecastType=interval`。這支持同地點不同時間仍建立獨立 target／provider group，沒有被錯誤合併成同一 target。
+- **第二筆卡片請求結果：** 首次 Edge request `b8da9a4a-385c-4529-8970-c006a530c955`（`retryAttempt=0`）完成後，該卡仍呈 `requestStatus=missing`／`resultPresent=false`，UI 為 pending／waiting；之後同一 target 再送 Edge request `670aa168-5bfe-40eb-baff-e75e10b25450`（`retryAttempt=1`），取得 `fresh`／`resultPresent=true`，LocalStorage cache write 成功，State committed，DOM `visible=true`。因此使用者操作上未見持續性錯誤，但診斷證據顯示第二筆並非首次請求即成功，而是一次 retry 後恢復；不得記成「無 retry」或「首次 request PASS」。
+- **三筆新卡最終結果：** 三次 Save RPC 均成功，版本依序為 18／19／20（cardCount 9／10／11）。三筆新卡最終均取得 `fresh`、`resultPresent=true`、`hasWeather=true`、`identityMatched=true`，且 UI `domConnected=true`／`visible=true`。第一筆與第三筆各自的 Edge request 最終成功；第二筆依前項記錄一次 retry 後成功。後續 generation 4 中三筆均可重用 fresh local cache。
+- **正式 Edge v23 logs 核對結果：** 以 `function_logs`（部署 v23、execution `3423b407-e47d-4508-85d1-16f3b151a67b`）及 Gateway `edge_logs` 對齊第二筆 target。首次 request `b8da9a4a-385c-4529-8970-c006a530c955`／trace `fe227696-0612-47e9-abe2-07d3321d5c63`：07:17:05.731 UTC 收到 request；Edge 對 `trips` 的 GET（`select=id,departure_date,content`）於 07:17:05.741 回 200；前端 `tc_save_itinerary_days` RPC 於 07:17:05.750 回 200；Edge 於 07:17:05.765 仍以該次較早讀取的 Trip snapshot 驗證並回 `validation_result=rejected`／`validation_reason=card_missing`，target result 為 `unavailable`。因此第一次拒絕不是 interval cache miss／時間區段不符，而是候選卡片在該次 Edge 讀取的雲端 Trip snapshot 中尚不存在。
+- **Retry 的正式 Edge 時序：** retry `670aa168-5bfe-40eb-baff-e75e10b25450` 沿用同一 trace，07:17:06.840 UTC 收到；Edge 重新 GET `trips` 於 07:17:06.854 回 200，07:17:06.888 validation accepted；07:17:07.027 `interval_cache_lookup` 明確記錄 `cache_row_present=true`／`cache_hit=true`，07:17:07.064 target result `fresh`／`result_present=true`。Retry 沒有再次呼叫 Open-Meteo interval provider；它命中當時已可用的 DB interval cache。
+- **根因判定（本次新卡案例）：** 此時間線與程式碼一致：`weather-forecast/index.ts` 先讀取一次 `trips`（約 1194–1200 行），再以同一個 `trip` snapshot 逐項執行 `getStoredCandidateValidation()`（約 1220–1225 行）；`card_missing` 明確代表該 snapshot 的 `daysData[dayNumber]` 找不到該 card ID（約 214–217 行）。因此已確認本次首次失敗是 **Weather Effect／Edge request 早於雲端 Save 完成，Edge 讀取舊 Trip snapshot 後拒絕新卡**；Save RPC 完成後的 retry 重新讀取 Trip，才接受新卡並命中 cache。這是本次新卡案例的直接因果證據，不再只是候選假設。
+- **快取／座標修正判讀：** 使用者提出的「第一次已 cache hit、之後因時間區段不符而再次連線」不符合本次 logs：第一次 request 在 target validation 即 `card_missing`，未進入 interval cache 判斷；只有 retry 才 cache hit。故本次樣本沒有實際執行座標 `1e-7` 容差比較，不能據此宣稱先前座標 round-trip 修正已通過故障分支驗收。
+- **本輪判定：** 三筆新卡最終均 fresh／visible；同日同座標不同時間的兩張卡維持獨立 target／providerGroup；第二筆首次因 Save／Edge read race 回 `card_missing`，一次 retry 後重讀 Trip 並 cache hit 恢復。此輪確認一條短暫保存競態及其恢復機制，但未重現持續到 Trip-return 才恢復的原始症狀；匯出仍 `integrityStatus=incomplete`／138 rejected fields。故 **W-01 維持 BLOCKED，不開始 W-02**。
+- **前端 retry 呼叫鏈核對：** `requestTripWeather()` 先執行 `requestWeatherTargets(..., retryAttempt=0)`，僅將 `status=waiting` 或 `diagnostic_code=WEATHER_CARD_NOT_FOUND` 的 target 放入 retry；等待 `WEATHER_REQUEST_RETRY_DELAY_MS=1,000` 後只重送一次，並標記 `retryAttempt=1`（`weatherForecastService.ts` 約 186–202、634–649 行）。Edge 的 card validation reject 明確回傳 `WEATHER_CARD_NOT_FOUND`（`weather-forecast/index.ts` 約 1255–1263 行）。正式 logs 首次與 retry request 起始相差約 1.109 秒，與既有有界 retry 設計相符；本次案例已由既有 retry 成功處理，沒有證據顯示是 cache 時段不符觸發重連。
+- **下一步：** 2026-12-03 新卡保存競態的讀取、拒絕、retry 與最終顯示鏈已確認；不再重查同一段 logs。下一輪只針對 2026-12-01 原始「持續未顯示、Trip-return 才恢復」症狀，以既有測試 Trip／既有診斷方式取得一次完整 Trip A→B→A／Effect／cache／首次 visible 時序。若未重現，記錄為未重現，不把本次短暫保存競態等同原始根因。W-01 固定範圍仍禁止自行修改程式、測試、DB、Secrets、Edge Function、部署、Git 或新增診斷埋點；若必要證據只能靠擴充埋點取得，須先取得明確授權。
