@@ -1,7 +1,7 @@
 # M-01 — Map 路段估算呼叫、有效性與持久化調查
 
 - **主線：** M（Map）
-- **狀態：** BLOCKED（A／B 已完成現有證據分類；C 的原始 Save／reload 歸屬無法由現存 logs、`private.itinerary_save_authorizations` 或 `private.itinerary_day_history` 恢復；需另行核准診斷程式補強或新的控制式驗證，M-02 不得開始）
+- **狀態：** BLOCKED（A／B／C 的既有呼叫證據已分類；D／E 仍缺新的合格 Estimate-specific Cloud hydration/readback 操作證據。DIAG-01 §18.5 已核准並完成 M-D1／M-D2／M-D4 診斷實作與 TDD；M-02 不得開始）
 - **前置：** 無；M-01 PASS 後才可開始 M-02。
 - **基準：** V3.11.14 route-debug JSON 與同一操作時間窗的 travel-route Edge logs。
 - **既有決策：** ADR-006 只規範地點變更後相鄰路段重估行為，不作背景呼叫異常的根因證據。
@@ -15,7 +15,7 @@
 
 ## 2. 範圍與禁止事項
 
-**包含：** estimate eligibility／validity、trigger source、target、cache hit/miss、Edge request／response、retry／duplicate、merge invalidation、保存與重載讀回。
+**包含：** estimate eligibility／validity、trigger source、target、cache hit/miss、Edge request／response、retry／duplicate、merge invalidation、保存與重載讀回；診斷補強與各領域根因 Exit Gate 分開判定。
 
 **不包含：**
 - 不重做已 PASS 的新增卡片、刪除中間卡片案例。
@@ -74,7 +74,7 @@
 - 已 PASS 案例及 ADR-006 決策邊界未被重做或混用。
 - 明確區分確認事實、推論、排除及未知。
 
-必要證據缺失且無法由既有資料補齊時標記 BLOCKED；不自行新增埋點或擴大測試。
+必要證據缺失且無法由既有資料補齊時標記 BLOCKED；不自行新增埋點或擴大測試。診斷 instrumentation 已核准／落地亦不降低此門檻：只有新操作提供必要的 Estimate-specific Cloud hydration comparison，才可判 persistence PASS。
 
 ## 5. 執行紀錄
 
@@ -322,3 +322,85 @@
 - **明確排除：** M-D3 跨完整 runtime reload baseline 持久化；成功 Save 後新增 Cloud readback；任何新增 RPC／DB query／Provider fetch／Trip reload；業務保存及 Route 行為修改。
 - **待 DIAG-01 決定：** `queriedAt`、`transitDaytimeFallback`、`transitVehicle` 是否屬於 equality 契約；endpoint event／context lifecycle／unknown 語意細節。
 - **狀態與限制：** 本次只整理文件，未修改程式或測試，未執行 TDD；M-01-D／E 及 M-01 整體仍 BLOCKED，M-02 不得開始。未 commit／push。
+
+### 2026-12-03｜DIAG-01 §18 核准修改與 M-01 診斷 TDD 驗證
+
+**核准與實作狀態**
+- DIAG-01 §18.5 已獲使用者核准；DIAG-01 作為共用診斷工作線統一負責 Recorder／W／M 的診斷實作與 TDD。M-01 不再將 M-D1／M-D2／M-D4 列為 Proposed 待審。
+- M-D1 已落地：每筆 Estimate 的 origin／destination paired endpoint observations，五種 Save caller 依有效旅行節點配對；`endpointRole` 限定 `origin`／`destination`。既有 origin owner refs、envelope refs 與 dedupe 保留，不重做。
+- M-D2 已落地：runtime memory context 支援同 Trip 多批累積、Trip 隔離、Trip＋estimateRef 去重、revision guard；只在對應既有 Cloud snapshot／error-recovery readback 成功時消費。Local／Pending／offline／null／failed／stale revision 保留；TTL 10 分鐘、容量 100，超限／過期標 incomplete／UNKNOWN；Session stop／hook teardown 清理。不寫 LocalStorage／IndexedDB。
+- M-D4 已落地：比較 endpoint identity、originKey／destinationKey、mode、durationSeconds、distanceMeters、expiresAt 欄位內容及 Transit departureTimeBasis；expiry validity 獨立判斷；queriedAt／transitDaytimeFallback／transitVehicle 僅作 provenance；baseline／必要欄位／Cloud snapshot 缺失時回報 UNKNOWN，不輸出原始 keys。
+- 明確排除仍有效：M-D3 跨完整 runtime baseline 持久化、成功 Save 後新增 Cloud readback、任何額外 RPC／DB query／Provider fetch／Trip reload；不改業務 Route／Trip 保存行為。
+
+**本輪重新驗證（TPEPC-TM7503-01／NICE-GREEN，Node 22.23.2／npm 10.9.8）**
+- `npm run test:route-estimate-diagnostic-context`：PASS（context accumulation／dedupe／Trip isolation／revision guard／Cloud-only consume／TTL／capacity／equality／UNKNOWN，含非 Transit departureTimeBasis 不適用案例）。
+- `npm run verify:temporary-route-diagnostics`：PASS。
+- `npm run verify:travel-route`：PASS。
+- `npm run verify:itinerary-travel`：PASS。
+- `npm run verify:itinerary-order`：PASS。
+- `npm run verify:v31012-itinerary-sync`：PASS。
+- `npm run verify:v370-time-adjustment`：PASS。
+- `npm run lint`：PASS，exit code 0。
+- `npm run build`：PASS，包含完整 verifier、Recorder／Route context／Weather diagnostics tests、TypeScript、Vite production build、PWA precache 與 postbuild checks。
+- `deno check --cached-only supabase/functions/travel-route/index.ts`：PASS。
+- `npm run verify:docs-links`：PASS，192 份 Markdown／501 個本地目標。
+- `git diff --check`：PASS。
+
+**本輪判定與剩餘驗收**
+- DIAG-01 M-D1／M-D2／M-D4 implementation／TDD gate：PASS（本機自動化證據）。
+- M-01 A／B／C：沿用既有 COMPLETE 證據分類；本輪不重做已 PASS 的新增卡片／刪除中間卡片情境。
+- M-01-D／E 及主線整體：仍 BLOCKED。尚需一個新而合格的真實操作 Session，讓每筆 Estimate 的 paired endpoint observations、Save operationRef／rpcOperationId、saved result、同一 runtime context 與其後既有正常 Cloud hydration／error-recovery snapshot 形成可核對鏈，並取得完整 content equality／expiry validity／hydration source 結果。僅有 Save `saved=true`、version read、UI 顯示或 validity=`valid` 均不足以 PASS。
+- 如連續多筆 Save，為使每筆均可比對，操作需在同一 runtime 中逐次保存並讓其後既有正常 Cloud hydration 發生；M-D2 context 可累積多筆，不需要額外 reload。不要在成功 Save 後主動新增 readback，不要為了比對而額外呼叫 RPC／Provider。
+- 正式 Edge log coverage／retention／查詢完整度仍未確認；沒有可證明完整的 invocation log 時，Edge missing 只能標 not_observed，不推斷未收到。
+- 未操作正式 Trip／DB／Secrets／Cron，未部署 Edge，未執行 Git stage／commit／push；未開始 M-02。
+
+### 2026-12-03｜V3.11.19 Route validity Session 分析
+
+**來源與完整性**
+- 檔案：`travel-companion-route-debug-2026-12-03T05-37-22-012Z.json`。
+- Session `a4d92c3d-baf5-4910-a594-e046fee77952`；appVersion `3.11.19`；gitCommit `ce90d4e1732b6462be06d398e1de529c21cd835e`；Windows／Chrome／standalone=false。
+- 時間：2026-12-03 05:37:22.012–05:38:18.478 UTC；154 events；attempted／persisted 均 154；writeFailed=0、dropped=0、truncated=false、queueDrained=true。`rejectedFieldCount=19`，因此 Session integrity 仍為 incomplete；這 19 筆跨 domain，不能直接歸因於 Route。
+
+**Route validity 結果**
+- Route domain 共 87 筆 `saved_estimate_validation`：86 筆 source=`itinerary-card-render`、1 筆 source=`estimate-eligibility`；reason 全為 `valid`，mode 全為 `drive`。
+- 僅涉及兩組 top-level `cardRef`／`placeRef` 配對，分別出現 43 與 44 次。87 筆均為 hasEstimate=true、origin／destination place confirmed、非 flight connection、expiryValid=true、expired=false、departureTimeBasisMatches=true、originKeyMatches=true、destinationKeyMatches=true。
+- 本 Session 可確認這兩組既有路段在本次觀察時通過前端 validity check；未觀察到 missing／expired／key mismatch／departure basis mismatch。高頻重複 validity event 本身是 render／eligibility 檢查次數，不等於 Route request 或 Provider 呼叫次數。
+
+**Route request／保存／讀回證據**
+- 本 Session 的 Route domain 沒有 `route_edge_request_started`、`route_edge_response_received`、`provider_dispatch_started`、`provider_http_response_received`、Estimate materialization／disposition、Estimate Save 或 Estimate hydration/readback 事件。
+- 全 Session 唯一 `trip_editor` 事件為 `trip_editor.version_read`，stage=`readback`、version=13。它只證明讀取版本值，不代表讀回 Estimate 欄位；不能作為 Estimate-specific Cloud readback。
+- 因此本次操作沒有提供可分析的 Route request→Edge→Provider 鏈，也沒有提供 Estimate→Save RPC→Cloud hydration equality 鏈。匯出中沒有 Route request event，不代表已證明同一時窗完全沒有其他來源的 Edge POST；本輪未查詢 Supabase Edge logs，也不以時間猜配對。
+
+**對 DIAG-01／M-D1 修正的驗證**
+- 87 筆 `saved_estimate_validation` 均已將 estimate owner 的 `cardRef`／`placeRef` 放在 v2 event envelope 頂層，未放入 `data`；證明前一輪已落地的 origin owner refs envelope 修正在 V3.11.19 匯出中可觀察到。
+- 本 Session 的 validation event 未提供 destination endpoint opaque refs 或成對 endpoint observation；這與 M-D1 目前 Proposed 的剩餘範圍一致，不能把既有 owner refs 修正誤判為 M-D1 全數完成。
+- 19 個 rejected fields 是全域統計，匯出未提供足以把它們歸因至 Route 或特定欄位的資料；不把這個數字判成 Route sanitizer regression，也不推定全部與 Route 無關。
+
+**分片判定與結論**
+- A／B：本 Session 沒有 Route request，不能新增 trigger／Edge／cache／Provider 歸因；既有 A／B COMPLETE 結論不變。
+- C／D：沒有 Estimate Save result 或 Estimate-specific Cloud hydration comparison；本 Session 不補足持久化證據，D 維持 BLOCKED。
+- E：沒有新增可判定請求是否多餘的證據；E 維持 BLOCKED。M-01 整體仍 BLOCKED，M-02 不得開始。
+- 本輪僅分析使用者提供的 JSON 與既有權威文件；未查詢或修改正式 Trip／DB、未呼叫 Edge／Provider、未修改程式／測試／Secrets／部署，未執行 Git 寫入。
+
+### 2026-12-03｜Trip A 專用測試 Trip 新 Route／Save Session
+
+**測試授權與環境**
+- 使用者明確確認 Trip A（2026-12-04，Trip ref 對應本 Session 的 opaque tripRef）為專用測試旅程，授權在該 Trip 執行受控操作；未操作其他 Trip。
+- V3.11.19；Windows／Chrome／standalone=false；gitCommit `ce90d4e1732b6462be06d398e1de529c21cd835e`。
+- 匯出檔：`D:\Users\ahow_ho\Downloads\travel-companion-route-debug-2026-12-03T06-02-47-825Z.json`。
+- Session `ad1c4ac0-4248-42a4-a7b9-2eb96d566595`；2026-12-03 06:02:47.825–06:04:46.841 UTC；56 events／56 persisted、writeFailed=0、dropped=0、truncated=false、queueDrained=true；rejectedFieldCount=37，故 integrityStatus=incomplete。37 筆為全域統計，不能歸因到 Route。
+
+**Route／Save 實際操作**
+- 在 D3「中壢區 → 苗栗」路段，將交通方式由 Drive 改為 Walk，觸發一次 Route request。correlationId `cd7c4e94-05b0-4722-81aa-a1db84486ea3`；Edge request started 06:04:00.559Z，response 06:04:02.582Z success、cached=false、durationMs=2023；route query succeeded，estimate materialized／created，estimateRef `76421e5a-83bc-4ce8-aa77-d22a3efbf0c9`。
+- Save 前有成對 endpoint observations：origin 與 destination 均帶同一 estimateRef／correlationId／operationRef，endpointRole 分別為 origin／destination；兩端均有 opaque cardRef／placeRef。
+- Save operationRef `0fc057f8-3b94-4f49-8be9-0aca53ff2ba5`；rpcOperationId `426c9409-1a7b-4ad5-8f0d-15b8e28f7365`。Save expectedVersion=16；RPC result saved=true、currentVersion=17、updatedAtPresent=true、durationMs=178；save_completed 同樣 saved=true／version 17。
+- `route_estimate_save_cloud_result`：source=manual-save、mode=walk、localSaved=true、cloudSynced=true、result=success，但 `readbackObserved=false`。Estimate persist succeeded；Save 前 payload/local result 的 `readbackOutcome=matched`、identityMatched=true、expiryValid=true、originKeyMatches／destinationKeyMatches=true，這是本地 payload／estimate 對照，不是 Save 後 Cloud snapshot equality。
+- Save 後 validity event 顯示 mode=walk、reason=valid、expiryValid=true、expired=false、兩端 key match；這只能證明前端 validity，不代表 Cloud hydration readback。唯一 `trip_editor.version_read` 為 Save 前 version=16 的 stage=readback，並非 Estimate 欄位讀回。
+- 匯出沒有 `route_estimate_hydration_observed` 或 `route_estimate_save_readback`；Save 後未發生可識別的既有正常 Cloud hydration／error-recovery snapshot。沒有為補證而新增 readback、RPC、DB query、Provider fetch 或 Trip reload。
+
+**判定**
+- M-D1：本 Session 實際觀察到同一 Estimate 的 origin／destination paired endpoint observations，兩端 refs 與 operationRef 關聯完整。
+- Route→Save：本次 Route request、estimateRef、paired endpoints、Save operationRef／rpcOperationId、saved=true／version 16→17 已形成可關聯證據。
+- M-D4／持久化：尚無 Save 後既有 Cloud snapshot，無法比較 Cloud content equality；不能將本地 `readbackOutcome=matched`、Save `saved=true`、version 17 或 validity=valid 誤當 Cloud readback PASS。
+- M-01-D／E 與整體主線維持 **BLOCKED**；M-02 不得開始。原「下一步僅能等待自然發生 Cloud hydration」更正為不充分的工作指示：先由既有程式及本地測試分析 M-D2 context 建立／保存／消費各路徑、Cloud snapshot 的實際觸發來源與目前是否可在安全隔離環境驗證；只有證明必要證據確實只能由正式操作中的既有 hydration 產生，才將該操作列為外部依賴，並明確定義觸發條件與判讀方式。不得新增成功 Save 後遠端 readback、RPC／DB query／Provider fetch 或強制 reload；但不得以此限制為由停止可在本機完成的因果分析與測試。
+- 測試 Trip 目前保留 Walk 路段估算（畫面約 16 小時 8 分鐘／70 公里）；未還原 Drive，避免再增加一輪不必要的 Route／Save 操作。
