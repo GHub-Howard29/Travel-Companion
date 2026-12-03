@@ -1,4 +1,4 @@
-import { getStoredWeatherCardTimes, getWeatherTimeHour, matchesStoredWeatherCardTimeSnapshot, preferSharedTargetCandidate, type WeatherCandidate } from "./target-selection.ts";
+import { coordinatesAreEquivalent, getStoredWeatherCardTimes, getWeatherTimeHour, matchesStoredWeatherCardTimeSnapshot, preferSharedTargetCandidate, type WeatherCandidate } from "./target-selection.ts";
 
 const assertSame = (actual: WeatherCandidate, expected: WeatherCandidate) => {
   if (actual !== expected) throw new Error(`Expected candidate ${expected.cardId}, got ${actual.cardId}`);
@@ -64,4 +64,33 @@ Deno.test("time snapshot accepts exact or legacy-omitted values and rejects clie
   if (!matchesStoredWeatherCardTimeSnapshot(stored, "09:00", undefined)) throw new Error("Expected legacy request compatibility");
   if (matchesStoredWeatherCardTimeSnapshot(stored, "09:00", "18:00")) throw new Error("Expected forged departure to be rejected");
   if (matchesStoredWeatherCardTimeSnapshot(stored, "10:00", "12:00")) throw new Error("Expected stale arrival snapshot to be rejected");
+});
+
+Deno.test("coordinate comparison accepts the persisted float64 round-trip difference", () => {
+  const googleCoordinates = { latitude: 24.571150199999998, longitude: 120.81543579999999 };
+  const intervalCacheCoordinates = { latitude: 24.5711502, longitude: 120.8154358 };
+  if (googleCoordinates.latitude === intervalCacheCoordinates.latitude ||
+    googleCoordinates.longitude === intervalCacheCoordinates.longitude) {
+    throw new Error("Regression fixture must represent distinct float64 values");
+  }
+  if (!coordinatesAreEquivalent(googleCoordinates, intervalCacheCoordinates)) {
+    throw new Error("Equivalent coordinates must survive float64 persistence round-trip");
+  }
+});
+
+Deno.test("coordinate comparison rejects changes outside the database tolerance", () => {
+  if (coordinatesAreEquivalent(
+    { latitude: 24.5711502, longitude: 120.8154358 },
+    { latitude: 24.5711504, longitude: 120.8154358 },
+  )) {
+    throw new Error("A coordinate change beyond the SQL tolerance must not match");
+  }
+});
+
+Deno.test("coordinate comparison rejects missing and non-finite values", () => {
+  if (coordinatesAreEquivalent(null, { latitude: 24, longitude: 121 }) ||
+    coordinatesAreEquivalent({ latitude: Number.NaN, longitude: 121 }, { latitude: 24, longitude: 121 }) ||
+    coordinatesAreEquivalent({ latitude: 24, longitude: Number.POSITIVE_INFINITY }, { latitude: 24, longitude: 121 })) {
+    throw new Error("Invalid coordinates must never be considered equivalent");
+  }
 });

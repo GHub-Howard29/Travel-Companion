@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.108.2";
-import { getStoredWeatherCardTimes, getWeatherTimeHour, matchesStoredWeatherCardTimeSnapshot, preferSharedTargetCandidate, type WeatherCandidate } from "./target-selection.ts";
+import { coordinatesAreEquivalent, getStoredWeatherCardTimes, getWeatherTimeHour, matchesStoredWeatherCardTimeSnapshot, preferSharedTargetCandidate, type WeatherCandidate } from "./target-selection.ts";
 import { calculateIntervalSummary } from "./interval-summary.ts";
 import { fetchOpenMeteoHourly } from "./open-meteo-hourly.ts";
 import { createTargetPromiseCache } from "./target-promise-cache.ts";
@@ -785,8 +785,7 @@ const getIntervalTargetData = (
         throw new Error("WEATHER_CACHE_READ_FAILED");
       }
       const now = Date.now();
-      const coordinatesMatch = previous?.latitude === coords.latitude &&
-        previous?.longitude === coords.longitude;
+      const coordinatesMatch = coordinatesAreEquivalent(previous, coords);
       const ageSinceSuccess = previous?.fetched_at
         ? now - Date.parse(previous.fetched_at)
         : Number.POSITIVE_INFINITY;
@@ -828,8 +827,7 @@ const getIntervalTargetData = (
             .eq("place_id", placeId).eq("forecast_date", forecastDate).maybeSingle();
           if (afterClaimError) throw new Error("WEATHER_CACHE_READ_FAILED");
           const refreshedAfterInitialRead = Boolean(
-            afterClaim?.latitude === coords.latitude &&
-            afterClaim?.longitude === coords.longitude &&
+            coordinatesAreEquivalent(afterClaim, coords) &&
             afterClaim?.fetched_at &&
             Date.now() - Date.parse(afterClaim.fetched_at) < 6 * 3600000 &&
             !afterClaim.last_refresh_failed_at
@@ -954,8 +952,7 @@ const getIntervalForecastForCandidate = async (
       diagnostic_code: safeErrorCode(error),
     };
   }
-  const cachedCoordinatesMatch = cached?.latitude === currentCoordinates.latitude &&
-    cached?.longitude === currentCoordinates.longitude;
+  const cachedCoordinatesMatch = coordinatesAreEquivalent(cached, currentCoordinates);
   let eligibilityTimezone = cachedCoordinatesMatch && typeof cached?.fetched_at === "string" &&
       typeof cached?.timezone === "string" && cached.timezone.length > 0
     ? cached.timezone
@@ -1011,8 +1008,7 @@ const getIntervalForecastForCandidate = async (
   const row = target.row;
   const stillUsable = Boolean(row?.fetched_at &&
     Date.parse(String(row.fetched_at)) > Date.now() - 48 * 3600000 &&
-    row.latitude === currentCoordinates.latitude &&
-    row.longitude === currentCoordinates.longitude &&
+    coordinatesAreEquivalent(row, currentCoordinates) &&
     typeof row.timezone === "string" && row.timezone.length > 0 &&
     isRecord(row.hourly_data));
   if (!row?.fetched_at || !stillUsable || !isRecord(row.hourly_data) ||

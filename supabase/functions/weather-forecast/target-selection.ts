@@ -41,3 +41,22 @@ export const preferSharedTargetCandidate = (
   if (!next.arrivalTime) return next;
   return next.arrivalTime > current.arrivalTime ? next : current;
 };
+
+const WEATHER_COORDINATE_MATCH_TOLERANCE = 0.0000001;
+
+/** Match coordinates using the same tolerance as tc_weather_interval_release_lease. */
+export const coordinatesAreEquivalent = (
+  left: { latitude?: unknown; longitude?: unknown } | null | undefined,
+  right: { latitude?: unknown; longitude?: unknown } | null | undefined,
+): boolean => {
+  const leftLatitude = left?.latitude;
+  const leftLongitude = left?.longitude;
+  const rightLatitude = right?.latitude;
+  const rightLongitude = right?.longitude;
+  if (typeof leftLatitude !== "number" || !Number.isFinite(leftLatitude) ||
+    typeof leftLongitude !== "number" || !Number.isFinite(leftLongitude) ||
+    typeof rightLatitude !== "number" || !Number.isFinite(rightLatitude) ||
+    typeof rightLongitude !== "number" || !Number.isFinite(rightLongitude)) return false;
+  return Math.abs(leftLatitude - rightLatitude) <= WEATHER_COORDINATE_MATCH_TOLERANCE &&
+    Math.abs(leftLongitude - rightLongitude) <= WEATHER_COORDINATE_MATCH_TOLERANCE;
+};
