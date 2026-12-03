@@ -167,6 +167,10 @@ interface ItineraryPageProps {
       routeEstimateDiagnostic?: RouteEstimateDiagnostic;
       routeEstimateDiagnostics?: RouteEstimateDiagnostic[];
       operationRef?: string | null;
+      recalculateRouteSegments?: (daysData: Record<string, ItineraryItem[]>) => Promise<{
+        daysData: Record<string, ItineraryItem[]>;
+        routeEstimateDiagnostics: RouteEstimateDiagnostic[];
+      }>;
     },
   ) => Promise<{ localSaved: boolean; cloudSynced: boolean }>;
   onWaitForPendingSaves: () => Promise<void>;
@@ -3016,6 +3020,9 @@ export const ItineraryPage = ({
     let savedEvents = editingIndex === null
       ? sortItineraryItemsByTime(nextEvents)
       : nextEvents;
+    if (editingIndex !== null) {
+      savedEvents = invalidateChangedTravelDestinations(currentEvents, savedEvents);
+    }
     if (editingIndex !== null && JSON.stringify(currentEvents[editingIndex]) === JSON.stringify(nextEvent)) {
       const released = await releaseEditingLease();
       if (released) {
@@ -3027,11 +3034,6 @@ export const ItineraryPage = ({
       }
       return;
     }
-    const changedIndex = savedEvents.indexOf(nextEvent);
-    const routeSegments = getTravelSegmentsNeedingEstimate(
-      savedEvents,
-      changedIndex,
-    );
     const routeEstimateDiagnostics: RouteEstimateDiagnostic[] = [];
     const weatherOperationRef = nextEvent.id
       ? weatherCardOperationRefsRef.current.get(`${trip.id}:${nextEvent.id}`) ?? weatherCardOperationRefsRef.current.get(`${trip.id}:${draft.id ?? ""}`)
@@ -3056,29 +3058,40 @@ export const ItineraryPage = ({
         },
         data: { source: "itinerary-card-render", stage: "save", requestStatus: "pending", showWeather: nextEvent.showWeather === true },
       });
-      for (const { originIndex, destinationIndex } of routeSegments) {
-        const origin = savedEvents[originIndex];
-        const destination = savedEvents[destinationIndex];
-        const mode = getPreferredTravelMode(origin);
-
-        try {
-          const estimate = await requestTravelEstimate(origin, destination, mode, activeDay, { source: "card-save-auto-route" });
-          savedEvents = savedEvents.map((event, index) =>
-            index === originIndex
-              ? { ...event, travelModeToNext: mode, travelToNext: estimate }
-              : event,
-          );
-          recordRouteEstimateDisposition(estimate, "adopted", "card-save-auto-route");
-          const diagnostic = createRouteEstimateSaveDiagnostic(estimate, origin, destination, "card-save-auto-route", routeEstimateSaveOperationRef);
-          if (diagnostic) routeEstimateDiagnostics.push(diagnostic);
-        } catch (error) {
-          setAutoRouteError(
-            error instanceof Error
-              ? `活動已儲存，但自動路線規劃失敗：${error.message}`
-              : "活動已儲存，但自動路線規劃暫時無法使用。",
-          );
+      const recalculateRouteSegments = async (mergedDaysData: Record<string, ItineraryItem[]>) => {
+        const finalDayKey = Object.keys(mergedDaysData).find((key) =>
+          mergedDaysData[key].some((item) => item.id === nextEvent.id),
+        );
+        if (!finalDayKey) return { daysData: mergedDaysData, routeEstimateDiagnostics: [] };
+        const finalItems = [...mergedDaysData[finalDayKey]];
+        const finalChangedIndex = finalItems.findIndex((item) => item.id === nextEvent.id);
+        if (finalChangedIndex < 0) return { daysData: mergedDaysData, routeEstimateDiagnostics: [] };
+        const routeSegments = getTravelSegmentsNeedingEstimate(finalItems, finalChangedIndex);
+        const recalculatedDiagnostics: RouteEstimateDiagnostic[] = [];
+        for (const { originIndex, destinationIndex } of routeSegments) {
+          const origin = finalItems[originIndex];
+          const destination = finalItems[destinationIndex];
+          const mode = getPreferredTravelMode(origin);
+          try {
+            const estimate = await requestTravelEstimate(origin, destination, mode, Number(finalDayKey), { source: "card-save-auto-route" });
+            finalItems[originIndex] = { ...origin, travelModeToNext: mode, travelToNext: estimate };
+            recordRouteEstimateDisposition(estimate, "adopted", "card-save-auto-route");
+            const diagnostic = createRouteEstimateSaveDiagnostic(estimate, origin, destination, "card-save-auto-route", routeEstimateSaveOperationRef);
+            if (diagnostic) recalculatedDiagnostics.push(diagnostic);
+          } catch (error) {
+            finalItems[originIndex] = { ...origin, travelToNext: undefined };
+            setAutoRouteError(
+              error instanceof Error
+                ? `活動已儲存，但自動路線規劃失敗：${error.message}`
+                : "活動已儲存，但自動路線規劃暫時無法使用。",
+            );
+          }
         }
-      }
+        return {
+          daysData: { ...mergedDaysData, [finalDayKey]: finalItems },
+          routeEstimateDiagnostics: recalculatedDiagnostics,
+        };
+      };
       const saveResult = await onSaveTripDetail({
         ...trip,
         content: {
@@ -3088,7 +3101,7 @@ export const ItineraryPage = ({
             [dayKey]: savedEvents,
           },
         },
-      }, stableDaysData, { routeEstimateDiagnostics, operationRef: weatherOperationRef });
+      }, stableDaysData, { routeEstimateDiagnostics, operationRef: weatherOperationRef, recalculateRouteSegments });
       if (!saveResult.localSaved && nextEvent.id) weatherCardOperationRefsRef.current.delete(`${trip.id}:${nextEvent.id}`);
       if (weatherOperationRef && isRouteDiagnosticsActive()) recordDiagnosticEvent({
         domain: "weather",

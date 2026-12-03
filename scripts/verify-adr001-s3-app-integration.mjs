@@ -29,8 +29,12 @@ assert.match(workspace, /saveItineraryDaysDataCloud\(supabase, tripId, reconcile
 assert.match(workspace, /CAS競爭：已重新校正並保留最新待同步資料/);
 assert.match(workspace, /readbackVersion\.version > reconciledState\.baseCloudVersion/);
 assert.match(workspace, /applyItineraryResolution[\s\S]*?saveItineraryDaysDataCloud\(supabase, tripId, cloudVersion\.version/);
-assert.match(workspace, /updateTrip[\s\S]*?daysDataChanged[\s\S]*?saveItineraryDaysDataCloud\(supabase, selectedTripId, baseVersion\.version/);
-assert.match(workspace, /metadataRecord[\s\S]*?daysData: cloudDaysData/);
+assert.match(workspace, /const saveItineraryDaysWithReadback = async[\s\S]*?saveItineraryDaysDataCloud\([\s\S]*?baseVersion\.version/);
+assert.match(workspace, /if \(increasesDayCount\)[\s\S]*?saveItineraryDaysWithReadback\(baseVersion\)[\s\S]*?const metadataRecord/);
+assert.match(workspace, /metadataRecord[\s\S]*?daysData: increasesDayCount \? desiredDaysData : cloudDaysData/);
+assert.match(workspace, /metadataExpectedUpdatedAt = increasesDayCount \? savedVersion!\.updatedAt : expectedUpdatedAt/);
+assert.match(workspace, /const expectedMetadataVersion = savedVersion\?\.version \?\? baseVersion\.version/);
+assert.match(workspace, /if \(!savedVersion\)[\s\S]*?saveItineraryDaysWithReadback\(baseVersion\)/);
 // 2026-11-24 shared Edit Trip / card-management Lease expansion.
 assert.match(workspace, /isLocallyHeldTripEditorLease\(selectedTripId\)/);
 assert.match(workspace, /const ownsEditorLease = isLocallyHeldTripEditorLease\(selectedTripId\)/);

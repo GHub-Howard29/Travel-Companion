@@ -456,6 +456,7 @@ export const updateCloudTripRecord = async (
   record: StoredTripRecord,
   expectedUpdatedAt: string,
   diagnostic?: TripEditorHydrationDiagnostic & { operationRef?: string; tripRef?: string },
+  hydrateParticipantEmailsAfterCas: typeof hydratePrivateParticipantEmails = hydratePrivateParticipantEmails,
 ): Promise<StoredTripRecord> => {
   // Generic Trip metadata updates must never change daysData. Preserve the latest
   // Cloud snapshot explicitly; itinerary changes are saved only by the RPC.
@@ -512,11 +513,37 @@ export const updateCloudTripRecord = async (
     stage: "metadata", result: "updated", affectedRows: 1, durationMs: Date.now() - startedAt, errorCode: "unknown",
   });
 
-  const updatedRecord = await hydratePrivateParticipantEmails(supabase, toTripRecord(data as CloudTripRow), diagnostic);
-  if (!updatedRecord) {
+  const cloudRecord = toTripRecord(data as CloudTripRow);
+  if (!cloudRecord) {
     throw new Error("雲端回傳的旅程資料格式不正確");
   }
-  return updatedRecord;
+  try {
+    const updatedRecord = await hydrateParticipantEmailsAfterCas(supabase, cloudRecord, diagnostic);
+    if (!updatedRecord) throw new Error("雲端回傳的旅程資料格式不正確");
+    return updatedRecord;
+  } catch (hydrationError) {
+    const fallbackParticipantEmailMap =
+      record.meta.participantEmailMap ?? record.detail.content.participantEmailMap;
+    if (!fallbackParticipantEmailMap) throw hydrationError;
+    diagnostic?.record("trip_editor.participant_hydration.fallback", {
+      stage: "metadata_cas_post_update",
+      reason: "use_last_known_local_mapping",
+      casAlreadyUpdated: true,
+      mappingPresent: true,
+    });
+    return {
+      ...cloudRecord,
+      meta: { ...cloudRecord.meta, participantEmailMap: fallbackParticipantEmailMap },
+      detail: {
+        ...cloudRecord.detail,
+        content: {
+          ...cloudRecord.detail.content,
+          participantEmailMap: fallbackParticipantEmailMap,
+        },
+      },
+      editorEmails: record.editorEmails,
+    };
+  }
 };
 
 /**

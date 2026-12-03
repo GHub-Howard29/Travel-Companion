@@ -1,4 +1,5 @@
 import type { ItineraryItem, TripDetail } from "../types";
+import { getPlaceKey, getPreferredTravelMode, getSavedTravelEstimate, hasDistinctConfirmedPlaces, isConfirmedPlace, isIncludedInTravelCalculation } from "../utils/itineraryTravel.ts";
 import { getRouteDiagnosticCardRef, recordRouteDiagnosticEvent } from "../utils/temporaryRouteDiagnostics.ts";
 import type {
   ItineraryConflict,
@@ -147,15 +148,6 @@ const mergeCardFields = (
 ): { card: ItineraryItem; conflicts: string[] } => {
   const result = { ...baseCard } as ItineraryItem;
   const conflicts: string[] = [];
-  const hasDependencyChange =
-    !sameValue(baseCard.place, localCard.place) ||
-    !sameValue(baseCard.place, cloudCard.place) ||
-    !sameValue(baseCard.location, localCard.location) ||
-    !sameValue(baseCard.location, cloudCard.location) ||
-    !sameValue(baseCard.travelModeToNext, localCard.travelModeToNext) ||
-    !sameValue(baseCard.travelModeToNext, cloudCard.travelModeToNext) ||
-    !sameValue(baseCard.includeInTravelCalculation, localCard.includeInTravelCalculation) ||
-    !sameValue(baseCard.includeInTravelCalculation, cloudCard.includeInTravelCalculation);
 
   for (const { key, fields } of CARD_FIELD_GROUPS) {
     const baseValue = fields.map((field) => baseCard[field as keyof ItineraryItem]);
@@ -190,38 +182,7 @@ const mergeCardFields = (
     });
   }
 
-  // 路線估算依賴相鄰卡片與地點／交通偏好；只有舊估算與合併後交通模式不一致時，才因模式變更清除。
-  const hasRouteInputChange =
-    !sameValue(baseCard.place, localCard.place) ||
-    !sameValue(baseCard.place, cloudCard.place) ||
-    !sameValue(baseCard.location, localCard.location) ||
-    !sameValue(baseCard.location, cloudCard.location) ||
-    !sameValue(baseCard.includeInTravelCalculation, localCard.includeInTravelCalculation) ||
-    !sameValue(baseCard.includeInTravelCalculation, cloudCard.includeInTravelCalculation);
-  const estimateModeMatchesPreference = Boolean(
-    result.travelToNext && result.travelToNext.mode === result.travelModeToNext,
-  );
-  const shouldInvalidateEstimate = hasRouteInputChange ||
-    (hasDependencyChange && !estimateModeMatchesPreference);
-
-  if (shouldInvalidateEstimate) {
-    if (result.travelToNext) {
-      const dependencyFieldsChanged = ["place", "location", "travelModeToNext", "includeInTravelCalculation"]
-        .filter((field) =>
-          !sameValue(baseCard[field as keyof ItineraryItem], localCard[field as keyof ItineraryItem]) ||
-          !sameValue(baseCard[field as keyof ItineraryItem], cloudCard[field as keyof ItineraryItem]),
-        );
-      recordRouteDiagnosticEvent("travel_estimate_invalidated_by_sync_merge", {
-        source: "itinerary-sync-merge",
-        cardRef: getRouteDiagnosticCardRef(baseCard.id),
-        reason: "dependency_change",
-        dependencyFieldsChanged,
-        hasTravelEstimate: true,
-      });
-    }
-    delete result.travelToNext;
-  }
-
+  // Route estimate 的失效與重算依賴完整排序後的相鄰節點，交由 save pipeline 在 merge 完成後處理。
   return { card: result, conflicts };
 };
 
@@ -498,6 +459,39 @@ export const mergeItineraryDaysData = (
     }
     for (const [id, item] of merged) {
       if (item.dayKey === dayKey && !order.includes(id)) daysData[dayKey].push(item.card);
+    }
+  }
+
+  // Route estimate 必須依最終相鄰交通節點驗證；若 rebase 衝突，保留兩方快照及其 estimate 供衝突流程處理。
+  if (conflicts.length === 0) {
+    for (const items of Object.values(daysData)) {
+      const nodeIndexes = items
+        .map((item, index) => ({ item, index }))
+        .filter(({ item }) => isIncludedInTravelCalculation(item))
+        .map(({ index }) => index);
+      const includedIndexSet = new Set(nodeIndexes);
+      for (let index = 0; index < items.length; index += 1) {
+        const origin = items[index];
+        if (!origin.travelToNext) continue;
+        const nodePosition = nodeIndexes.indexOf(index);
+        const destinationIndex = nodePosition >= 0 ? nodeIndexes[nodePosition + 1] : undefined;
+        const destination = destinationIndex === undefined ? undefined : items[destinationIndex];
+        const hasMatchingOrigin = isConfirmedPlace(origin.place) &&
+          origin.travelToNext.originKey === getPlaceKey(origin.place);
+        const hasMatchingDestination = Boolean(destination && isConfirmedPlace(destination.place) &&
+          origin.travelToNext.destinationKey === getPlaceKey(destination.place));
+        const hasDistinctEndpoints = Boolean(destination && hasDistinctConfirmedPlaces(origin, destination));
+        const preferredModeMatches = getPreferredTravelMode(origin) === origin.travelToNext.mode;
+        const isValid = Boolean(destination && getSavedTravelEstimate(origin, destination, "itinerary-sync-merge"));
+        if (includedIndexSet.has(index) && isValid && hasMatchingOrigin && hasMatchingDestination && hasDistinctEndpoints && preferredModeMatches) continue;
+        recordRouteDiagnosticEvent("travel_estimate_invalidated_by_sync_merge", {
+          source: "itinerary-sync-merge",
+          cardRef: getRouteDiagnosticCardRef(origin.id),
+          reason: "final_segment_mismatch",
+          hasTravelEstimate: true,
+        });
+        delete origin.travelToNext;
+      }
     }
   }
 

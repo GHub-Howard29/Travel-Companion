@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+import { getTravelSegmentsNeedingEstimate } from "../src/utils/itineraryTravel.ts";
 import {
   applyItineraryResolutionChoices,
   createPendingItinerarySyncState,
@@ -73,13 +74,13 @@ assert.equal(delayedEditorConflict.conflicts[0].cloudCard?.title, "B 先儲存")
 // 同卡地點變更必須清除過期路線估算。
 const estimate = {
   mode: "drive", durationSeconds: 600, distanceMeters: 5000,
-  originKey: "A", destinationKey: "B",
-  queriedAt: "2026-10-30T00:00:00.000Z", expiresAt: "2026-11-01T00:00:00.000Z",
+  originKey: "place:place-a", destinationKey: "place:place-b",
+  queriedAt: new Date().toISOString(), expiresAt: "2099-11-01T00:00:00.000Z",
 };
 const invalidatedEstimate = mergeItineraryDaysData(
-  { "1": [card("route", "route", { location: "A", travelToNext: estimate })] },
-  { "1": [card("route", "route", { location: "B", travelToNext: estimate })] },
-  { "1": [card("route", "route", { location: "A", travelToNext: estimate })] },
+  { "1": [card("route", "route", { place: { placeId: "place-aaaaaaaaa" }, location: "A", travelModeToNext: "drive", travelToNext: { ...estimate, originKey: "place:place-aaaaaaaaa", destinationKey: "place:place-bbbbbbbbb" } }), card("route-dest", "destination", { place: { placeId: "place-bbbbbbbbb" } })] },
+  { "1": [card("route", "route", { place: { placeId: "place-zzzzzzzzz" }, location: "B", travelModeToNext: "drive", travelToNext: { ...estimate, originKey: "place:place-aaaaaaaaa", destinationKey: "place:place-bbbbbbbbb" } }), card("route-dest", "destination", { place: { placeId: "place-bbbbbbbbb" } })] },
+  { "1": [card("route", "route", { place: { placeId: "place-aaaaaaaaa" }, location: "A", travelModeToNext: "drive", travelToNext: { ...estimate, originKey: "place:place-aaaaaaaaa", destinationKey: "place:place-bbbbbbbbb" } }), card("route-dest", "destination", { place: { placeId: "place-bbbbbbbbb" } })] },
 );
 assert.equal(invalidatedEstimate.status, "merged");
 assert.equal(invalidatedEstimate.daysData["1"][0].travelToNext, undefined);
@@ -92,32 +93,153 @@ const autoRouteEstimate = {
   queriedAt: "2026-11-30T00:31:58.000Z",
   expiresAt: "2026-12-30T00:31:58.000Z",
 };
+
+// ADR-006：先以最終三方 merge 確認卡片順序／端點，再找出受影響的前後相鄰路段。
+const routePlaceA = "place-aaaaaaaaa";
+const routePlaceBOld = "place-bbbbbbbbb";
+const routePlaceBNew = "place-bnewbbbb";
+const routePlaceC = "place-ccccccccc";
+const routeEstimate = (origin, destination) => ({
+  ...autoRouteEstimate,
+  originKey: `place:${origin}`,
+  destinationKey: `place:${destination}`,
+});
+const routeBaseA = card("route-a", "A", {
+  place: { placeId: routePlaceA }, location: "A", travelModeToNext: "drive",
+  travelToNext: routeEstimate(routePlaceA, routePlaceBOld),
+});
+const routeBaseB = card("route-b", "B", {
+  place: { placeId: routePlaceBOld }, location: "舊 B", travelModeToNext: "drive",
+  travelToNext: routeEstimate(routePlaceBOld, routePlaceC),
+});
+const routeBaseC = card("route-c", "C", { place: { placeId: routePlaceC }, location: "C" });
+const changedPlaceB = { ...routeBaseB, place: { placeId: routePlaceBNew }, location: "新 B", travelToNext: undefined };
+const editedMiddleCardRebase = mergeItineraryDaysData(
+  { "1": [routeBaseA, routeBaseB, routeBaseC] },
+  { "1": [routeBaseA, changedPlaceB, routeBaseC] },
+  { "1": [routeBaseA, routeBaseB, routeBaseC] },
+);
+assert.equal(editedMiddleCardRebase.status, "merged");
+assert.equal(editedMiddleCardRebase.daysData["1"].find((item) => item.id === "route-b")?.place?.placeId, routePlaceBNew);
+assert.equal(editedMiddleCardRebase.daysData["1"].find((item) => item.id === "route-a")?.travelToNext, undefined);
+assert.equal(editedMiddleCardRebase.daysData["1"].find((item) => item.id === "route-b")?.travelToNext, undefined);
+const mergedRouteItems = editedMiddleCardRebase.daysData["1"];
+const mergedRouteChangedIndex = mergedRouteItems.findIndex((item) => item.id === "route-b");
+const mergedRouteSegments = getTravelSegmentsNeedingEstimate(mergedRouteItems, mergedRouteChangedIndex);
+assert.deepEqual(mergedRouteSegments, [{ originIndex: 0, destinationIndex: 1 }, { originIndex: 1, destinationIndex: 2 }]);
+const postMergeEstimates = [
+  routeEstimate(routePlaceA, routePlaceBNew),
+  routeEstimate(routePlaceBNew, routePlaceC),
+];
+for (let i = 0; i < mergedRouteSegments.length; i += 1) {
+  const { originIndex } = mergedRouteSegments[i];
+  mergedRouteItems[originIndex] = { ...mergedRouteItems[originIndex], travelModeToNext: "drive", travelToNext: postMergeEstimates[i] };
+}
+assert.equal(mergedRouteItems[0].travelToNext?.destinationKey, `place:${routePlaceBNew}`);
+assert.equal(mergedRouteItems[1].travelToNext?.destinationKey, `place:${routePlaceC}`);
+
+// 原始故障回歸：Cloud 仍是舊 B，但本次 local Pending 已先完成 B→C 新端點重算。
+// Merge 必須保留已針對最終 B→C、模式一致且未過期的新 estimate。
+const refreshedBtoC = routeEstimate(routePlaceBNew, routePlaceC);
+const refreshedMiddleCard = { ...changedPlaceB, travelModeToNext: "drive", travelToNext: refreshedBtoC };
+const refreshedMiddleCardMerge = mergeItineraryDaysData(
+  { "1": [routeBaseA, routeBaseB, routeBaseC] },
+  { "1": [routeBaseA, refreshedMiddleCard, routeBaseC] },
+  { "1": [routeBaseA, routeBaseB, routeBaseC] },
+);
+assert.equal(refreshedMiddleCardMerge.status, "merged");
+const refreshedMergedB = refreshedMiddleCardMerge.daysData["1"].find((item) => item.id === "route-b");
+assert.equal(refreshedMergedB?.place?.placeId, routePlaceBNew);
+assert.deepEqual(refreshedMergedB?.travelToNext, refreshedBtoC);
+assert.equal(getTravelSegmentsNeedingEstimate(refreshedMiddleCardMerge.daysData["1"], 1).some(({ originIndex }) => originIndex === 1), false);
+assert.ok(refreshedMergedB?.travelToNext, "B→C estimate must survive rebase and remain display-eligible");
+
+// 若端點與模式正確但 estimate 已過期，rebase 仍必須清除。
+const expiredBtoC = { ...refreshedBtoC, expiresAt: "2020-01-01T00:00:00.000Z" };
+const expiredEstimateMerge = mergeItineraryDaysData(
+  { "1": [routeBaseA, routeBaseB, routeBaseC] },
+  { "1": [routeBaseA, { ...changedPlaceB, travelModeToNext: "drive", travelToNext: expiredBtoC }, routeBaseC] },
+  { "1": [routeBaseA, routeBaseB, routeBaseC] },
+);
+assert.equal(expiredEstimateMerge.status, "merged");
+assert.equal(expiredEstimateMerge.daysData["1"].find((item) => item.id === "route-b")?.travelToNext, undefined);
+
+// A→B 的舊估算仍須因終點已變更而清除；不能因保護 B→C 而一併保留。
+assert.equal(refreshedMiddleCardMerge.daysData["1"].find((item) => item.id === "route-a")?.travelToNext, undefined);
+
+// 交通模式變更，即使 estimate endpoints 相符，也不得保留舊模式估算。
+const refreshedModeMismatch = mergeItineraryDaysData(
+  { "1": [routeBaseA, routeBaseB, routeBaseC] },
+  { "1": [routeBaseA, { ...refreshedMiddleCard, travelModeToNext: "walk" }, routeBaseC] },
+  { "1": [routeBaseA, routeBaseB, routeBaseC] },
+);
+assert.equal(refreshedModeMismatch.status, "merged");
+assert.equal(refreshedModeMismatch.daysData["1"].find((item) => item.id === "route-b")?.travelToNext, undefined);
+
+// 納入交通計算資格變更，即使 estimate 端點／模式相符，也不可再視為有效相鄰路段。
+const includedOrigin = card("included-origin", "餐飲", {
+  type: "餐飲",
+  place: { placeId: "place-included-12345" },
+  includeInTravelCalculation: true,
+  travelModeToNext: "drive",
+  travelToNext: routeEstimate("place-included-12345", routePlaceC),
+});
+const excludedOrigin = { ...includedOrigin, includeInTravelCalculation: false };
+const eligibilityChange = mergeItineraryDaysData(
+  { "1": [includedOrigin, routeBaseC] },
+  { "1": [excludedOrigin, routeBaseC] },
+  { "1": [includedOrigin, routeBaseC] },
+);
+assert.equal(eligibilityChange.status, "merged");
+assert.equal(eligibilityChange.daysData["1"][0].travelToNext, undefined);
+
+// 同一張卡片的地點欄位若兩端同時改成不同值，仍保留三方 conflict，不做自動估算保留判斷。
+const routePlaceConflict = mergeItineraryDaysData(
+  { "1": [routeBaseB, routeBaseC] },
+  { "1": [{ ...routeBaseB, place: { placeId: routePlaceBNew }, location: "local B" }, routeBaseC] },
+  { "1": [{ ...routeBaseB, place: { placeId: "place-bcloudbb" }, location: "cloud B" }, routeBaseC] },
+);
+assert.equal(routePlaceConflict.status, "conflict");
+assert.ok(routePlaceConflict.conflicts.some((entry) => entry.cardId === "route-b" && entry.fields.includes("place")));
+
+const autoRouteOrigin = card("auto-route", "origin", { place: { placeId: "place-origin-12345" }, travelModeToNext: undefined, travelToNext: undefined });
+const autoRouteDestination = card("auto-route-dest", "destination", { place: { placeId: "place-dest-123456" } });
 const savedAutoRoute = mergeItineraryDaysData(
-  { "1": [card("auto-route", "origin", { travelModeToNext: undefined, travelToNext: undefined })] },
-  { "1": [card("auto-route", "origin", { travelModeToNext: "drive", travelToNext: autoRouteEstimate })] },
-  { "1": [card("auto-route", "origin", { travelModeToNext: undefined, travelToNext: undefined })] },
+  { "1": [autoRouteOrigin, autoRouteDestination] },
+  { "1": [{ ...autoRouteOrigin, travelModeToNext: "drive", travelToNext: { ...autoRouteEstimate, originKey: "place:place-origin-12345", destinationKey: "place:place-dest-123456" } }, autoRouteDestination] },
+  { "1": [autoRouteOrigin, autoRouteDestination] },
 );
 assert.equal(savedAutoRoute.status, "merged");
-assert.deepEqual(savedAutoRoute.daysData["1"][0].travelToNext, autoRouteEstimate);
+assert.deepEqual(savedAutoRoute.daysData["1"][0].travelToNext?.destinationKey, "place:place-dest-123456");
 assert.equal(savedAutoRoute.daysData["1"][0].travelModeToNext, "drive");
 
 // 交通方式改變但估算仍屬舊模式時，必須清除舊估算。
+const modeMismatchOrigin = card("mode-mismatch", "origin", {
+  place: { placeId: "place-mode-origin-123" }, travelModeToNext: "drive",
+  travelToNext: { ...estimate, originKey: "place:place-mode-origin-123", destinationKey: "place:place-mode-dest-123" },
+});
+const modeMismatchDestination = card("mode-mismatch-dest", "destination", { place: { placeId: "place-mode-dest-123" } });
 const mismatchedModeEstimate = mergeItineraryDaysData(
-  { "1": [card("mode-mismatch", "origin", { travelModeToNext: "drive", travelToNext: estimate })] },
-  { "1": [card("mode-mismatch", "origin", { travelModeToNext: "walk", travelToNext: estimate })] },
-  { "1": [card("mode-mismatch", "origin", { travelModeToNext: "drive", travelToNext: estimate })] },
+  { "1": [modeMismatchOrigin, modeMismatchDestination] },
+  { "1": [{ ...modeMismatchOrigin, travelModeToNext: "walk" }, modeMismatchDestination] },
+  { "1": [modeMismatchOrigin, modeMismatchDestination] },
 );
 assert.equal(mismatchedModeEstimate.status, "merged");
 assert.equal(mismatchedModeEstimate.daysData["1"][0].travelToNext, undefined);
 
 // 非路線欄位的無關變動，不得清除有效估算。
+const unrelatedOrigin = card("unrelated", "origin", {
+  place: { placeId: "place-unrelated-origin" }, desc: "before", travelModeToNext: "drive",
+  travelToNext: { ...autoRouteEstimate, originKey: "place:place-unrelated-origin", destinationKey: "place:place-unrelated-dest" },
+});
+const unrelatedDestination = card("unrelated-dest", "destination", { place: { placeId: "place-unrelated-dest" } });
 const unrelatedFieldChange = mergeItineraryDaysData(
-  { "1": [card("unrelated", "origin", { desc: "before", travelModeToNext: "drive", travelToNext: autoRouteEstimate })] },
-  { "1": [card("unrelated", "origin", { desc: "after", travelModeToNext: "drive", travelToNext: autoRouteEstimate })] },
-  { "1": [card("unrelated", "origin", { desc: "before", travelModeToNext: "drive", travelToNext: autoRouteEstimate })] },
+  { "1": [unrelatedOrigin, unrelatedDestination] },
+  { "1": [{ ...unrelatedOrigin, desc: "after" }, unrelatedDestination] },
+  { "1": [unrelatedOrigin, unrelatedDestination] },
 );
 assert.equal(unrelatedFieldChange.status, "merged");
-assert.deepEqual(unrelatedFieldChange.daysData["1"][0].travelToNext, autoRouteEstimate);
+assert.deepEqual(unrelatedFieldChange.daysData["1"][0].travelToNext?.destinationKey, "place:place-unrelated-dest");
 
 const legacyCard = card(undefined, "legacy without stable ID");
 const legacyConflict = mergeItineraryDaysData(
@@ -400,6 +522,16 @@ const existingOtherInfoStorage = readFileSync(new URL("../src/storage/otherInfoS
 assert.match(app, /onSaveTripDetail=/);
 assert.match(workspace, /saveCurrentTripDetail/);
 assert.match(itinerary, /onSaveTripDetail/);
+const rebaseConflictIndex = workspace.indexOf('if (rebased.status === "conflict")');
+const postMergeRecalculationIndex = workspace.indexOf("saveOptions?.recalculateRouteSegments");
+const savePayloadPreparedIndex = workspace.indexOf('recordRouteEstimateSaveEvent("route_estimate_save_payload_prepared"');
+const pendingStatePreparedIndex = workspace.indexOf("const pendingState = createPendingItinerarySyncState(");
+assert.ok(rebaseConflictIndex >= 0 && postMergeRecalculationIndex > rebaseConflictIndex, "Route estimates must not run before a successful rebase.");
+assert.ok(savePayloadPreparedIndex > postMergeRecalculationIndex, "Route estimates must be included before the prepared save payload is recorded.");
+assert.ok(pendingStatePreparedIndex > savePayloadPreparedIndex, "Pending must be created after post-merge Route estimation.");
+assert.match(workspace, /recalculateRouteSegments\(saveDaysData\)/);
+assert.match(itinerary, /const recalculateRouteSegments = async \(mergedDaysData/);
+assert.doesNotMatch(itinerary, /requestTravelEstimate\(origin, destination, mode, activeDay, \{ source: "card-save-auto-route" \}\)/);
 // 三方合併／pending 契約由上方純函式測試覆蓋；新版 Conflict UI 僅消費既有 state 與 choices，
 // 其實際 App caller 接線由 verify:adr001-s3-app-integration 專項守門。
 assert.match(app, /itinerarySyncState=\{itinerarySyncState\}/);

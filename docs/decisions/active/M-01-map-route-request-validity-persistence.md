@@ -404,3 +404,94 @@
 - M-D4／持久化：尚無 Save 後既有 Cloud snapshot，無法比較 Cloud content equality；不能將本地 `readbackOutcome=matched`、Save `saved=true`、version 17 或 validity=valid 誤當 Cloud readback PASS。
 - M-01-D／E 與整體主線維持 **BLOCKED**；M-02 不得開始。原「下一步僅能等待自然發生 Cloud hydration」更正為不充分的工作指示：先由既有程式及本地測試分析 M-D2 context 建立／保存／消費各路徑、Cloud snapshot 的實際觸發來源與目前是否可在安全隔離環境驗證；只有證明必要證據確實只能由正式操作中的既有 hydration 產生，才將該操作列為外部依賴，並明確定義觸發條件與判讀方式。不得新增成功 Save 後遠端 readback、RPC／DB query／Provider fetch 或強制 reload；但不得以此限制為由停止可在本機完成的因果分析與測試。
 - 測試 Trip 目前保留 Walk 路段估算（畫面約 16 小時 8 分鐘／70 公里）；未還原 Drive，避免再增加一輪不必要的 Route／Save 操作。
+
+### 2026-12-03｜M-D2 Cloud hydration 觸發路徑與可驗證性分析
+
+**檢查範圍**
+- 唯讀檢查 `src/hooks/useTripWorkspace.ts`、`src/services/tripRepository.ts`、`src/App.tsx`、`src/utils/routeEstimateDiagnosticContext.ts` 及既有 `scripts/test-route-estimate-diagnostic-context.mjs`；沒有修改程式或測試。
+- 在目前公司主機以專案 Node 22.23.2／npm 10.9.8 執行 `npm run test:route-estimate-diagnostic-context`：PASS。此測試證明 helper 的累積、去重、Trip 隔離、Cloud-only consume、revision guard、TTL／capacity incomplete、equality／UNKNOWN 與 expiry validity 分離；它不模擬 Hook／App 實際觸發入口，也不構成正式 Trip Cloud hydration 證據。
+
+**已確認的程式因果鏈**
+1. 成功 Save 的 `saveItineraryTripDetail` 先完成既有保存流程；一般成功路徑只記錄 `route_estimate_save_cloud_result` 且 `readbackObserved=false`。之後 `saveWithContext` 在 localSaved=true 時才把每筆 Estimate 記入 runtime context，保存當時的 `tripId`、`estimateRef`、目前 `tripLoadRevision` 與建立時間。這是待配對 baseline，不是 Cloud readback。
+2. 正常的選取旅程載入 Effect 使用 `getTripDetail()`；該方法可取得 `getCloudTripRecords()` 並與 local record 選擇／合併，但這條 Effect 沒有呼叫 `consumeRouteEstimateReadbackContexts`，亦沒有輸出 `route_estimate_hydration_observed`。因此單純切換 Trip、重新選取 Trip 或一般初始載入，即使底層取得 Cloud records，也不能當成 M-D2 Estimate hydration 比對已執行。
+3. 目前唯一呼叫 `reloadCurrentTrip(true)` 的 App 入口是使用者開啟 Trip Editor（`openEditTrip`）：先 claim Trip editor Lease，再取得 preferCloud Cloud snapshot；`reloadCurrentTrip` 只有在 Cloud snapshot 存在、`getTripDetail` 成功且 load revision 仍是最新時，才會以同 Trip 與新 revision 呼叫 `consumeRouteEstimateReadbackContexts`，逐筆比對 Estimate 並記錄 `route_estimate_hydration_observed`。App update 的 `reloadCurrentTrip()` 未傳 true，沒有 Cloud snapshot，不會消費 context。
+4. 既有 Save error recovery 會在保存錯誤／結果不明時，依原有流程取得 version 與 Cloud trip record，直接對本次 `routeEstimateDiagnostics` 記錄 `route_estimate_save_readback`；這是 error-only recovery 證據，不可拿來替代一般成功 Save 的 Cloud hydration，也不應為了產生錯誤分支而刻意製造失敗。
+5. Context 僅在同一 runtime memory 中；Session stop／hook teardown 會清空。配對還要求同一 Trip、Cloud snapshot 成功、載入 revision 大於 Save context revision，且在 10 分鐘 TTL／100 筆容量限制內。換 Session、重啟／reload、過期或容量不足均不能跨 runtime 補配；相應情況必須維持 UNKNOWN／incomplete。
+
+**結論與未完成項**
+- 本機 helper TDD 已 PASS；M-D2 helper 本身沒有發現需新增讀取或改變業務流程的理由。
+- 目前已證明：單純 Trip 切換不是有效驗證入口；成功 Save 後的一般流程沒有立即 Cloud readback；既有可配對成功 Save baseline 的 Cloud hydration 入口是「同一 runtime／同一有效診斷 Session 中，Save 完成後再開啟 Trip Editor 所觸發的 `reloadCurrentTrip(true)`」。該入口會 claim／renew／release editor Lease，但不要求修改 Trip 欄位或再次保存。
+- Trip A 先前 Session `ad1c4ac0-4248-42a4-a7b9-2eb96d566595` 已結束，且 context 隨 Session stop 清除；不能用該 Session 的舊 Save 或匯出檔搭配新 Session 的 hydration。需要新的有效 Session，在同一 Session 內先建立 Route estimate 並成功 Save，再由既有入口取得 Cloud snapshot。
+- 尚未取得此「同一 Session Save → openEditTrip Cloud hydration」實際操作事件鏈；因此 D／E 維持 BLOCKED，M-01 整體維持 BLOCKED，M-02 不得開始。未執行真實 Trip 操作、未查詢正式 DB／Edge logs、未修改程式／測試／部署／Secrets，未執行 Git 寫入。
+- 下一個最小外部驗證條件：使用者在專用測試 Trip 與有效網路／編輯權限下啟動一個新的 Route diagnostics Session；於該 Session 中僅執行一筆新的 Route estimate 與既有 Save，確認 saved=true 後保持同一 App runtime／Session，接著開啟 Trip Editor 讓既有 `reloadCurrentTrip(true)` 取得 Cloud snapshot。驗收需看到同一 `estimateRef`／`operationRef` 的 paired endpoints、Save RPC result，以及 `route_estimate_hydration_observed` 的 `source=cloud-read`、`readbackObserved=true`、`readbackOutcome`、各欄位 equality 與 `expiryValid`。不得另加成功 Save 後 readback／RPC、不得重載頁面或重新啟動 App；若使用者不進行該既有操作，維持 not_observed／BLOCKED，不以等待或猜測代替證據。
+
+### 2026-12-03｜M-D2 revision guard 與 Hook 觸發路徑第二輪核驗
+
+**驗證範圍及實際命令**
+- 以公司主機 `TPEPC-TM7503-01`、專案 Node `C:\\nvm\\v22.23.2\\node.exe`（Node 22.23.2／npm 10.9.8）核驗；同一程序 PATH 指向專案 Node。
+- `npm run verify:temporary-route-diagnostics`：PASS。
+- `npm run test:route-estimate-diagnostic-context`：PASS。
+- 使用既有純 helper 做三種 revision 情境的唯讀受控試算；未修改測試檔及產品程式。
+
+**新確認事實**
+1. 現有測試邊界：`verify:temporary-route-diagnostics` 只驗證 Recorder／Hook source contract（含 append／consume 呼叫及 cache privacy）；`test:route-estimate-diagnostic-context` 只測純 helper 的 context lifecycle／equality。兩者均未執行 React Hook、Save Promise、App `openEditTrip()` 或 `reloadCurrentTrip(true)` 整合時序；故不可把兩項 PASS 解讀為 Hook integration PASS。
+2. Context revision 實際取自 `rememberRouteEstimateReadbackContexts()` 執行當下的 `tripLoadRevisionRef.current`；此函式由 `saveWithContext` 的 Promise resolve／reject continuation 呼叫，不是在 Save payload 建立或 Save RPC 成功點立即呼叫。成功 Save 主流程在 `saveTripRecord()`／Pending 更新後先 `setCurrentTrip()`，再將 `tripLoadRevisionRef.current += 1`，其後還會完成 Cloud reconciliation／Lease release 才 resolve。
+3. `consumeRouteEstimateReadbackContexts()` 的 consume 條件是 `context.revision < hydrationRevision`。受控試算結果：context revision=9／hydration revision=9 時 consumed=0、retained=1；9／10 時 consumed=1；若 context 延遲 append 時 revision 已是 10、hydration revision 也為 10，仍 consumed=0、retained=1。這證明嚴格 revision guard 的邊界，不證明實際發生過漏配對。
+4. 一般 selected-trip Effect 在開始時即 `++tripLoadRevisionRef.current`，使用一般 `getTripDetail()`；它不 consume Route context。`setCurrentTrip()` 本身會讓該 Effect 重新執行，但當前仍選取同一 Trip 時，這個一般載入會推進 revision 並可能先於 Save Promise continuation 完成。此時 context append 會記錄較新的 revision；後續 `openEditTrip()` 的 Cloud reload 仍會再取得更高 revision，理論上仍可 consume。故「Save render 必然使 context 與 hydration revision 相同而永久漏配」不成立；真正需要動態 Hook trace 才能判定的是 append 前後一般 Effect 的排程、失敗／取消的 readback 及是否有多個 reload 競爭。
+5. 目前只有 `App.tsx` `openEditTrip()` 呼叫 `reloadCurrentTrip(true)`；App update 及 Checklist reload 呼叫預設 false。Cloud snapshot 取得後若 Trip detail 載入失敗、回傳 null 或被較新 load revision 淘汰，該次不 consume，context 留待下一次合格 Cloud snapshot；TTL／Session teardown 仍可使 coverage incomplete。`openEditTrip()` 本身先 claim Lease，成功 reload 後 renew Lease，失敗則 release。
+6. 不匹配 context 不會在每次 Cloud hydration 被直接丟棄：成功比對的 context 被 consume；expired context 會標記 coverage incomplete；Trip B hydration 保留 Trip A context。若同 Trip 存在未過期但 revision 不小於 hydration revision 的 context，該筆保留，沒有對應的明確 event 立即說明是 `revision_not_advanced`。
+
+**假設更新**
+- H1「revision guard 本身錯誤，接受同 revision」：排除。嚴格小於是目前明確設計；受控 helper 試算與設計一致。
+- H2「一般 Save render 後 Effect 必然造成永久漏配對」：排除其必然性。該 Effect 可推進 revision，但之後 `openEditTrip(true)` 會另起更高 revision；尚無實際 Hook trace 證明漏配對。
+- H3「實際 Cloud hydration 不會發生／沒有呼叫者」：排除。App 有唯一明確呼叫者 `openEditTrip()`，且 source 有 `route_estimate_hydration_observed` 產生路徑；先前 Session 未執行此操作，不代表功能不存在。
+- 仍待驗證：真實 Hook 在 Save resolve → context append → openEditTrip Cloud snapshot → hydration event 的完整時序，以及若 Cloud detail 載入／revision guard 未通過時的 context 保留／coverage 可觀察性。
+
+**判定與 Next Move**
+- 本輪 Cloud equality／hydration 缺口仍在；M-01-D／E、M-01 整體維持 BLOCKED；M-02 不得開始。
+- 目前優先事項已改為追查 2026-12-03 V3.11.19 重現的既有卡片地點修改流程。詳見下一節；不得把刪除 B→A-C PASS 案例當作此問題的替代驗收。
+
+## 2026-12-03｜M-01-B 再現：B 地點更新後的新 B→C estimate 被 Cloud reconciliation merge 清除
+
+**實機／診斷輸入**
+- 使用者再次照原始操作執行 A→B→C，修改既有中間卡片 B 的有效地點並保存；回報結果：A→B 重算顯示，B→C 停在「資訊待更新」，需進入交通方式修改、切換模式、等待重算並保存後才恢復顯示。
+- 診斷檔：`travel-companion-route-debug-2026-12-03T08-04-24-627Z.json`；Session `eab800a5-3625-4060-ae6a-0a78f3f48b55`；V3.11.19；commit `ce90d4e1732b6462be06d398e1de529c21cd835e`；Windows Chrome、非 standalone；257 events，persisted 257、writeFailed=0、dropped=0、truncated=false、queueDrained=true，但 `rejectedFieldCount=66`／`integrityStatus=incomplete`。不得將此匯出當作完整欄位零遺失的 trace。
+- 08:05:01.827Z，A→B 舊估算檢查 `destination_key_mismatch`；B→C 為 `missing_estimate`。08:05:01.827Z 與 08:05:02.320Z 分別觸發兩次 `route_edge_request_started`，來源均為 `card-save-auto-route`；Edge 在 08:05:02.319Z／02.585Z 均成功回應，`cached=true`，兩個 estimate 均 materialized／created。
+- 08:05:02.676Z–02.677Z，兩筆 `route_estimate_save_payload_prepared` 均顯示 `identityMatched=true`、`readbackOutcome=matched`、`expiryValid=true`、`originKeyMatches=true`、`destinationKeyMatches=true`；08:05:02.679Z 兩筆 local result 亦均 success。08:05:02.682Z–02.683Z，兩段 render validation 均為 `valid`。
+- 08:05:02.773Z 讀取 Cloud itinerary version 23；08:05:02.939Z 出現 `travel_estimate_invalidated_by_sync_merge`（sequence 194，event payload 僅保留 `hasTravelEstimate=true`，其他欄位可能受 66 個 rejected fields 影響）；08:05:02.946Z B→C validation 已變成 `missing_estimate`，A→B 仍 valid。隨後 `trip_editor.save_rpc.started` expectedVersion=23，08:05:03.842Z RPC 回 `saved=true`、version 24。兩筆 `route_estimate_save_cloud_result` 顯示 cloudSynced=true、`readbackObserved=false`。故此問題不是 Route Edge request／回應失敗，也不是 Save RPC 未提交；新 B→C estimate 在 Save RPC dispatch 前的 merge 階段已消失。
+
+**程式呼叫鏈與根因確認**
+1. `src/components/ItineraryPage.tsx:2922–3135` `saveItem()`：將編輯後 B 寫入 `savedEvents`，透過 `getTravelSegmentsNeedingEstimate()` 找出受影響路段；逐段呼叫 `requestTravelEstimate()`，把回傳結果寫入該路段 origin card，最後呼叫 `onSaveTripDetail(updatedTrip, stableDaysData, ...)`。即本次新 estimate 已在 Save 入口前存在於 local payload。
+2. `src/hooks/useTripWorkspace.ts:1676–1697`：本機 Pending 保存後讀取 Cloud version／Cloud Trip，再呼叫 `reconcilePendingItinerarySyncState(currentPending, cloudRecord.detail.content.daysData, ...)`。
+3. `src/services/itinerarySync.ts` reconciliation 使用 `state.baseDaysData`、`state.pendingDaysData`、當前 Cloud `daysData` 做三方 merge；當 Cloud 還保留舊 B 地點時，正是「base 舊 B／pending 新 B＋已重算 B→C／cloud 舊 B」的情境。
+4. 原始失效規則曾在卡片欄位 merge 階段，只因 `place`／`location`／include-calculation 變更就直接刪除 `travelToNext`，沒有先比較 estimate 是否已針對最終合併後的相鄰端點重新建立。2026-12-03 實機 trace 與當時 helper 受控試算均確認該行為會清除新 B→C estimate。
+5. **本輪核對目前工作樹：** `src/services/itinerarySync.ts` 已存在一份尚未提交的 post-merge route estimate validation 變更；該變更移除欄位 merge 階段的無條件 invalidation，改在三方 merge、排序完成且沒有 merge conflict 後，依最終相鄰且納入計算的節點，驗證 origin／destination key、端點有效性、preferred mode 與 `getSavedTravelEstimate()`（包含 expiry／transit time basis），只有不符合者才清除。本輪沒有再次修改這份產品程式 diff，以免覆寫工作樹內其他工作線的修改。
+6. 本輪以目前工作樹程式直接重放 base=舊 B／local=新 B＋有效新 B→C estimate／cloud=舊 B，結果 `status=merged`、B 新地點保留、B→C estimate 原樣保留。另新增專項 regression，直接把該 Pending payload 送入 `mergeItineraryDaysData()`，不再以「先清空 estimate，再手動於 merge 後補估」代替原始故障情境。
+
+**根因結論**
+- 已確認直接根因：Cloud reconciliation 的三方 merge 將「B 地點相對 base 改變」視為 B→C estimate 一律失效，沒有判斷目前 local estimate 是否已用合併後 B、C 的端點產生且通過 identity／expiry／origin key／destination key validation。於是本次成功重算的新 B→C estimate 也被錯誤清除，B→C 不會在 merge 後自動再次觸發，介面遂顯示待更新。
+- 這是保存合併的 Route estimate invalidation 規則缺陷；不是 cache miss、Route Edge provider 失敗、Save RPC 失敗或單純 render bug。兩筆 Edge 均 `cached=true`，因此本次只證明 Edge 回應成功與快取命中，不證明 provider fetch。
+- 歷史 2026-11-30 V3.11.13 Android trace 已觀察到同類 `place/location` merge invalidation；本次 V3.11.19 Windows Chrome 以完整操作再次重現，證明先前版本修正未覆蓋此路徑。新增卡片問題 A 與刪除 B→A-C 案例維持各自獨立判定，不可取代本項驗收。
+
+**2026-12-03｜本機修正核對與 TDD**
+- 使用者已明確授權本機最小修正及 TDD regression；授權不包含部署、正式 DB／Secrets 或 Git stage／commit／push。
+- 工作樹已有未提交的 `src/services/itinerarySync.ts` post-merge estimate validity 變更；本輪確認其移除欄位 merge 階段無條件 invalidation，改在最終排序完成後驗證 estimate 的 adjacent included nodes、端點 key、mode、confirmed/distinct place 及有效期限。此程式 diff 已存在於本輪開始前的多工作線 dirty tree，本輪未覆寫該產品檔案。
+- 本輪修改 `scripts/verify-v31012-itinerary-sync.mjs`，加入精準 M-01-B regression：base=舊 B；local=新 B 且已含有效新 B→C estimate；cloud=舊 B。斷言 merge 保留 B→C estimate、A→B 舊 estimate 清除，且 B→C 不再被判定需要重估。
+- 同一測試另覆蓋：estimate 已過期必須清除；交通模式不匹配必須清除；includeInTravelCalculation 改變後不得保留失效 estimate；雙方地點欄位不同修改仍進 conflict；原有 endpoint mismatch／stale estimate 測試仍保留。
+- 實際驗證（公司端 Node 22.23.2／npm 10.9.8）：
+  - `node --experimental-strip-types --no-warnings scripts/verify-v31012-itinerary-sync.mjs`：PASS。
+  - `npm run verify:v31012-itinerary-sync`：PASS。
+  - `npm run verify:itinerary-travel`：PASS。
+  - `npm run verify:travel-route`：PASS。
+  - `git diff --check`：已執行，待最終單獨 readback 核對。
+  - `npm run lint`：BLOCKED by other dirty workstream files: `src/hooks/useTripWorkspace.ts:78` unused imports；`tmp/weather-request-dedupe-probe.mjs:380` unterminated string。
+  - `npx tsc -p tsconfig.app.json --noEmit`：BLOCKED by `src/hooks/useTripWorkspace.ts:78` unused import declaration。
+  - `npm run build`：前段多項驗證（含 itinerary sync／travel／route）PASS；在 `scripts/test-weather-diagnostic-recorder.mjs:293` 失敗，actual=`destination`、expected=`undefined`，屬其他工作線 Weather Recorder 測試。
+- 本輪未部署、未操作正式 DB／Secrets、未執行 Git stage／commit／push；所有其他工作線修改保持原狀。
+- 判定：M-01-B 的 merge helper 本機 regression PASS；這只證明目前工作樹的 merge 行為及純 helper 合約，不等同原始 UI 操作及 Cloud 保存／reload 實機驗收。M-01-B 尚不能標記整體 PASS。
+
+**狀態與下一步**
+- M-01-B：本機 merge regression PASS；原始 A→B→C 編輯 B 的操作仍待使用者在本機修正版本重做，並確認 A→B、B→C 自動重估、無需手動切換交通方式，保存及重新載入後均維持有效。
+- M-01-D／E 的 Cloud equality／hydration readback 仍未驗證；M-01 整體維持 BLOCKED，M-02 不得開始。
+- 全專案 lint／TypeScript／build 被其他工作線既有錯誤阻擋，未在本輪擴大修正。
+- 不部署、不動正式 DB／Secrets、不執行 Git stage／commit／push；需待上述實機驗收及 D／E 證據補齊後再評估結案。
