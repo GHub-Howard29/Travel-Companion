@@ -1,7 +1,7 @@
 # T-01 — Trip Editor 增加天數後首次儲存失敗調查
 
 - **主線：** T（Trip Editor）
-- **狀態：** BLOCKED（程式鏈盤點與診斷 instrumentation 已完成；尚缺有效登入 Session 下三種 T-01 操作的事件鏈證據，無法定位正式首次失敗點）
+- **狀態：** BLOCKED（TDD-01～20 發布前自動化 coverage 全數 PASS；V3.11.20 正式登入 Session 已完成新增 1 天、再新增 2 天及刪除 3 天，保存與 UI 均正常；原始 V3.11.19 首次失敗根因仍 UNKNOWN，且原定正式 Supabase readback、同目標重試、真實兩裝置 Lease／操作及 conflict UI parity 尚未全數驗收。T-01 Exit Gate 未變更，T-02／T-03 不得開始）
 - **前置：** 無；T-01 PASS 後才可開始 T-02。
 - **基準：** 問題操作與原始 trace 以 V3.11.14 為基準；診斷 instrumentation 以 2026-12-02 本機補齊的 V3.11.16 DEBUG source 為基準；ADR-002 階段紀錄 §13 及兩份原始操作 trace。
 - **獨立性：** T-01 是 Trip Editor 保存流程的獨立調查，可與 W／M／S 平行進行，不等待其他主線。
@@ -357,3 +357,33 @@ Gateway 時序摘要：
 **T-01 狀態：** T-01 的 TDD coverage mapping 已全數 PASS，但 T-01 尚未 Exit PASS；T-02／T-03 不得開始。後續仍須完成 POST-RELEASE 驗收，並依原定 Exit criteria 統一判定。自動化 coverage 全數 PASS 不等於正式環境／實機驗收完成。
 
 **未授權操作狀態：** 本輪未執行 commit／push／deploy／release，未連正式 Supabase 寫入，未修改 DB／SQL／RPC／Lease schema，未開始 T-02／T-03。
+
+### 9.8 V3.11.20 正式登入 Session 驗收（2026-12-04）
+
+**版本與 Session：**
+- App：V3.11.20；commit：`a21af2a28e79fe46474ed0dba92d3c944181b364`。
+- 診斷檔：`travel-companion-route-debug-2026-12-04T09-22-49-357Z.json`。
+- sessionId：`3eee102f-c320-4c21-a7f9-7647e68c8986`；Android Chrome standalone PWA。
+- 事件共 486 筆；writeFailed=0、dropped=0、truncated=false；rejectedFieldCount=126。欄位遭拒收不等於事件寫入失敗或事件遺失，解讀時仍須以實際保留事件為準。
+
+**正式操作結果：**
+
+| 操作 | dayCount | Save RPC | Metadata CAS | Pending／本機收斂 | 結果 |
+|---|---:|---|---|---|---|
+| 新增 1 天 | 5→6 | expectedVersion=25，saved=true，currentVersion=26 | updated，affectedRows=1 | local convergence success；Pending synced | PASS |
+| 再新增 2 天 | 6→8 | expectedVersion=26，saved=true，currentVersion=27 | updated，affectedRows=1 | local convergence success；Pending synced | PASS |
+| 刪除 3 天 | 8→5 | expectedVersion=27，saved=true，currentVersion=28 | updated，affectedRows=1 | local convergence success；Pending synced | PASS |
+
+- 版本連續由 25→26→27→28；前兩次增加天數均依 Save RPC→Metadata CAS，刪除天數依 Metadata CAS→Save RPC，符合既有保存順序。
+- 三筆操作均有對應 operationRef、Save RPC 成功結果、Metadata CAS 成功、版本讀取及 Pending 收斂事件；未見 error／fail／conflict／timeout 類事件。
+- 使用者實際回報三次操作均無錯誤訊息，天數顯示正常，切換無障礙。故「正式登入 Session 增加天數首次保存」及「減少天數保存」已完成；第二次新增 2 天是另一個新目標操作，不是第一次操作的同目標重試。
+- 此診斷事件鏈證明 Save RPC 回報 saved=true、版本推進及本機收斂；**不等同獨立正式 Supabase table readback**，不可將兩者混為一談。
+- 這次 V3.11.20 正常操作不能反向證明或定位 V3.11.19 原始首次失敗的歷史根因；該根因仍標記 UNKNOWN。
+
+**尚未完成／驗收界線：**
+1. **同目標重試：未做正式 Session 驗證。** 本次正常操作沒有發生失敗，不構成同目標重試。TDD-19 的 Hook／Fake Cloud 自動化 coverage 已 PASS；使用者不接受為測試而刻意製造故障，因此不要求人工故障注入。依現行 §9.5 Exit Gate 原文，此項正式 Session 證據仍未取得，不能記為 PASS，也不擅自刪除或改寫 Gate。
+2. **正式 Supabase 獨立 readback：未完成。** 現有 JSON 是前端診斷事件，不是獨立資料表讀回證據。
+3. **真實兩裝置 Lease／操作及使用者可見 conflict UI parity：未完成。** TDD-15 自動化 Lease denied scenario 已 PASS，但不能替代真實兩裝置與 UI 驗收。
+4. **歷史根因：未確認。** V3.11.19 原始 A 操作在 Metadata CAS 成功至 Save RPC 未啟動之間失敗，具體中間階段及 errorCode 仍 unknown；V3.11.20 正常 Session 只證明修正後操作結果，不補造歷史因果證據。
+
+**本次判定：** V3.11.20 正式環境新增／刪除天數操作驗收 PASS；TDD-01～20 自動化 coverage PASS；T-01 整體仍為 BLOCKED／未 Exit PASS，因 §9.5 原定全部條件尚未具備證據。Exit Gate 未變更，T-02／T-03 不得開始。
