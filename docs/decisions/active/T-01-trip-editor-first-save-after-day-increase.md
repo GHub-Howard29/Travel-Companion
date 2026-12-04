@@ -228,12 +228,11 @@ Gateway 時序摘要：
 
 | 檔案 | 預計責任 | 修改必要性 |
 |---|---|---|
-| `src/hooks/useTripWorkspace.ts` | Editor／autosync 共用 per-trip coordinator；Editor 寫入 Pending 前取得協調權；autosync 持鎖後重讀 Pending revision；依增減天數安排保存順序 | 核心必要 |
+| `src/hooks/useTripWorkspace.ts` | `editorFailedPendingRevisionsRef` 是 Hook `useRef(Map<tripId, revision>)`，只在當前 Hook instance 有效；reload／新 Hook Session 後遺失。背景 autosync 可從 localStorage 讀回 Pending，而原記憶體 ref 不在。原流程亦在 local record／Pending 寫入、更新 currentTrip 後才讀同一 `tc_read_itinerary_version`；讀取失敗會在 Pending 已建立後發生。 | Editor failure 將 ownership 持久化至該 revision；autosync 依 ownership 略過；Editor retry rebase 後續存。另將原有同一次 Cloud version read 前移至 Pending 建立前並重用，未增加 RPC 次數，Save RPC／Metadata CAS 順序不變。`tmp/trip-editor-daycount-cas-isolation-20261204T060958Z/results.json` 驗證 stale expectedVersion=1 被 version=2 拒絕、遠端卡片保留、reload 後 Pending/ownership 存在，explicit Editor retry 後 version=3、dayCount=4、遠端卡片仍保留。version read 失敗不再先留下新 Pending。 | **A** | 保留兩項產品修正。尚缺新 Session autosync gate invocation 的直接 assertion；Snapshot 與 version 仍分開讀取、非原子快照，讀取間遠端更新窗口未直接測試。未發現新增 RPC、Save 次序改變或永久阻擋證據。 |
 | `src/App.tsx` | 確認 Editor submit promise／Lease／Modal 的生命週期與 coordinator 呼叫邊界；若 hook 已完整承擔協調，不應為了轉接而擴大修改 | 視介面需要 |
 | `src/services/tripCloudService.ts` | 驗證 Metadata CAS／`isTripContent()` 對中間 payload 的要求；保留現有內容驗證，不以放寬 parser 掩蓋無效雲端狀態 | 以測試確認，必要才改 |
 | `src/services/itineraryCloudSaveService.ts` | 沿用 Save RPC 回傳的 version／updatedAt 作後續 Metadata CAS 基準；補足結果型別／錯誤分類若現有介面不足 | 視介面需要 |
 | `src/services/tripRepository.ts`、`src/utils/tripVersionRecovery.ts` | 核對 Metadata CAS 與 Recovery 是否保留操作起始 Cloud Snapshot；避免用已變更本機資料作錯誤自癒比較 | 視 Recovery 實際呼叫鏈需要 |
-| `src/services/itinerarySync.ts`、`src/storage/itinerarySyncStorage.ts` | 沿用 Pending revision、merge、conflict、settle guard；只有測試證明現有契約不足才修改 | 預設不改 |
 | `scripts/test-p0-pending-autosync-idempotency.mjs`、`scripts/verify-v398-trip-version-recovery.mjs`、`scripts/verify-v31012-itinerary-sync.mjs` | 擴充既有重複 autosync、版本 Recovery、Pending merge／conflict 回歸 | 必須回歸 |
 | `scripts/test-trip-editor-daycount-cas-isolation.mjs`、`scripts/fixtures/trip-editor-daycount-cas-isolation/harness.ts` | 已新增 Hook + Fake Cloud 專項測試；可控制 Metadata CAS response／Pending autosync Save RPC 順序，重現增加天數兩種失敗分支、metadata-only retry 與減少天數保存 | 已完成首輪重現；仍須擴充 TDD-01～20 及正式 Session 驗證 |
 
@@ -303,4 +302,58 @@ Gateway 時序摘要：
 
 **既有回歸（前序 2026-12-03 驗證紀錄）：** ADR-001 S3 integration、ADR-002 preview removal、P0 Pending autosync idempotency、V3.9.8 Trip version recovery、V3.10.12 itinerary sync、`npm run lint`、`npm run build` 與 `git diff --check` 曾有 PASS 紀錄。**本輪修改後重新驗證：** T-01 day-count Hook isolation、coordinator、Pending revision guards、P0 autosync idempotency、V3.9.8 recovery、V3.10.12 sync、`git diff --check`、修改檔限定 ESLint（略過既有未使用 import）及 `tsc -p tsconfig.app.json --noEmit --noUnusedLocals false` PASS；`node scripts/build-production.mjs` production bundle／PWA PASS。完整 `npm run lint`／`npm run build` 仍被目前未提交工作樹的兩個未使用 import（`useTripWorkspace.ts:78`，非本輪新增）及 `tmp/weather-request-dedupe-probe.mjs:380` 語法錯誤阻擋；完整 TypeScript 對本次修改未再報其他錯誤。未修改 DB／SQL／RPC／Lease schema／Secrets／Cron／Provider／診斷 Recorder，未部署、未 commit／push；其他 W／M／Weather 工作線的未提交變更保持不動。
 
-**尚未完成：** TDD-01～20 尚未全數逐項驗收；特別是 Hook 層真實 R1／R2 競態、減少天數 CAS／Save RPC 失敗、immutable Recovery baseline、跨裝置 Lease／真正 Cloud conflict、正式登入 Session／Cloud readback／UI parity 仍未完成。雖已透過 Fake Cloud 驗證 CAS fail→retry 的同 session 恢復，仍不能宣告 T-01 Exit PASS，也不能據此宣稱原始 Session A 根因已被正式證實。T-01 維持 BLOCKED；T-02／T-03 不得開始。
+**2026-12-04 發布前修改合理性審查：**
+| `src/hooks/useTripWorkspace.ts` | `editorFailedPendingRevisionsRef` 是 Hook `useRef(Map<tripId, revision>)`，只在當前 Hook instance 有效；reload／新 Hook Session 後遺失。背景 autosync 可從 localStorage 讀回 Pending，而原記憶體 ref 不在。原流程亦在 local record／Pending 寫入、更新 currentTrip 後才讀同一 `tc_read_itinerary_version`；讀取失敗會在 Pending 已建立後發生。 | Editor failure 將 ownership 持久化至該 revision；autosync 依 ownership 略過；Editor retry rebase 後續存。另將原有同一次 Cloud version read 前移至 Pending 建立前並重用，未增加 RPC 次數，Save RPC／Metadata CAS 順序不變。`tmp/trip-editor-daycount-cas-isolation-20261204T060958Z/results.json` 驗證 stale expectedVersion=1 被 version=2 拒絕、遠端卡片保留、reload 後 Pending/ownership 存在，explicit Editor retry 後 version=3、dayCount=4、遠端卡片仍保留。version read 失敗不再先留下新 Pending。 | **A** | 保留兩項產品修正。尚缺新 Session autosync gate invocation 的直接 assertion；Snapshot 與 version 仍分開讀取、非原子快照，讀取間遠端更新窗口未直接測試。未發現新增 RPC、Save 次序改變或永久阻擋證據。 |
+
+| 檔案 | 原始行為／既有保障 | 本次修改與直接證據 | 分類 | 建議 |
+|---|---|---|---|---|
+| `src/storage/itinerarySyncStorage.ts` | Pending 僅保存 revision、baseline 與 desired payload；舊資料格式沒有 ownership 欄位。 | 增加可選 `editorOwned` 並寫入既有 localStorage Pending；`verify-v31012-itinerary-sync.mjs` 驗證 JSON round-trip、舊 Pending 無此欄位仍可讀。 | **A** | 保留；欄位可選，不需 migration。 |
+| `src/services/itinerarySync.ts` | `createPendingItinerarySyncState` 產生新 revision 時不帶 editor ownership。 | 新 Pending revision 沿用 current Pending 的 `editorOwned`，避免 editor-owned work 被改 revision 後自動降級為 background work。舊格式 undefined 仍為 undefined。直接 storage serialization／Hook retry 有測試，但「ownership 在多次 revision propagation、取消、替換及衝突 resolution 各路徑」未完整逐支覆蓋。 | **A** | 保留；在 TDD mapping 標明 lifecycle 邊界證據。未發現不同 Trip 互相影響，ownership/ref 均以 tripId 為 key。 |
+| `scripts/verify-v31012-itinerary-sync.mjs` | 既有純函式 merge/conflict 與舊 pending revision 測試沒有 editor ownership serialized-session/backward-compat assertion。 | 新增 editorOwned localStorage JSON 還原、legacy Pending 讀取、cross-session merge/rebase/conflict 及 revision guard assertions；本輪執行 PASS。 | **C** | 保留；屬必要的新測試證據，不是產品修正。 |
+| `scripts/test-trip-editor-daycount-cas-isolation.mjs` | 既有 Hook/Fake Cloud suite 已覆蓋增減天數、失敗重試、readback、metadata-only、participant hydration，但沒有 remote update + page reload + explicit Editor retry 的 Hook scenario。 | 新增 remote Cloud update、舊 version Save RPC rejection、reload/new Hook、ownership recovery、explicit Editor retry；本輪 Chrome isolated profile 真正進入 scenario，整支測試 exit 0。另發現新 scenario summary 輸出欄位層級不一致，`summary.md` 不能正確呈現部分 evidence；`results.json` 留有 scenario assertions/evidence。 | **C** | 保留測試；以 `results.json` 作本輪直接證據，修正 summary reporter 可另立小範圍測試工作，不得把 `undefined` summary 當作 Hook assertion 已通過。 |
+| `scripts/fixtures/trip-editor-daycount-cas-isolation/harness.ts` | Fake Cloud fixture 原先沒有對既有 D1 卡片做第二端更新的路由／測試資料。 | 新增 remote-update 路由及 D1 既有卡片，讓測試可驗證遠端修改不被覆蓋；Hook/Fake Cloud scenario 確實使用並通過。 | **C** | 保留；測試夾具，不改正式 Cloud。 |
+| `docs/decisions/active/T-01-trip-editor-first-save-after-day-increase.md` | 原有文件記錄到 2026-12-04 05:35 Chrome timeout，並把 Hook scenario 標成未通過。 | 本輪已於 06:09 左右完整執行新 scenario；文件需更新舊狀態並增加逐項 TDD mapping。 | **C** | 保留文件更新；不得留存已過時的 BLOCKED 敘述。 |
+| `docs/decisions/README.md` | 索引仍以 Chrome timeout、跨 Session Hook 未通過作為目前 T-01 狀態。 | 本輪 Hook integration 已通過一次，但 TDD mapping 有 PARTIAL；必須同步更新索引狀態。 | **C** | 僅改 T-01 摘要，其他 W/M/S 紀錄不動。 |
+
+**editorOwned 生命週期審查：** `editorFailedPendingRevisionsRef` 在 Hook mount 到 unmount 期間有效，reload/new Hook 不保留；localStorage `editorOwned` 讓 ownership 跨 reload。Editor explicit retry 會辨識標記，失敗時將仍有效 Pending 標記為 editorOwned；成功保存後以 synced state 取代 Pending。Background autosync 在觸碰 Cloud 前檢查 editorOwned/ref；不同 Trip 以 tripId 隔離。`createPendingItinerarySyncState` 對衍生 revision 傳遞 ownership。跨 Session scenario 證明 reload 後 Pending/ownership 存在、explicit Editor retry 成功；但新 Session autosync gate 尚無直接 invocation/skip assertion。取消、revision 替換、conflict resolution 及重試失敗／成功的全部組合尚未窮盡；未發現永久阻擋或跨 Trip 互相影響的直接重現證據。
+
+**Cloud version 讀取順序審查：** `git show HEAD:src/hooks/useTripWorkspace.ts` 確認原流程是在 local record／Pending 寫入及 `setCurrentTrip` 之後才呼叫 `readItineraryCloudVersion`。本次只是把同一 read 前移到 Pending 產生前，並用於 `baseCloudVersion` 與首次 Save RPC，不新增 RPC 數量；既有 increase Save RPC→Metadata CAS、decrease Metadata CAS→Save RPC、metadata-only 不呼叫 Save RPC 的順序不變。若讀取失敗，現在不留下新的無可信 version Pending；離線或 Snapshot 不存在仍沿用原本的本機 Pending 路徑。Cloud Snapshot 與 version 仍分開取得，不是原子讀取；本次沒有證據證明這個既有窗口被新增或擴大，需以測試缺口記錄，不據此臆測產品 bug。
+
+**Chrome timeout 診斷：** 舊資料夾 `tmp/trip-editor-daycount-cas-isolation-20261204T053543Z` 的 failure log 只記錄等待 `DevToolsActivePort` timeout；Chrome spawn 使用 `stdio: "ignore"`，沒有 stderr／process exit／port 綁定證據可供反推，因此無法確證 05:35 timeout 的根因。本輪檢查測試啟動器使用獨立 user-data-dir、`--remote-debugging-address=127.0.0.1`、`--remote-debugging-port=0`，直接讀取 profile 的 `DevToolsActivePort`，程式碼中沒有 `reserveLoopbackPort()`，故不存在本腳本 port reservation race 的實證。06:09 隔離 Chrome 測試已完整進入所有 scenario 並 exit 0；啟動故障本輪未重現，不能宣稱已找出舊 timeout 根因，也不作盲目啟動器修改。
+
+**2026-12-04 本輪發布前驗證（主機 Node 22.23.2／npm 10.9.8）：**
+- `node scripts/test-trip-editor-daycount-cas-isolation.mjs`：PASS，exit 0；報告 `tmp/trip-editor-daycount-cas-isolation-20261204T060958Z/results.json`。涵蓋增加／減少天數保存順序、metadata-only、coordinator、CAS／Save RPC failure/retry/readback、遠端 version 競爭、reload/new Hook、Editor retry、M01-B route rebase 及 post-CAS hydration fallback。新跨 Session case：remote version 1→2，舊 Save RPC expectedVersion=1 被拒，遠端卡片保留；reload 後 Pending editorOwned=true；explicit Editor retry 後 version=3、dayCount=4、遠端卡片修改仍存在、Pending=synced。
+- `node scripts/test-itinerary-trip-write-coordinator.mjs` PASS；`node scripts/test-itinerary-pending-revision-guards.mjs` PASS；`node scripts/test-p0-pending-autosync-idempotency.mjs` PASS；`node scripts/verify-v398-trip-version-recovery.mjs` PASS；`node scripts/verify-v31012-itinerary-sync.mjs` PASS。
+- `npm run lint` PASS；`npx tsc -p tsconfig.app.json --noEmit` PASS；`npx tsc -p tsconfig.node.json --noEmit` PASS；`node scripts/build-production.mjs` PASS；`npm run build` PASS；`git diff --check` PASS。以上每項皆 exit 0。完整 build 中 Weather diagnostic recorder 顯示 `Port 24678 is already in use` 訊息，但 recorder test 本身 PASS，完整 build 最終 exit 0。
+- 所有 Hook/Fake Cloud 測試均為本機 in-memory Fake Cloud，不連正式 Supabase，沒有修改 DB／SQL／RPC／Lease schema 或正式資料。
+
+### 9.7 TDD-01～TDD-20 逐項 Coverage Mapping（2026-12-04）
+
+| ID | 狀態 | 直接證據／缺口 |
+|---|---|---|
+| TDD-01 | **PASS** | Hook/Fake Cloud Editor＋autosync 同 Trip coordination scenario；另 `test-itinerary-trip-write-coordinator.mjs` 驗證序列化與 tryRun arbitration。 |
+| TDD-02 | **PASS** | Hook/Fake Cloud browser-runtime gate 先持有同一 Trip coordinator，再啟動 Editor；直接斷言 Pending/currentTrip dayCount 未改變、無 Save RPC／Metadata CAS，釋放 coordinator 後 Editor 才完成，Pending synced 且 coordinator release。 |
+| TDD-03 | **PASS** | Hook scenario 在 Editor 等待期間產生新 Pending revision，舊 autosync 被 revision guard 拒絕，新 R2 payload 保留；`test-itinerary-pending-revision-guards.mjs` 另驗證 stale source/payload。 |
+| TDD-04 | **PASS** | `test-itinerary-trip-write-coordinator.mjs` 直接驗證內層 helper 對同 Trip 不重複 acquire、nested callback 不執行；正常／reject／return 均釋放；Hook/Fake Cloud Lease denied scenario 另驗證外層 coordinator release。 |
+| TDD-05 | **PASS** | Hook/Fake Cloud 直接斷言增加天數 Save RPC→Metadata CAS、完整 daysData 與 RPC updated_at 作 CAS expectedUpdatedAt。 |
+| TDD-06 | **PASS** | Hook/Fake Cloud before-commit failure：無 Metadata CAS、Cloud version/daysData 不變、Pending=pending、Save RPC 不盲目重播；after-commit lost response 由 exact readback 確認。 |
+| TDD-07 | **PASS** | Hook/Fake Cloud Metadata CAS failure/retry：Pending 保持 pending、重新讀取 Cloud、同一 Save RPC 不重播、CAS 使用該 RPC updated_at，最後 synced。 |
+| TDD-08 | **PASS** | Hook/Fake Cloud shrink scenario 斷言 Metadata CAS 先更新 dayCount 並保留多餘 daysData，之後 Save RPC 才清除。 |
+| TDD-09 | **PASS** | Hook/Fake Cloud shrink Metadata CAS failure：Save RPC count=0、Cloud dayCount/keys 不變、Pending 保留。 |
+| TDD-10 | **PASS** | Hook/Fake Cloud shrink Save RPC failure：Metadata 已縮小但多餘 key 保留、Pending 保留；同目標 retry 後清除多餘 key 並 synced。 |
+| TDD-11 | **PASS** | Hook/Fake Cloud metadata-only scenario：沒有 Save RPC，原 Metadata CAS 流程完成。 |
+| TDD-12 | **PASS** | `test-itinerary-pending-revision-guards.mjs`＋Hook scenario：新 revision 令舊 source/payload stale，settled/missing 狀態不接受舊 autosync。 |
+| TDD-13 | **PASS** | Hook/Fake Cloud Save RPC after-commit/lost-response：version 前進且 daysData exact match 才 readback 確認，Save RPC count=1。 |
+| TDD-14 | **PASS** | Hook/Fake Cloud 分別注入 Save before-commit 後的 version readback RPC failure；斷言 Save 不重播、Metadata CAS 不執行、Cloud version/data 不變，原 Pending revision／editorOwned 保留。另涵蓋成功 readback 與 mismatch。 |
+| TDD-15 | **PASS** | Hook/Fake Cloud 實際 Lease service claim 收到另一 client 持有時的 acquired=false；確認本機 Pending／editorOwned 保留、Cloud daysData／dayCount／version 不變、無 Save RPC／Metadata CAS、不釋放遠端 Lease，且 coordinator cleanup；解除遠端 Lease 後 Editor explicit retry 成功。真實兩裝置操作與使用者可見 conflict UI 列 POST-RELEASE。 |
+| TDD-16 | **PASS** | `test-itinerary-trip-write-coordinator.mjs` 以 deferred gate 證明不同 Trip 同時執行、不互相阻塞。 |
+| TDD-17 | **PASS** | Hook/Fake Cloud 跨 Session Editor retry 直接斷言最終 days、daysData keys、dayCount、Pending synced 的 base／pending daysData、Cloud version／Pending baseCloudVersion、Cloud／Pending updatedAt 一致；同時確認遠端非重疊卡片編輯保留。Editor 成功分支的 Trip／Pending timestamp 改用 Metadata CAS 後 authoritative version readback。 |
+| TDD-18 | **PASS** | Hook/Fake Cloud participant hydration fallback scenario：Metadata CAS 已更新後 hydration failure 有獨立處理，測試確認未將 CAS 誤判為未寫入。 |
+| TDD-19 | **PASS** | Hook/Fake Cloud metadata CAS retry、Save failure retry、跨 Session rebase/explicit Editor retry 直接驗證必要剩餘階段完成、不重播已提交的 increase Save RPC。 |
+| TDD-20 | **PASS** | `verify-v31012-itinerary-sync.mjs` 覆蓋非重疊 merge、同欄位 conflict、baseline/version preservation；V3.9.8 recovery 與 Pending revision guard 測試 PASS。 |
+
+**發布前阻塞／發布後驗收界線：** TDD-01～TDD-20 的發布前自動化 coverage 全數 PASS。五項原 PARTIAL 已由本輪 Hook／Fake Cloud 與 coordinator 測試補齊；跨 Session rebase、Lease denied、Save／version readback failure、五欄一致性均有直接 assertion。lint、app／node TypeScript、指定 focused regression、production bundle／PWA 及完整 `npm run build` 均 PASS。正式登入 Session 的增加天數首次保存、同目標重試、減少天數；正式 Supabase readback；真實兩裝置 Lease／操作；使用者可見 conflict UI parity，均列 POST-RELEASE，不得倒列為本輪發布前自動化阻塞。
+
+**T-01 狀態：** T-01 的 TDD coverage mapping 已全數 PASS，但 T-01 尚未 Exit PASS；T-02／T-03 不得開始。後續仍須完成 POST-RELEASE 驗收，並依原定 Exit criteria 統一判定。自動化 coverage 全數 PASS 不等於正式環境／實機驗收完成。
+
+**未授權操作狀態：** 本輪未執行 commit／push／deploy／release，未連正式 Supabase 寫入，未修改 DB／SQL／RPC／Lease schema，未開始 T-02／T-03。

@@ -606,6 +606,7 @@ export const createPendingItinerarySyncState = (
   baseCloudVersion: current?.status === "pending" || current?.status === "conflict" ? current.baseCloudVersion : baseCloudVersion,
   baseDaysData: current?.status === "pending" || current?.status === "conflict" ? current.baseDaysData : baseDaysData,
   pendingDaysData,
+  editorOwned: current?.editorOwned,
   conflicts: [],
   resolutionChoices: [],
 });

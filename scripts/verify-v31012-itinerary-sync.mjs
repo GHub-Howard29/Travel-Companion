@@ -394,12 +394,17 @@ const orderConflict = mergeItineraryDaysData(
 assert.equal(orderConflict.status, "conflict");
 assert.ok(orderConflict.conflicts.some((item) => item.kind === "order" && item.dayKey === "1"));
 
-const pending = createPendingItinerarySyncState(
-  "trip-a",
-  "cloud-v1",
-  base,
-  localDifferentCard,
-);
+const pending = {
+  ...createPendingItinerarySyncState(
+    "trip-a",
+    "cloud-v1",
+    base,
+    localDifferentCard,
+    null,
+    1,
+  ),
+  editorOwned: true,
+};
 const repeatedPending = createPendingItinerarySyncState(
   "trip-a",
   "cloud-v2",
@@ -407,6 +412,7 @@ const repeatedPending = createPendingItinerarySyncState(
   { "1": [card("a", "latest local A"), card("b", "base B")] },
   pending,
 );
+assert.equal(repeatedPending.editorOwned, true, "Editor ownership must survive a new Pending revision during retry/rebase");
 assert.equal(repeatedPending.baseCloudUpdatedAt, "cloud-v1");
 assert.deepEqual(repeatedPending.baseDaysData, base);
 assert.equal(repeatedPending.status, "pending");
@@ -491,6 +497,44 @@ try {
   writeItinerarySyncState(pending);
   assert.deepEqual(readItinerarySyncState("trip-a"), pending);
   assert.equal(readItinerarySyncState("trip-b"), null);
+
+  // 跨 Session 恢復：新 Session 只從持久化 Pending 還原操作起始 baseline，
+  // 不得以本機 desired record 取代 baseDaysData；最新 Cloud 變更須以原 baseline 三方合併。
+  const serializedPending = storage.get("travel_companion_itinerary_sync_trip-a");
+  assert.ok(serializedPending, "Pending state must be persisted before the simulated Session boundary");
+  const restoredSessionPending = JSON.parse(serializedPending);
+  assert.equal(restoredSessionPending.editorOwned, true, "Editor ownership must survive a new Session");
+  assert.deepEqual(restoredSessionPending.baseDaysData, base, "the immutable operation-start Cloud Snapshot must survive serialization");
+  const legacyPending = { ...restoredSessionPending };
+  delete legacyPending.editorOwned;
+  storage.set("travel_companion_itinerary_sync_trip-legacy", JSON.stringify({ ...legacyPending, tripId: "trip-legacy" }));
+  assert.equal(readItinerarySyncState("trip-legacy")?.editorOwned, undefined, "legacy Pending without ownership metadata remains readable");
+  assert.deepEqual(restoredSessionPending.pendingDaysData, localDifferentCard, "local desired data remains separate from the Cloud baseline");
+  const crossSessionCloud = { "1": [card("a", "base A"), card("b", "cloud B")] };
+  const crossSessionRecovery = reconcilePendingItinerarySyncState(
+    restoredSessionPending,
+    crossSessionCloud,
+    "cloud-v2",
+    2,
+  );
+  assert.equal(crossSessionRecovery.status, "pending", "non-overlapping remote changes must merge and remain pending for the local edit");
+  assert.deepEqual(crossSessionRecovery.state.baseDaysData, crossSessionCloud, "successful rebase advances the baseline only to the newly read Cloud Snapshot");
+  assert.equal(crossSessionRecovery.state.baseCloudVersion, 2);
+  assert.equal(crossSessionRecovery.state.pendingDaysData["1"].find((item) => item.id === "a")?.title, "local A");
+  assert.equal(crossSessionRecovery.state.pendingDaysData["1"].find((item) => item.id === "b")?.title, "cloud B");
+
+  const crossSessionConflictCloud = { "1": [card("a", "cloud A"), card("b", "base B")] };
+  const crossSessionConflict = reconcilePendingItinerarySyncState(
+    restoredSessionPending,
+    crossSessionConflictCloud,
+    "cloud-v3",
+    3,
+  );
+  assert.equal(crossSessionConflict.status, "conflict", "same-field remote changes must not be overwritten after Session restoration");
+  assert.deepEqual(crossSessionConflict.state.baseDaysData, base, "conflict retains the original operation baseline");
+  assert.deepEqual(crossSessionConflict.state.conflictCloudDaysData, crossSessionConflictCloud);
+  assert.equal(crossSessionConflict.state.baseCloudVersion, 1);
+  assert.equal(crossSessionConflict.state.conflictCloudVersion, 3);
   assert.equal(clearItinerarySyncState("trip-a", "stale-revision"), false);
   assert.ok(readItinerarySyncState("trip-a"));
   assert.equal(clearItinerarySyncState("trip-a", pending.revision), true);

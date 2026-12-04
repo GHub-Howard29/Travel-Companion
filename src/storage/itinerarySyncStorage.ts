@@ -43,6 +43,8 @@ export interface ItinerarySyncState {
   baseCloudVersion: number | null;
   baseDaysData: Record<string, ItineraryItem[]>;
   pendingDaysData: Record<string, ItineraryItem[]>;
+  /** Editor-owned failed Pending must not be completed by background autosync after a Session reload. */
+  editorOwned?: boolean;
   conflictCloudUpdatedAt?: string | null;
   conflictCloudVersion?: number | null;
   conflictCloudDaysData?: Record<string, ItineraryItem[]>;

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   runWithItineraryTripWriteCoordinator as run,
   tryRunWithItineraryTripWriteCoordinator as tryRun,
+  isItineraryTripWriteInProgress as isInProgress,
 } from "../src/services/itineraryTripWriteCoordinator.ts";
 
 const deferred = () => {
@@ -91,4 +92,24 @@ const autosyncAfterEditor = await tryRun("trip-editor-autosync", async () => "au
 assert.deepEqual(autosyncAfterEditor, { acquired: true, result: "autosync" },
   "background autosync may run normally after the Editor releases the coordinator");
 
-console.log("Per-Trip coordinator serialization, isolation, rejection release, try-run autosync arbitration and return release PASS.");
+// TDD-04: inner save helpers execute under the Editor's already-held coordinator.
+// A second acquire attempt must be rejected instead of queueing behind itself.
+const nestedHelperResult = await run("trip-nested-helper", async () => {
+  assert.equal(isInProgress("trip-nested-helper"), true,
+    "the Editor coordinator must be held before entering inner save helpers");
+  let innerHelperExecuted = false;
+  const innerAcquire = await tryRun("trip-nested-helper", async () => {
+    innerHelperExecuted = true;
+    return "unexpected";
+  });
+  assert.deepEqual(innerAcquire, { acquired: false },
+    "an inner helper must not acquire the same Trip coordinator again");
+  assert.equal(innerHelperExecuted, false,
+    "the nested helper operation must not execute after a rejected re-acquire");
+  return "completed-under-existing-lock";
+});
+assert.equal(nestedHelperResult, "completed-under-existing-lock");
+assert.equal(isInProgress("trip-nested-helper"), false,
+  "the coordinator must be released after the outer Editor write completes");
+
+console.log("Per-Trip coordinator serialization, isolation, rejection release, nested-helper no-reacquire, try-run autosync arbitration and return release PASS.");

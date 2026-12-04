@@ -6,19 +6,18 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURE_ROOT = path.join(ROOT, "scripts/fixtures/trip-editor-daycount-cas-isolation");
 const HARNESS_URL = "/index.html";
 const CHROME_EXE = process.env.TC_CHROME_EXE ||
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const NODE_REQUIRED = "v22.23.2";
+const TRIP_ID = "trip-daysdata-lease-race-fixture";
 const OUTPUT_ROOT = path.join(ROOT, "tmp");
 
 const clone = (value) => value == null ? value : JSON.parse(JSON.stringify(value));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const now = () => new Date().toISOString();
-
 const cloud = {
   record: null,
   initialSnapshot: null,
@@ -35,6 +34,8 @@ const cloud = {
   releaseMetadataCas: null,
   participantMapCallCount: 0,
   failParticipantMapOnCall: null,
+  failReadbackVersionAfterSaveFailure: false,
+  failNextVersionRead: null,
   logs: [],
 };
 
@@ -87,9 +88,43 @@ const fakeCloudPlugin = {
           cloud.releaseMetadataCas = null;
           cloud.participantMapCallCount = 0;
           cloud.failParticipantMapOnCall = Number.isSafeInteger(body.failParticipantMapOnCall) ? body.failParticipantMapOnCall : null;
+          cloud.failReadbackVersionAfterSaveFailure = body.failReadbackVersionAfterSaveFailure === true;
+          cloud.failNextVersionRead = body.failNextVersionRead ?? null;
           cloud.logs = [];
           log({ kind: "seed", version: cloud.version, snapshot: clone(cloud.record), blockSaveRpc: cloud.blockSaveRpc, requestedBlockSaveRpc: body.blockSaveRpc, requestedBlockMetadataCas: body.blockMetadataCas });
-          return sendJson(response, 200, { ok: true, blockSaveRpc: cloud.blockSaveRpc, received: { blockSaveRpc: body.blockSaveRpc, blockMetadataCas: body.blockMetadataCas, failNextSaveRpc: body.failNextSaveRpc, failNextMetadataCas: body.failNextMetadataCas } });
+          return sendJson(response, 200, { ok: true, blockSaveRpc: cloud.blockSaveRpc, received: { blockSaveRpc: body.blockSaveRpc, blockMetadataCas: body.blockMetadataCas, failNextSaveRpc: body.failNextSaveRpc, failNextMetadataCas: body.failNextMetadataCas, failNextVersionRead: body.failNextVersionRead, failReadbackVersionAfterSaveFailure: body.failReadbackVersionAfterSaveFailure } });
+        }
+        if (url.pathname === "/__race/fail-next-version-read" && request.method === "POST") {
+          cloud.failNextVersionRead = "reconciliation_version_read_failure";
+          log({ kind: "reconciliation_version_read_failure_armed" });
+          return sendJson(response, 200, { ok: true });
+        }
+        if (url.pathname === "/__race/hold-remote-lease" && request.method === "POST") {
+          cloud.leaseOwner = { ownerUserId: "remote-fake-user", ownerClientId: "remote-device-client" };
+          log({ kind: "remote_lease_hold", leaseOwner: clone(cloud.leaseOwner) });
+          return sendJson(response, 200, { ok: true, leaseOwner: clone(cloud.leaseOwner) });
+        }
+        if (url.pathname === "/__race/release-remote-lease" && request.method === "POST") {
+          if (cloud.leaseOwner?.ownerClientId === "remote-device-client") cloud.leaseOwner = null;
+          log({ kind: "remote_lease_release", leaseOwner: clone(cloud.leaseOwner) });
+          return sendJson(response, 200, { ok: true, leaseOwner: clone(cloud.leaseOwner) });
+        }
+        if (url.pathname === "/__race/remote-update" && request.method === "POST") {
+          const body = await readJsonBody(request);
+          if (!cloud.record) return sendJson(response, 404, { error: "No seeded Cloud Trip" });
+          const dayKey = String(body.dayKey ?? "1");
+          const cards = cloud.record.detail.content.daysData?.[dayKey];
+          if (!Array.isArray(cards)) return sendJson(response, 400, { error: "Remote update day does not exist" });
+          const target = cards.find((item) => item.id === body.cardId);
+          if (!target) return sendJson(response, 404, { error: "Remote update card does not exist" });
+          const field = body.field === "desc" ? "desc" : "title";
+          target[field] = String(body.value);
+          cloud.version += 1;
+          cloud.updatedAt = now();
+          cloud.record.updatedAt = cloud.updatedAt;
+          cloud.record.cloudUpdatedAt = cloud.updatedAt;
+          log({ kind: "remote_update", source: "another_device", dayKey, cardId: body.cardId, field, value: body.value, version: cloud.version, updatedAt: cloud.updatedAt });
+          return sendJson(response, 200, { ok: true, record: clone(cloud.record), version: cloud.version, updatedAt: cloud.updatedAt });
         }
         if (url.pathname === "/__race/release-save" && request.method === "POST") {
           cloud.releaseSaveRpc?.();
@@ -119,7 +154,9 @@ const fakeCloudPlugin = {
           }
           const payload = body.payload;
           const isM01RouteScenario = existing.detail.content.daysData?.["1"]?.some((item) => item.id === "route-a") === true;
-          const preservedDaysData = isM01RouteScenario
+          const isCrossSessionRebaseScenario = existing.detail.content.daysData?.["1"]?.some((item) =>
+            item.id === "existing-day-one-card" && item.desc === "Remote device update") === true;
+          const preservedDaysData = isM01RouteScenario || isCrossSessionRebaseScenario
             ? clone(payload.content?.daysData ?? existing.detail.content.daysData)
             : clone(existing.detail.content.daysData);
           cloud.record = {
@@ -252,6 +289,16 @@ const fakeCloudPlugin = {
             return sendJson(response, 200, { data: null, error: null });
           }
           if (name === "tc_read_itinerary_version") {
+            const shouldFailReadback = cloud.failReadbackVersionAfterSaveFailure &&
+              cloud.logs.some((item) => item.name === "tc_save_itinerary_days" && item.injectedFailure === "before_commit") &&
+              !cloud.logs.some((item) => item.kind === "rpc" && item.name === name && item.injectedFailure === "readback_failure");
+            const failureKind = shouldFailReadback ? "readback_failure" : cloud.failNextVersionRead;
+            if (failureKind) {
+              cloud.failReadbackVersionAfterSaveFailure = false;
+              cloud.failNextVersionRead = null;
+              log({ kind: "rpc", name, client, clientId: args.p_client_id ?? null, args: clone(args), injectedFailure: failureKind, result: null });
+              return sendJson(response, 200, { data: null, error: { message: failureKind === "readback_failure" ? "Injected readback version RPC failure" : "Injected reconciliation version RPC failure" } });
+            }
             const result = { version: cloud.version, updated_at: cloud.updatedAt };
             log({ kind: "rpc", name, client, clientId: args.p_client_id ?? null, args: clone(args), result: clone(result) });
             return sendJson(response, 200, { data: result, error: null });
@@ -264,6 +311,7 @@ const fakeCloudPlugin = {
             const failureMode = cloud.failNextSaveRpc;
             cloud.failNextSaveRpc = null;
             if (failureMode === "before_commit") {
+              if (cloud.failReadbackVersionAfterSaveFailure) cloud.failReadbackVersionAfterSaveFailure = true;
               log({ kind: "rpc", name, client, clientId: args.p_client_id, expectedVersion: args.p_expected_version, payload: clone(args.p_days_data), injectedFailure: failureMode, committed: false });
               return sendJson(response, 500, { data: null, error: { message: "Injected Save RPC failure before commit" } });
             }
@@ -418,6 +466,33 @@ const reloadHarness = async (client, url) => {
 
 const readLocalHarnessState = async (page) => page ? page.evaluate("({autosyncResult: localStorage.getItem('__autosyncResult'), storedTrips: localStorage.getItem('travel_companion_custom_trips'), pending: localStorage.getItem('travel_companion_itinerary_sync_trip-daysdata-lease-race-fixture')})") : null;
 const readServerState = async (baseUrl) => fetch(`${baseUrl}/__race/state`).then((response) => response.json());
+const assertSuccessfulItinerarySnapshot = ({ cloudState, localSnapshot, label }) => {
+  const cloud = cloudState.record;
+  const dayCount = cloud.meta.dayCount;
+  const expectedDayKeys = Array.from({ length: dayCount }, (_, index) => String(index + 1)).sort();
+  assert.deepEqual(cloud.detail.content.days, Array.from({ length: dayCount }, (_, index) => index + 1),
+    `${label}: days must match dayCount`);
+  assert.deepEqual(Object.keys(cloud.detail.content.daysData).sort(), expectedDayKeys,
+    `${label}: daysData keys must match dayCount`);
+  assert.equal(cloud.detail.content.daysData["1"]?.find((item) => item.id === "existing-day-one-card")?.desc, "Remote device update",
+    `${label}: the remote card edit must remain preserved`);
+  assert.equal(cloudState.version, localSnapshot.pending?.baseCloudVersion,
+    `${label}: synced Pending baseCloudVersion must match authoritative Cloud version`);
+  assert.equal(localSnapshot.pending?.status, "synced",
+    `${label}: successful write must settle Pending`);
+  assert.deepEqual(localSnapshot.pending?.baseDaysData, cloud.detail.content.daysData,
+    `${label}: synced Pending baseline must match Cloud daysData`);
+  assert.deepEqual(localSnapshot.pending?.pendingDaysData, cloud.detail.content.daysData,
+    `${label}: synced Pending payload must match Cloud daysData`);
+  assert.equal(localSnapshot.pending?.baseCloudUpdatedAt, cloudState.updatedAt,
+    `${label}: Pending timestamp must match authoritative Cloud updatedAt`);
+  assert.equal(cloud.cloudUpdatedAt ?? cloud.updatedAt, cloudState.updatedAt,
+    `${label}: Cloud record timestamp must match authoritative Cloud updatedAt`);
+  assert.equal(cloudState.version, 3,
+    `${label}: expected exactly one successful post-rebase itinerary version increment`);
+  return { dayCount, days: cloud.detail.content.days, daysDataKeys: expectedDayKeys, version: cloudState.version, updatedAt: cloudState.updatedAt };
+};
+
 const expectedDays = (scenario) => scenario === "A"
   ? {
       "1": [],
@@ -716,11 +791,26 @@ const runEditorAutosyncCoordinatorScenario = async ({ pageA, baseUrl }) => {
     "Editor and autosync must persist the same Pending revision only once");
   assert.equal(settled.state.version, 2);
   assert.deepEqual(Object.keys(settled.state.record.detail.content.daysData).sort(), ["1", "2", "3", "4"]);
-  assert.deepEqual(settled.state.record.detail.content.daysData["1"], [],
-    "the old queued autosync revision must not overwrite the newer Pending R2 edit");
+  assert.equal(settled.state.record.detail.content.daysData["1"].find((item) => item.id === "existing-day-one-card")?.desc, "base D1",
+    "the old queued autosync revision must not remove the seeded D1 card");
   const finalLocal = await invoke(pageA, "readLocal");
   assert.deepEqual(finalLocal.pending?.pendingDaysData?.["1"], [{ id: "newer-r2-card", title: "Newer R2 card", time: "14:00" }],
     "newer Pending R2 content must remain intact after the stale autosync turn is released");
+  const finalSettled = await waitFor(async () => {
+    const state = await readServerState(baseUrl);
+    const local = await invoke(pageA, "readLocal");
+    const saves = state.logs.filter((item) => item.name === "tc_save_itinerary_days");
+    return saves.length === 2 &&
+      saves[1].result?.saved === true &&
+      local.pending?.status === "synced" &&
+      state.version === 3
+      ? { state, local }
+      : null;
+  }, "newer autosync Pending revision Save RPC settles in Cloud and local state", 12000);
+  assert.deepEqual(finalSettled.state.record.detail.content.daysData["1"], [{ id: "newer-r2-card", title: "Newer R2 card", time: "14:00" }],
+    "the newer Pending revision must be the final Fake Cloud snapshot");
+  assert.equal(finalSettled.local.pending?.status, "synced",
+    "the latest Pending revision must settle after its own cloud Save RPC");
   return {
     label: "Editor and Pending autosync share per-Trip write coordinator",
     evidence: {
@@ -729,6 +819,104 @@ const runEditorAutosyncCoordinatorScenario = async ({ pageA, baseUrl }) => {
       cloudVersion: settled.state.version,
       cloudDayDataKeys: Object.keys(settled.state.record.detail.content.daysData),
       autosyncResult: settled.autosync,
+    },
+  };
+};
+
+const runRemoteCloudConflictAndCrossSessionRecoveryScenario = async ({ pageA, baseUrl }) => {
+  await invoke(pageA, "seed", { scenario: "A", options: { blockSaveRpc: true } });
+  const savePromise = invoke(pageA, "updateTripToFourDays");
+  const blocked = await waitFor(async () => {
+    const state = await readServerState(baseUrl);
+    return state.logs.some((item) => item.kind === "save_rpc_blocked") ? state : null;
+  }, "T-01 Save RPC blocked before remote Cloud update", 12000);
+  assert.equal(blocked.version, 1, "the editor request must be based on the initial Cloud version");
+  const remote = await fetch(`${baseUrl}/__race/remote-update`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ dayKey: "1", cardId: "existing-day-one-card", field: "desc", value: "Remote device update" }),
+  }).then((response) => response.json());
+  assert.equal(remote.version, 2, "the simulated second device must advance the real Fake Cloud itinerary version");
+  assert.equal(remote.record.detail.content.daysData["1"].find((item) => item.id === "existing-day-one-card")?.desc, "Remote device update");
+  await invoke(pageA, "releaseSaveRpc");
+  const firstAttempt = await savePromise;
+  const afterConflict = await readServerState(baseUrl);
+  const afterConflictSaveRpc = afterConflict.logs.filter((item) => item.name === "tc_save_itinerary_days");
+  assert.equal(afterConflictSaveRpc.length, 1, "the old Editor attempt must issue only one Save RPC");
+  assert.equal(afterConflictSaveRpc[0].expectedVersion, 1, "the stale Editor Save RPC must use the original Cloud version");
+  assert.equal(afterConflictSaveRpc[0].result?.saved, false,
+    "the stale Save RPC must be rejected after the other device advances the itinerary version");
+  assert.equal(afterConflictSaveRpc[0].result?.current_version, 2);
+  assert.ok(firstAttempt.error, "the Editor must report the stale write as an unsuccessful attempt");
+  const recoveryCas = afterConflict.logs.filter((item) => item.kind === "metadata_cas_received");
+  assert.equal(recoveryCas.length, 0, "a stale Save RPC conflict must not be followed by a blind Metadata CAS");
+  assert.equal(afterConflict.record.meta.dayCount, 3, "the Cloud day-count metadata must remain unchanged after a failed save");
+  assert.equal(afterConflict.record.detail.content.daysData["1"].find((item) => item.id === "existing-day-one-card")?.desc, "Remote device update",
+    "the remote device update must remain intact after the stale Save RPC is rejected");
+  assert.ok(afterConflict.logs.some((item) => item.kind === "remote_update"), "the remote version change must be recorded");
+  const pendingBeforeReload = await invoke(pageA, "readLocal");
+  assert.equal(pendingBeforeReload.pending?.status, "pending", "the failed editor revision must be retained locally");
+  const baseDaysBeforeReload = pendingBeforeReload.pending?.baseDaysData;
+  assert.equal(baseDaysBeforeReload?.["1"]?.find((item) => item.id === "existing-day-one-card")?.desc, "base D1",
+    "the persisted operation baseline must remain the original Cloud snapshot");
+  const scenarioUrl = `${baseUrl}${HARNESS_URL}?client=A`;
+  await invoke(pageA, "armReconciliationVersionReadFailure");
+  const failedReconcile = await invoke(pageA, "reconcileAndReadPending");
+  assert.equal(failedReconcile.pending?.status, "pending",
+    "a failed reconciliation version read must not clear or settle the Editor Pending");
+  assert.equal(failedReconcile.pending?.baseCloudVersion, 1,
+    "a failed authoritative version read must not advance Pending's stored CAS version");
+  assert.equal(failedReconcile.pending?.baseDaysData?.["1"]?.find((item) => item.id === "existing-day-one-card")?.desc, "base D1",
+    "a failed authoritative version read must preserve the old baseline snapshot");
+  const failedVersionReadState = await readServerState(baseUrl);
+  assert.ok(failedVersionReadState.logs.some((item) => item.name === "tc_read_itinerary_version" && item.injectedFailure === "reconciliation_version_read_failure"),
+    "the reconciliation version read failure must be injected through the real RPC path");
+
+  const successfulReconcile = await invoke(pageA, "reconcileAndReadPending");
+  assert.equal(successfulReconcile.pending?.status, "pending");
+  assert.equal(successfulReconcile.pending?.baseCloudVersion, 2,
+    "a successful authoritative read must rebase Pending to Cloud version 2");
+  assert.equal(successfulReconcile.pending?.baseDaysData?.["1"]?.find((item) => item.id === "existing-day-one-card")?.desc, "Remote device update",
+    "a successful authoritative read must rebase Pending to the latest Cloud snapshot");
+  await reloadHarness(pageA, scenarioUrl);
+  const restoredPending = await invoke(pageA, "readLocal");
+  const restoredPendingStatus = restoredPending.pending?.status;
+  assert.equal(restoredPendingStatus, "pending", "a new Hook Session must retain the Editor-owned Pending revision");
+  assert.equal(restoredPending.pending?.editorOwned, true, "Editor ownership must survive the Session boundary");
+  assert.equal(restoredPending.pending?.baseDaysData?.["1"]?.find((item) => item.id === "existing-day-one-card")?.desc, "Remote device update",
+    "the new Session must advance the baseline only after rebasing to the latest remote Cloud Snapshot");
+  assert.equal(restoredPending.pending?.baseCloudVersion, 2,
+    "workspace reconciliation must advance the rebase baseline to the exact Cloud version it read");
+  const cloudBeforeRetry = await invoke(pageA, "readCloud");
+  assert.equal(cloudBeforeRetry.version?.version, 2,
+    "background autosync must not consume an Editor-owned Pending after Session reload");
+  assert.equal(cloudBeforeRetry.record.meta.dayCount, 3);
+  const retryResult = await invoke(pageA, "updateTripToFourDays");
+  assert.equal(retryResult.error, null, "an explicit Editor retry in the new Session must complete successfully");
+  const recovered = await waitFor(async () => {
+    const local = await invoke(pageA, "readLocal");
+    const cloudState = await readServerState(baseUrl);
+    return local.pending?.status === "synced" ? { local, cloudState } : null;
+  }, "explicit Editor retry in the new Hook Session reconciles and settles Pending", 12000);
+  assert.equal(recovered.cloudState.record.meta.dayCount, 4,
+    "recovery must complete the local day-count metadata after rebase");
+  const fiveFieldSnapshot = assertSuccessfulItinerarySnapshot({
+    cloudState: recovered.cloudState,
+    localSnapshot: recovered.local,
+    label: "TDD-17 cross-session Editor retry",
+  });
+  return {
+    label: "Remote Cloud version conflict and cross-Hook-Session Pending recovery",
+    evidence: {
+      remoteVersion: remote.version,
+      rejectedEditorSave: firstAttempt.saveResult,
+      pendingRetainedBeforeReload: pendingBeforeReload.pending?.status,
+      rebasedBaseSnapshotMatchesRemote: JSON.stringify(restoredPending.pending?.baseDaysData) === JSON.stringify(remote.record.detail.content.daysData),
+      recoveredCloudVersion: recovered.cloudState.version,
+      recoveredDayCount: recovered.cloudState.record.meta.dayCount,
+      fiveFieldSnapshot,
+      remoteEditPreserved: recovered.cloudState.record.detail.content.daysData["1"].find((item) => item.id === "existing-day-one-card")?.desc,
+      pendingAfterRecovery: recovered.local.pending?.status,
     },
   };
 };
@@ -764,15 +952,150 @@ const runSaveRpcReadbackScenario = async ({ pageA, baseUrl }) => {
   assert.equal(beforeCommitLocal.pending?.status, "pending",
     "the unconfirmed local Pending revision must remain available for a safe retry");
 
+  const failedReadbackSeed = await invoke(pageA, "seed", {
+    scenario: "A",
+    options: { failNextSaveRpc: "before_commit", failReadbackVersionAfterSaveFailure: true },
+  });
+  assert.equal(failedReadbackSeed.seedResponse.received.failNextSaveRpc, "before_commit");
+  const failedReadbackResult = await invoke(pageA, "updateTripToFourDays");
+  assert.ok(failedReadbackResult.error, "the Editor must not claim success when its readback RPC also fails");
+  const failedReadbackState = await readServerState(baseUrl);
+  const failedReadbackLocal = await invoke(pageA, "readLocal");
+  const failedReadbackRpc = failedReadbackState.logs.find((item) =>
+    item.name === "tc_read_itinerary_version" && item.injectedFailure === "readback_failure");
+  assert.ok(failedReadbackRpc, "the Fake Cloud must inject an actual readback version RPC error after Save RPC failure");
+  assert.equal(failedReadbackState.version, 1, "failed Save and failed readback must leave Cloud version unchanged");
+  assert.equal(failedReadbackState.record.meta.dayCount, 3, "metadata must not be committed without confirmed itinerary save");
+  assert.deepEqual(Object.keys(failedReadbackState.record.detail.content.daysData).sort(), ["1", "2", "3"]);
+  assert.equal(failedReadbackState.logs.filter((item) => item.name === "tc_save_itinerary_days").length, 1,
+    "an ambiguous Save/readback failure must not replay Save RPC");
+  assert.equal(failedReadbackState.logs.filter((item) => item.kind === "metadata_cas_received").length, 0,
+    "Metadata CAS must not run when readback cannot confirm the Save RPC");
+  assert.equal(failedReadbackLocal.pending?.status, "pending",
+    "Pending must remain recoverable when the readback version RPC itself fails");
+  assert.equal(failedReadbackLocal.pending?.editorOwned, true,
+    "the failed Editor Pending must remain protected from autosync after readback failure");
+  const retryLocal = await invoke(pageA, "readLocal");
+  assert.equal(retryLocal.pending?.revision, failedReadbackLocal.pending?.revision,
+    "the exact Pending revision must survive the failed readback without replacement");
+
   return {
     label: "Save RPC error and exact readback recovery",
     evidence: {
       afterCommit: { error: afterCommitResult.error, cloudVersion: afterCommitState.version, saveRpcCount: afterCommitState.logs.filter((item) => item.name === "tc_save_itinerary_days").length, metadataCasUpdated: afterCommitState.logs.some((item) => item.kind === "metadata_cas" && item.result === "updated") },
       beforeCommit: { error: beforeCommitResult.error, cloudVersion: beforeCommitState.version, saveRpcCount: beforeCommitState.logs.filter((item) => item.name === "tc_save_itinerary_days").length, metadataCasUpdated: beforeCommitState.logs.some((item) => item.kind === "metadata_cas" && item.result === "updated"), pendingStatus: beforeCommitLocal.pending?.status },
+      readbackFailure: { error: failedReadbackResult.error, readbackRpcFailed: Boolean(failedReadbackRpc), cloudVersion: failedReadbackState.version, saveRpcCount: failedReadbackState.logs.filter((item) => item.name === "tc_save_itinerary_days").length, metadataCasCount: failedReadbackState.logs.filter((item) => item.kind === "metadata_cas_received").length, pendingStatus: failedReadbackLocal.pending?.status, editorOwned: failedReadbackLocal.pending?.editorOwned, revisionRetained: retryLocal.pending?.revision === failedReadbackLocal.pending?.revision },
     },
   };
 };
 
+const runCoordinatorBeforePendingScenario = async ({ pageA, baseUrl }) => {
+  await invoke(pageA, "seed", "A");
+  const heldStatus = await invoke(pageA, "holdCoordinatorForEditorTest");
+  assert.equal(heldStatus.held, true,
+    "the test must hold the exact browser Hook coordinator before invoking the Editor");
+  const updateStart = await invoke(pageA, "startUpdateTripToFourDays");
+  assert.equal(updateStart.started, true);
+  assert.equal(updateStart.coordinatorInProgress, true);
+  assert.equal(updateStart.currentTripDayCount, 3,
+    "the Editor currentTrip state must remain untouched until its coordinator turn is acquired");
+  assert.equal(updateStart.pending, null,
+    "Editor Pending must not be written while the same Trip coordinator is held by the preceding write");
+  const stateWhileQueued = await readServerState(baseUrl);
+  assert.equal(stateWhileQueued.logs.filter((item) => item.name === "tc_save_itinerary_days").length, 0,
+    "the queued Editor must not start a Save RPC before acquiring its coordinator turn");
+  assert.equal(stateWhileQueued.logs.filter((item) => item.kind === "metadata_cas_received").length, 0,
+    "the queued Editor must not start Metadata CAS before acquiring its coordinator turn");
+
+  await invoke(pageA, "releaseCoordinatorForEditorTest");
+  const completed = await waitFor(async () => {
+    const value = await invoke(pageA, "readCoordinatedEditorResult");
+    return value ? JSON.parse(value) : null;
+  }, "Editor work starts and finishes after coordinator release", 12000);
+  assert.equal(completed.error, null,
+    `the Editor must complete once its coordinator turn is acquired: ${JSON.stringify(completed)}`);
+  const finalState = await readServerState(baseUrl);
+  const finalLocal = await invoke(pageA, "readLocal");
+  assert.equal(finalLocal.pending?.status, "synced",
+    "the same Editor Pending must settle only after the coordinated write completes");
+  assert.ok(finalState.logs.some((item) => item.name === "tc_save_itinerary_days" && item.result?.saved),
+    "the Editor Save RPC must occur after the test-held coordinator is released");
+  const coordinatorStatus = await invoke(pageA, "readLeaseCoordinatorStatus");
+  assert.equal(coordinatorStatus.coordinatorInProgress, false,
+    "the Hook outer coordinator must be released after its nested cloud save helpers finish");
+  return {
+    label: "Editor acquires coordinator before Pending/currentTrip side effects",
+    evidence: {
+      queuedPendingAbsent: updateStart.pending === null,
+      saveRpcCountWhileQueued: stateWhileQueued.logs.filter((item) => item.name === "tc_save_itinerary_days").length,
+      metadataCasCountWhileQueued: stateWhileQueued.logs.filter((item) => item.kind === "metadata_cas_received").length,
+      finalPendingStatus: finalLocal.pending?.status,
+      finalCoordinatorReleased: !coordinatorStatus.coordinatorInProgress,
+      saveRpcCountAfterRelease: finalState.logs.filter((item) => item.name === "tc_save_itinerary_days").length,
+    },
+  };
+};
+
+const runLeaseDeniedCoordinatorReleaseScenario = async ({ pageA, baseUrl }) => {
+  await invoke(pageA, "seed", "A");
+  await fetch(`${baseUrl}/__race/hold-remote-lease`, { method: "POST" });
+  const denied = await invoke(pageA, "updateTripToFourDays");
+  assert.ok(denied.error, "Editor submission must reject when the remote Fake Cloud Lease is held by another client");
+  assert.match(denied.error.message, /另一個裝置持有旅程編輯權/);
+  const state = await readServerState(baseUrl);
+  const local = await invoke(pageA, "readLocal");
+  const status = await invoke(pageA, "readLeaseCoordinatorStatus");
+  const leaseClaim = state.logs.find((item) =>
+    item.name === "tc_claim_itinerary_trip_edit_lease" && item.result?.acquired === false);
+  assert.ok(leaseClaim, "the actual Lease service claim must receive an explicit acquired=false response");
+  assert.equal(local.pending?.status, "pending",
+    "local Pending must remain available when another device owns the Lease");
+  assert.equal(local.pending?.editorOwned, true,
+    "the denied Editor Pending must be protected from background autosync");
+  assert.equal(local.storedRecord?.meta.dayCount, 4,
+    "the local Editor change remains available for retry");
+  assert.equal(state.record.meta.dayCount, 3,
+    "the remote Cloud metadata must remain unchanged after Lease denial");
+  assert.equal(state.version, 1, "Lease denial must not alter itinerary version");
+  assert.deepEqual(Object.keys(state.record.detail.content.daysData).sort(), ["1", "2", "3"],
+    "Lease denial must not alter Cloud daysData");
+  assert.equal(state.logs.filter((item) => item.name === "tc_save_itinerary_days").length, 0,
+    "Save RPC must not run after Lease denial");
+  assert.equal(state.logs.filter((item) => item.kind === "metadata_cas_received").length, 0,
+    "Metadata CAS must not run after Lease denial");
+  assert.equal(state.logs.filter((item) => item.name === "tc_release_itinerary_trip_edit_lease").length, 0,
+    "a denied client must not release the remote device Lease");
+  assert.equal(status.locallyHeldLease, false);
+  assert.equal(status.coordinatorInProgress, false,
+    "the outer coordinator must be released even when the inner Lease claim rejects");
+  const protectedRevision = local.pending.revision;
+
+  await invoke(pageA, "releaseRemoteLease");
+  const retry = await invoke(pageA, "updateTripToFourDays");
+  assert.equal(retry.error, null, "an explicit Editor retry must work after the remote Lease is released");
+  const afterRetry = await readServerState(baseUrl);
+  const retryLocal = await invoke(pageA, "readLocal");
+  assert.equal(retryLocal.pending?.status, "synced");
+  assert.equal(afterRetry.record.meta.dayCount, 4);
+  assert.deepEqual(Object.keys(afterRetry.record.detail.content.daysData).sort(), ["1", "2", "3", "4"]);
+  assert.equal(afterRetry.version, 2);
+  return {
+    label: "Real Hook Lease denial, Pending protection and coordinator release",
+    evidence: {
+      deniedLeaseClaim: leaseClaim.result,
+      localPendingStatus: local.pending.status,
+      localPendingEditorOwned: local.pending.editorOwned,
+      cloudUntouched: state.record.meta.dayCount === 3 && state.version === 1,
+      saveRpcCount: state.logs.filter((item) => item.name === "tc_save_itinerary_days").length,
+      metadataCasCount: state.logs.filter((item) => item.kind === "metadata_cas_received").length,
+      coordinatorReleased: !status.coordinatorInProgress,
+      pendingRevisionProtected: protectedRevision === local.pending.revision,
+      retryError: retry.error,
+      retryPendingStatus: retryLocal.pending?.status,
+      retryCloudVersion: afterRetry.version,
+    },
+  };
+};
 const runMetadataCasFailureRetryScenario = async ({ pageA, baseUrl }) => {
   const seed = await invoke(pageA, "seed", {
     scenario: "A",
@@ -1110,6 +1433,9 @@ const main = async () => {
     };
     await runIsolatedScenario(runDayCountScenario);
     await runIsolatedScenario(runEditorAutosyncCoordinatorScenario);
+    await runIsolatedScenario(runCoordinatorBeforePendingScenario);
+    await runIsolatedScenario(runLeaseDeniedCoordinatorReleaseScenario);
+    await runIsolatedScenario(runRemoteCloudConflictAndCrossSessionRecoveryScenario);
     await runIsolatedScenario(runMetadataCasFailureRetryScenario);
     await runIsolatedScenario(runSaveRpcReadbackScenario);
     await runIsolatedScenario(runShrinkFailureRecoveryScenario);

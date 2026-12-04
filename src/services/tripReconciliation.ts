@@ -19,6 +19,7 @@ export const decideTripReconciliation = (
   cloudRecords: StoredTripRecord[],
   tombstones: TripDeletionTombstone[],
   state: TripCacheState,
+  itineraryVersions: ReadonlyMap<string, number> = new Map(),
 ): TripReconciliationDecision => {
   const tombstoneIds = new Set(tombstones.map((tombstone) => tombstone.tripId));
   const newlyDeletedIds = tombstones
@@ -59,13 +60,17 @@ export const decideTripReconciliation = (
       return [cloudRecord];
     }
 
+    const confirmedCloudVersion = itineraryVersions.get(record.meta.id);
     const reconciliation = itineraryState.status === "conflict"
       ? { status: "conflict" as const, state: itineraryState }
-      : reconcilePendingItinerarySyncState(
-          itineraryState,
-          cloudRecord.detail.content.daysData,
-          cloudRecord.updatedAt,
-        );
+      : typeof confirmedCloudVersion === "number"
+        ? reconcilePendingItinerarySyncState(
+            itineraryState,
+            cloudRecord.detail.content.daysData,
+            cloudRecord.updatedAt,
+            confirmedCloudVersion,
+          )
+        : { status: "pending" as const, state: itineraryState };
     if (itineraryState.revision === readItinerarySyncState(record.meta.id)?.revision) {
       writeItinerarySyncState(reconciliation.state);
     }

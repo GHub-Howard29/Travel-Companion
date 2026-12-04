@@ -110,6 +110,7 @@ try {
     ],
     [{ tripId: "tombstoned", deletedAt: "2026-09-10T01:00:00.000Z", deletionRevision: 5 }],
     state,
+    new Map([["already-confirmed", 2]]),
   );
 
   assert.equal(readItinerarySyncState("tombstoned"), null, "confirmed tombstone removes stale itinerary pending state");
@@ -123,8 +124,8 @@ try {
   const protectedRecord = decision.storedRecords.find((item) => item.meta.id === "cloud-present");
   assert.deepEqual(
     protectedRecord.detail.content.daysData,
-    { "1": [{ id: "local-card", title: "local pending" }], "2": [] },
-    "pending cards must retain local daysData when cloud has not confirmed them",
+    { "1": [{ id: "local-card", title: "local pending" }] },
+    "pending Trip data must remain untouched when no authoritative itinerary version was read",
   );
   assert.deepEqual(
     decision.cleanupTripIds,

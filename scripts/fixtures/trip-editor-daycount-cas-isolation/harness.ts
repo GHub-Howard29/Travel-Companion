@@ -14,12 +14,15 @@ import {
 import { readStoredTripRecords, upsertStoredTripRecord } from "../../../src/storage/tripStorage.ts";
 import { readItinerarySyncState, writeItinerarySyncState } from "../../../src/storage/itinerarySyncStorage.ts";
 import { createPendingItinerarySyncState } from "../../../src/services/itinerarySync.ts";
+import {
+  isItineraryTripWriteInProgress,
+  runWithItineraryTripWriteCoordinator,
+} from "../../../src/services/itineraryTripWriteCoordinator.ts";
 
 const TRIP_ID = "trip-daysdata-lease-race-fixture";
 const USER_ID = "fake-race-user";
 const USER_EMAIL = "race-test@example.invalid";
 const endpoint = (path) => `/__race/${path}`;
-const clone = (value) => value == null ? value : JSON.parse(JSON.stringify(value));
 const jsonFetch = async (path, options) => {
   const response = await fetch(endpoint(path), options);
   const payload = await response.json();
@@ -269,6 +272,13 @@ const api = {
     const scenario = typeof seedInput === "object" ? seedInput.scenario : seedInput;
     if (typeof seedInput === "object") options = seedInput.options ?? {};
     const record = makeRecord(scenario);
+    if (scenario === "A") {
+      record.detail.content.daysData = {
+        "1": [makeCard("existing-day-one-card", "D1 原始卡片", "base D1")],
+        "2": [],
+        "3": [],
+      };
+    }
     if (scenario === "M-01") {
       const place = (placeId) => ({ placeId });
       record.detail.content.daysData = {
@@ -299,6 +309,8 @@ const api = {
         failNextSaveRpc: options.failNextSaveRpc,
         failNextMetadataCas: options.failNextMetadataCas,
         failParticipantMapOnCall: options.failParticipantMapOnCall,
+        failReadbackVersionAfterSaveFailure: options.failReadbackVersionAfterSaveFailure === true,
+        failNextVersionRead: options.failNextVersionRead ?? null,
       }),
     });
     localStorage.clear();
@@ -460,12 +472,19 @@ const api = {
     return { oldRevision: current.revision, newRevision: next.revision, newDaysData: next.pendingDaysData };
   },
   async updateTripToFourDays() {
+    const storedRecord = readStoredTripRecords().find((record) => record.meta.id === TRIP_ID) ?? null;
+    if (!storedRecord) throw new Error("No local Trip is available for Editor retry");
+    if (!workspace.currentTrip || workspace.selectedTripId !== TRIP_ID ||
+        workspace.adminProfile?.role !== "super_admin" || !workspace.hasEditPermission) {
+      await setWorkspaceRecord(storedRecord);
+    }
+    const currentTrip = workspace.currentTrip ?? storedRecord.detail;
     const input = {
       ...baseInput,
       dayCount: 4,
-      title: workspace.currentTrip.title,
-      departureDate: workspace.currentTrip.departureDate,
-      mode: workspace.currentTrip.content.mode || "guided",
+      title: currentTrip.title ?? baseInput.title,
+      departureDate: currentTrip.departureDate ?? baseInput.departureDate,
+      mode: currentTrip.content.mode || "guided",
       participants: ["A", "B"],
       participantEmailMap: {},
       editorEmails: [],
@@ -494,6 +513,73 @@ const api = {
       (error) => { localStorage.setItem("__autosyncResult", JSON.stringify({ error: { name: error?.name || "Error", message: error?.message || String(error) } })); },
     );
     return { started: true, pendingRevision: currentPending?.revision, pendingStatus: currentPending?.status, locallyHeldLease: isLocallyHeldTripEditorLease(TRIP_ID), leaseOwner: await jsonFetch("state").then((s) => s.leaseOwner) };
+  },
+  async startUpdateTripToFourDays() {
+    const input = {
+      ...baseInput,
+      dayCount: 4,
+      title: workspace.currentTrip.title,
+      departureDate: workspace.currentTrip.departureDate,
+      mode: workspace.currentTrip.content.mode || "guided",
+      participants: ["A", "B"],
+      participantEmailMap: {},
+      editorEmails: [],
+      currencyCode: "TWD",
+      currencySymbol: "NT$",
+    };
+    const promise = workspace.updateTrip(input, false).then(
+      () => localStorage.setItem("__coordinatedEditorResult", JSON.stringify({ error: null })),
+      (error) => localStorage.setItem("__coordinatedEditorResult", JSON.stringify({
+        error: { name: error?.name || "Error", message: error?.message || String(error) },
+      })),
+    );
+    return {
+      started: true,
+      coordinatorInProgress: isItineraryTripWriteInProgress(TRIP_ID),
+      currentTripDayCount: workspace.currentTrip.content.days.length,
+      pending: readItinerarySyncState(TRIP_ID),
+      promiseStarted: Boolean(promise),
+    };
+  },
+  async readCoordinatedEditorResult() {
+    return localStorage.getItem("__coordinatedEditorResult");
+  },
+  async readReconciledPendingState() {
+    return readItinerarySyncState(TRIP_ID);
+  },
+  async readReconciledStoredTrip() {
+    return readStoredTripRecords().find((record) => record.meta.id === TRIP_ID) ?? null;
+  },
+  async holdCoordinatorForEditorTest() {
+    let release;
+    let signalEntered;
+    const entered = new Promise((resolve) => { signalEntered = resolve; });
+    const gate = new Promise((resolve) => { release = resolve; });
+    const holder = runWithItineraryTripWriteCoordinator(TRIP_ID, async () => {
+      signalEntered();
+      await gate;
+    });
+    await entered;
+    (window as typeof window & { __tcCoordinatorGate?: { release: () => void } }).__tcCoordinatorGate = { release };
+    void holder.finally(() => {
+      delete (window as typeof window & { __tcCoordinatorGate?: { release: () => void } }).__tcCoordinatorGate;
+    });
+    return { held: isItineraryTripWriteInProgress(TRIP_ID) };
+  },
+  async releaseCoordinatorForEditorTest() {
+    const gate = (window as typeof window & { __tcCoordinatorGate?: { release: () => void } }).__tcCoordinatorGate;
+    if (!gate) throw new Error("The test coordinator gate is not held");
+    gate.release();
+    return { released: true };
+  },
+  async readLeaseCoordinatorStatus() {
+    return {
+      coordinatorInProgress: isItineraryTripWriteInProgress(TRIP_ID),
+      locallyHeldLease: isLocallyHeldTripEditorLease(TRIP_ID),
+    };
+  },
+  async releaseRemoteLease() {
+    return jsonFetch("release-remote-lease", { method: "POST" });
   },
   async updateTripToThreeDays() {
     const input = {
@@ -527,6 +613,19 @@ const api = {
     let selectedTripRemoved = null;
     await act(async () => { selectedTripRemoved = await workspace.reconcileTripWorkspace(); });
     return { selectedTripRemoved, local: readLocalSnapshot() };
+  },
+  async reconcileAndReadPending() {
+    let selectedTripRemoved = null;
+    await act(async () => { selectedTripRemoved = await workspace.reconcileTripWorkspace(); });
+    return {
+      selectedTripRemoved,
+      pending: readItinerarySyncState(TRIP_ID),
+      storedTrip: readStoredTripRecords().find((record) => record.meta.id === TRIP_ID) ?? null,
+    };
+  },
+  async armReconciliationVersionReadFailure() {
+    await jsonFetch("fail-next-version-read", { method: "POST" });
+    return { armed: true };
   },
   async releaseLease() {
     await releaseItineraryCardEditLease(supabase, TRIP_ID, "__trip__");
