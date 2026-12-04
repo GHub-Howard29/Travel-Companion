@@ -37,3 +37,6 @@ supabase/.temp/
 
 # Local database backups and generated artifacts
 /artifacts/
+
+# Temporary investigation and runtime output
+/tmp/
