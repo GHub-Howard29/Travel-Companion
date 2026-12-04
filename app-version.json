@@ -1,13 +1,13 @@
 {
-  "version": "3.11.19",
+  "version": "3.11.20",
   "minimumSupportedVersion": "3.9.27",
-  "releaseDate": "2026-12-03",
+  "releaseDate": "2026-12-04",
   "releaseNotes": [
-    "此為 DEBUG／PATCH 版本。",
-    "整合並修正 DIAG-01 本輪 Weather／Route 診斷觀測缺口及驗收缺陷，保留既有業務流程與診斷資料隱私邊界。",
-    "修正非 Transit Route Estimate equality 對 Transit departureTimeBasis 的不適用比較；診斷差異不再誤判為 mismatch。",
-    "明確剝除 Weather Edge diagnostic correlation 欄位，避免寫入 LocalStorage cache；校正靜態 verifier 以驗證契約而非特定語法。",
-    "DIAG-01 本輪工作於 V3.11.19 暫時結束；後續新整合需求待使用者重新下達指令。此版本不代表 W／T／M 領域根因調查完成。"
+    "此為 DEBUG／PATCH 版本，採一般更新（不強制更新）。",
+    "修正增加旅程天數後首次保存的協調競態，補強跨 Session Pending／Lease 保護，並保留合併後仍有效的路段估算資料。",
+    "修正 Weather interval 座標精度邊界判斷，避免浮點數微小差異造成錯誤的目標判定。",
+    "Weather 新卡片即時顯示調查與最小補證已完成；未重現的歷史症狀保留為非阻塞未知。",
+    "Trip Editor 的正式登入 Session／Supabase 讀回及跨裝置實機驗收、Map estimate 專屬雲端讀回證據仍依各自調查文件追蹤；本次發布不宣稱相關根因調查全部結案。"
   ],
   "forceUpdate": false
 }
