@@ -3,7 +3,7 @@
 - **主線：** W（Weather）
 - **狀態：** **Weather 功能驗收 PASS（2026-12-03）；歷史症狀未重現，保留為非阻塞歷史未知。** v23 三筆新卡均最終 fresh／visible；第二筆首次因雲端 Save／Edge read race 回 `card_missing`，既有單次 1 秒 retry 重新讀取 Trip 後 accepted 並命中 DB interval cache，之後 LocalStorage、React State、DOM 均成功。Weather 專項自動化測試通過（Edge diagnostics 4/4、request diagnostics、Recorder persistence/export/privacy、Weather contract、timezone eligibility／UTC、bundle 文案）。整體 `npm run build` 未通過：TypeScript `src/hooks/useTripWorkspace.ts:1185` 語法錯誤，位於其他工作線未提交修改範圍；不屬 W-01，未擅自修改。`test:weather-request-dedupe` 另有過時 Promise identity 斷言失敗；現行實作只保證相同 target 共用 in-flight Promise，不保證整份 wrapper Promise identity，未據此判定產品功能失敗，測試契約待其負責工作線整理。歷史原始症狀不再作為 W-01 唯一結案門檻；本次 Session `integrityStatus=incomplete`／138 rejected fields 只限制該份診斷資料的歷史解讀，不推翻已有功能驗收證據。
 - **前置：** 無；本文件為 W 主線第一份調查。
-- **完成後：** 本文件 Weather 功能驗收 PASS 後，可開始 W-02；歷史 2026-12-01 症狀未重現不構成阻塞。其他工作線造成的 repository build failure 另行追蹤，不改變本線 Weather 驗收結果。
+- **完成後：** W-01 Weather 功能驗收 PASS 後，由 W-02 建立可重複使用的最小取證方案；W-01／W-02 均 PASS 後 W 線收斂，W-03 僅保留結案摘要，不再執行原定調查分片。歷史 2026-12-01 症狀未重現不構成阻塞。其他工作線造成的 repository build failure 另行追蹤，不改變本線 Weather 驗收結果。
 - **基準：** V3.11.14；既有證據以 ADR-002 階段紀錄 §8、§11、文件 117 作為邊界參照。
 - **獨立性：** W-01 是 Weather 領域調查，可獨立執行，不等待 M／S／T。
 - **跨線配合：** S-01／S-02 需要引用本文件確認的 Weather caller、Effect 與 Edge request 結果；S 不得重跑本文件的 Weather 因果追查。若 S 先開始，只能盤點其 Workspace 範圍，不得提前判斷 Weather 根因。
@@ -95,7 +95,9 @@
 - **已排除：** 同地點卡片合併不是第一段 interval 遺漏原因：前端 request item 保留 card ID／時間 snapshot，Edge interval branch 逐卡處理；daily 分支才按 place/date 合併。BUG039 文件 117 的 fresh-cache remount 去重為獨立問題，不重跑。
 - **未知：** 第一段兩筆 interval eligibility 具體回傳 status（arrival_passed／long_range）、逐 target 前端 response、雲端保存完成時間與 Edge trip read 時序、Effect 是否 cleanup 丟棄 response、LocalStorage cache 是否有適用項目、花蓮卡 `showWeather` 由 true 變 false 的實際環節，以及 Trip 返回後哪一事件首次使 UI 顯示天氣。
 
-## 6. 下一步
+## 6. 歷史下一步（已由 2026-12-04 最終狀態校正取代）
+
+> 本節以下的 BLOCKED／不啟動 W-02 判定，均為 2026-12-03 最終 Edge v23 回歸驗收前的歷史進度紀錄；目前有效狀態以文件首頁及 W-02 的最終驗收紀錄為準：W-01 PASS，W-02 已完成 PASS，歷史症狀未重現列為非阻塞未知。
 
 **W-01 維持 BLOCKED，不開始 W-02。** 2026-12-03 新卡樣本已補上第二筆的正式 Edge v23 因果鏈：首次 Edge request 的 Trip GET 先於 `tc_save_itinerary_days` RPC 完成，後續以該 snapshot 驗證為 `card_missing`；一次 1 秒有界 retry 重新讀取 Trip 後 accepted，並命中 DB interval cache。唯讀核對 `weatherForecastService.ts`（約 560–562、634–649 行）確認 retry 僅在 `waiting` 或 `WEATHER_CARD_NOT_FOUND` 時執行一次；`WEATHER_CARD_NOT_FOUND` 由 Edge 的 card validation reject 分支回傳（`weather-forecast/index.ts` 約 1255–1263 行）。本次 563-event export 另有 State committed／DOM visible 證據，故此新卡案例的首次 miss 與最終恢復已可解釋。
 
