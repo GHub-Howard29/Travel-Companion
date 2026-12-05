@@ -88,6 +88,7 @@ export interface RouteProviderDiagnosticContext {
   correlationId: string;
   edgeRequestId?: string;
   attemptIndex: number;
+  attemptPurpose?: "primary" | "daytime_fallback";
 }
 
 export const requestRoute = async (
@@ -120,7 +121,9 @@ export const requestRoute = async (
     ...(diagnostic.edgeRequestId ? { edgeRequestId: diagnostic.edgeRequestId } : {}),
     providerAttemptId,
     attemptIndex: diagnostic.attemptIndex,
+    attemptPurpose: diagnostic.attemptPurpose ?? "primary",
     mode: input.mode,
+    ...(input.mode === "transit" ? { departureTime: input.departureTime ?? null } : {}),
   }));
 
   let response: Response;

@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.22",
+    date: "2026-12-05",
+    isMandatoryRelease: false,
+    notes: [
+      "改善大眾運輸路線參考時間的處理方式。",
+      "Android standalone PWA 松山 Transit 案例實機驗收仍待補。",
+    ],
+  },
+  {
     version: "3.11.21",
     date: "2026-12-05",
     isMandatoryRelease: false,

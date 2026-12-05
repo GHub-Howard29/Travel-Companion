@@ -1,18 +1,17 @@
 /** App 發布版本設定；須與 public/app-version.json 保持一致。 */
-export const APP_VERSION = "3.11.22";
+export const APP_VERSION = "3.11.23";
 
 /**
  * 最近一次已發布版本；此版本必須存在於 versionHistory.ts。
  * production build 會驗證這個規則，避免升版後遺漏版本歷史。
  */
-export const PREVIOUS_RELEASE_VERSION = "3.11.21";
+export const PREVIOUS_RELEASE_VERSION = "3.11.22";
 
 export const RELEASE_DATE = "2026-12-05";
 
 export const RELEASE_NOTES = [
   "此為 DEBUG／PATCH 版本，採一般更新（不強制更新）。",
-  "修正 Transit 參考出發日期選到當地今天、但指定出發時間已過仍送出過去時間的問題；改用下週同星期的參考時間。",
-  "主要出發時間與當地 12:00 fallback 共用同日已過時間判斷，保留其他最近同星期參考日期的既有行為。",
+  "改善大眾運輸路線問題的診斷資訊，方便確認實際查詢時間與結果。",
 ];
 
 /** 目前版本發布時保存的更新政策；不隨執行中客戶端是否已達最低版本而改變。 */

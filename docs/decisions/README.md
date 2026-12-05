@@ -18,6 +18,8 @@
 
 ## ADR-002 階段與證據紀錄
 
+- **M-02 最新進度（2026-12-05）：** Transit 參考出發時間及 Provider outbound timestamp 診斷補強已完成本機實作與 focused regression（7/7 PASS、Edge deno check PASS），尚未部署；正式 travel-route 仍為 ACTIVE v26。下一步依新授權發布診斷補強，再以 Android standalone PWA 重現松山案例；M-02 維持 IN PROGRESS。詳見 [M-02 階段紀錄](active/M-02-map-evidence-gap-and-minimal-proof.md)。
+
 | 紀錄 | 文件 | 狀態／用途 | 下一步／阻塞 |
 |---|---|---|---|
 | V3.11.7 新事件調查與修正 | [新事件調查與歷史事件證據](active/ADR-002-V3.11.7-regression-investigation.md)／[Weather cache 修正紀錄](active/ADR-002-2026-11-29-weather-cache-fix.md) | **保留原技術調查、歷史 log 與測試證據。2026-11-28 的 43 次 Save RPC／35 次 Weather POST 依使用者 2026-11-30 決定列為歷史，不再追查或阻塞；原始數據僅供未來新事件比對。T0–T8 未重現 PostgreSQL connection storm，但確認保存後存在 HTTP／RPC hydration 讀取放大，後續可獨立優化。** | **本機真實 React Hook + Supabase Auth／Lease／Save RPC 動態重現 PASS：cleanup 先 Release 可重現 Save 403／42501；先等待 waitForPendingItinerarySaves() 再 Release 則 Save 200。正式 logs 僅限 A（2026-11-27 10:25:08 UTC）及 B（16:38–16:45 UTC），不擴大時間窗；正式 Trip／client／page identity 缺失，該事件已列為歷史且不再追查。2026-11-29 Weather cache 修正及其部署狀態見補充紀錄。已完成 helper-level rebase regression（非重疊欄位合併／同欄位 conflict，P0 PASS）。Weather stale callback／Pending rebase 最初曾在真實 React Hook + ItineraryPage integration harness 重現舊 Card A snapshot 回寫；後續修正已提交 `ad6601d`，包含 Pending source revision guard、操作起始 edit base rebase 與 Weather card-level target guard。後續整合回歸、caller matrix、TypeScript／ESLint／production build 均有 PASS 紀錄，並包含於 V3.11.11、V3.11.12、V3.11.13 發布版本。程式修正與部署完成；獨立 Android E2E 尚未提供，不列為未部署阻塞。正式 2026-11-28 的 43 次 Save RPC 已列為歷史事件，不再追查；原始數據僅供未來新事件比對。Realtime invalid-filter、Route caller、workspace N×N、Other Info 資料問題保持獨立，不併入本次根因。原定針對 43 次歷史事件補做 caller／Weather eligibility 擷取已取消；未來僅在既有追蹤程式或新事件出現新的異常證據時，另建事件紀錄，不回頭重啟本次歸因。** |

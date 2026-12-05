@@ -68,9 +68,44 @@ Deno.test("Route Provider success emits correlated start/completion with a uniqu
     assertEquals(started.providerAttemptId, completed.providerAttemptId);
     assertMatch(started.providerAttemptId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     assertEquals(started.attemptIndex, 1);
+    assertEquals(started.attemptPurpose, "primary");
+    assertEquals(started.departureTime, undefined);
     assertEquals(completed.resultPresent, true);
     assertEquals(completed.resultKind, "route_found");
     assertEquals(Object.keys(completed).sort(), ["attemptIndex", "correlationId", "domain", "durationMs", "edgeRequestId", "event", "httpStatus", "mode", "providerAttemptId", "resultKind", "resultPresent", "schemaVersion"].sort());
+  } finally {
+    console.info = originalInfo;
+    globalThis.fetch = originalFetch;
+  }
+});
+
+Deno.test("Transit Provider diagnostics record the exact outbound departure timestamp without place IDs", async () => {
+  const logs: string[] = [];
+  const originalInfo = console.info;
+  const originalFetch = globalThis.fetch;
+  const requestBodies: string[] = [];
+  console.info = (...args: unknown[]) => logs.push(String(args[0]));
+  globalThis.fetch = async (_input, init) => {
+    requestBodies.push(String(init?.body));
+    return Response.json({ routes: [] });
+  };
+  try {
+    await requestRoute("test-key", {
+      origin: { placeId: "private-origin-id" },
+      destination: { placeId: "private-destination-id" },
+      mode: "transit",
+      departureTime: "2026-12-11T23:30:00.000Z",
+    }, {
+      correlationId: validCorrelationId,
+      attemptIndex: 1,
+      attemptPurpose: "primary",
+    });
+    const outboundBody = JSON.parse(requestBodies[0]);
+    assertEquals(outboundBody.departureTime, "2026-12-11T23:30:00.000Z");
+    const started = JSON.parse(logs[0]);
+    assertEquals(started.departureTime, outboundBody.departureTime);
+    assertEquals(started.attemptPurpose, "primary");
+    assertEquals(logs.some((entry) => entry.includes("private-origin-id") || entry.includes("private-destination-id")), false);
   } finally {
     console.info = originalInfo;
     globalThis.fetch = originalFetch;

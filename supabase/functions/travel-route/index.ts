@@ -1234,21 +1234,51 @@ Deno.serve(async (request) => {
       let referenceDeparture = mode === "transit"
         ? getReferenceDeparture(tripDepartureDate, activeDay, departureTime, false, routeTimeZone!)
         : undefined;
+      if (diagnosticCorrelationId && mode === "transit") {
+        console.info(JSON.stringify({
+          event: "diagnostic_route_reference_departure",
+          schemaVersion: 2,
+          domain: "route",
+          correlationId: diagnosticCorrelationId,
+          edgeRequestId: diagnosticEdgeRequestId,
+          tripDepartureDate,
+          activeDay,
+          requestedDepartureTime: departureTime,
+          timeZone: routeTimeZone,
+          attemptPurpose: "primary",
+          providerDepartureTime: referenceDeparture ?? null,
+        }));
+      }
       let route = await requestRoute(apiKey, {
         origin: body.origin,
         destination: body.destination,
         mode,
         departureTime: referenceDeparture ?? undefined,
-      }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt() } : undefined);
+      }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt(), attemptPurpose: "primary" } : undefined);
       if (!route && mode === "transit") {
         daytimeFallback = true;
         referenceDeparture = getReferenceDeparture(tripDepartureDate, activeDay, departureTime, true, routeTimeZone!);
+        if (diagnosticCorrelationId) {
+          console.info(JSON.stringify({
+            event: "diagnostic_route_reference_departure",
+            schemaVersion: 2,
+            domain: "route",
+            correlationId: diagnosticCorrelationId,
+            edgeRequestId: diagnosticEdgeRequestId,
+            tripDepartureDate,
+            activeDay,
+            requestedDepartureTime: "12:00",
+            timeZone: routeTimeZone,
+            attemptPurpose: "daytime_fallback",
+            providerDepartureTime: referenceDeparture ?? null,
+          }));
+        }
         route = await requestRoute(apiKey, {
           origin: body.origin,
           destination: body.destination,
           mode,
           departureTime: referenceDeparture ?? undefined,
-        }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt() } : undefined);
+        }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt(), attemptPurpose: "daytime_fallback" } : undefined);
       }
       if (!route) {
         recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "provider_result", {
