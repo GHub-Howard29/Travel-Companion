@@ -150,18 +150,31 @@ Deno.test("Route Provider distinguishes no-route, malformed and parse-error resu
     mode: "drive" as const,
   };
   try {
-    response = Response.json({ routes: [] });
-    assertEquals(await requestRoute("test-key", input, { correlationId: validCorrelationId, attemptIndex: 1 }), null);
-    assertEquals(JSON.parse(logs.at(-1)!).resultKind, "no_route");
+    for (const [attemptIndex, payload] of [
+      [1, {}],
+      [2, { fallbackInfo: {} }],
+      [3, { routes: [] }],
+    ] as const) {
+      response = Response.json(payload);
+      assertEquals(await requestRoute("test-key", input, { correlationId: validCorrelationId, attemptIndex }), null);
+      assertEquals(JSON.parse(logs.at(-1)!).resultKind, "no_route");
+    }
 
-    response = Response.json({ unexpected: [] });
-    assertEquals(await requestRoute("test-key", input, { correlationId: validCorrelationId, attemptIndex: 2 }), null);
-    assertEquals(JSON.parse(logs.at(-1)!).resultKind, "malformed");
+    for (const [attemptIndex, payload] of [
+      [4, { routes: null }],
+      [5, { routes: "invalid" }],
+      [6, { routes: ["invalid-route"] }],
+      [7, []],
+    ] as const) {
+      response = Response.json(payload);
+      assertEquals(await requestRoute("test-key", input, { correlationId: validCorrelationId, attemptIndex }), null);
+      assertEquals(JSON.parse(logs.at(-1)!).resultKind, "malformed");
+    }
 
     response = new Response("not-json", { status: 200 });
     let parseError = false;
     try {
-      await requestRoute("test-key", input, { correlationId: validCorrelationId, attemptIndex: 3 });
+      await requestRoute("test-key", input, { correlationId: validCorrelationId, attemptIndex: 8 });
     } catch (error) {
       parseError = error instanceof Error && error.message === "ROUTE_PROVIDER_PARSE_FAILED";
     }

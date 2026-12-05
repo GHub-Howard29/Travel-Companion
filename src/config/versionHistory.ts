@@ -14,6 +14,17 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.20",
+    date: "2026-12-04",
+    isMandatoryRelease: false,
+    notes: [
+      "修正增加旅程天數後首次保存的協調競態，補強跨 Session Pending／Lease 保護，並保留合併後仍有效的路段估算資料。",
+      "修正 Weather interval 座標精度邊界判斷，避免浮點數微小差異造成錯誤的目標判定。",
+      "Weather 新卡片即時顯示調查與最小補證已完成；未重現的歷史症狀保留為非阻塞未知。",
+      "Trip Editor 的正式登入 Session／Supabase 讀回及跨裝置實機驗收、Map estimate 專屬雲端讀回證據仍依各自調查文件追蹤；本次發布不宣稱相關根因調查全部結案。",
+    ],
+  },
+  {
     version: "3.11.19",
     date: "2026-12-03",
     isMandatoryRelease: false,

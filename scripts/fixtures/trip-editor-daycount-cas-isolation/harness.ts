@@ -311,6 +311,7 @@ const api = {
         failParticipantMapOnCall: options.failParticipantMapOnCall,
         failReadbackVersionAfterSaveFailure: options.failReadbackVersionAfterSaveFailure === true,
         failNextVersionRead: options.failNextVersionRead ?? null,
+        failPostMetadataVersionReadAfterCas: options.failPostMetadataVersionReadAfterCas === true,
       }),
     });
     localStorage.clear();

@@ -119,6 +119,12 @@ assert.match(functionSource, /recordRouteDiagnosticStage\(diagnosticCorrelationI
 assert.match(functionSource, /recordRouteDiagnosticStage\(diagnosticCorrelationId, diagnosticEdgeRequestId, "reservation_claim"/);
 assert.match(functionSource, /recordRouteDiagnosticStage\(diagnosticCorrelationId, diagnosticEdgeRequestId, "query_slot"/);
 assert.match(diagnosticsSource, /const resultKind = route \? "route_found"/);
+assert.match(diagnosticsSource, /payloadRecord && routes === undefined \? "no_route"/);
+assert.match(functionSource, /const resolvePlaceTimeZone = async \(placeId: string, apiKey: string\)/);
+assert.match(functionSource, /X-Goog-FieldMask": "location"/);
+assert.match(functionSource, /maps\.googleapis\.com\/maps\/api\/timezone\/json/);
+assert.match(functionSource, /getReferenceDeparture\(tripDepartureDate, activeDay, departureTime, false, routeTimeZone!/);
+assert.match(functionSource, /getReferenceDeparture\(tripDepartureDate, activeDay, departureTime, true, routeTimeZone!/);
 assert.match(diagnosticsSource, /providerAttemptId = diagnostic \? crypto\.randomUUID\(\) : null/);
 assert.match(reservationMigration, /cache_key text primary key/);
 assert.match(reservationMigration, /on conflict \(cache_key\) do update[\s\S]*?where reservation\.expires_at <= now\(\)/i);

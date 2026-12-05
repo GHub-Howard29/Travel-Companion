@@ -36,6 +36,8 @@ const cloud = {
   failParticipantMapOnCall: null,
   failReadbackVersionAfterSaveFailure: false,
   failNextVersionRead: null,
+  failPostMetadataVersionReadAfterCas: false,
+  activeMutations: 0,
   logs: [],
 };
 
@@ -70,6 +72,8 @@ const fakeCloudPlugin = {
     server.middlewares.use(async (request, response, next) => {
       const url = new URL(request.url || "/", "http://127.0.0.1");
       if (!url.pathname.startsWith("/__race/")) return next();
+      const tracksMutation = request.method === "POST" && url.pathname !== "/__race/restore";
+      if (tracksMutation) cloud.activeMutations += 1;
       try {
         if (url.pathname === "/__race/seed" && request.method === "POST") {
           const body = await readJsonBody(request);
@@ -90,9 +94,10 @@ const fakeCloudPlugin = {
           cloud.failParticipantMapOnCall = Number.isSafeInteger(body.failParticipantMapOnCall) ? body.failParticipantMapOnCall : null;
           cloud.failReadbackVersionAfterSaveFailure = body.failReadbackVersionAfterSaveFailure === true;
           cloud.failNextVersionRead = body.failNextVersionRead ?? null;
+          cloud.failPostMetadataVersionReadAfterCas = body.failPostMetadataVersionReadAfterCas === true;
           cloud.logs = [];
           log({ kind: "seed", version: cloud.version, snapshot: clone(cloud.record), blockSaveRpc: cloud.blockSaveRpc, requestedBlockSaveRpc: body.blockSaveRpc, requestedBlockMetadataCas: body.blockMetadataCas });
-          return sendJson(response, 200, { ok: true, blockSaveRpc: cloud.blockSaveRpc, received: { blockSaveRpc: body.blockSaveRpc, blockMetadataCas: body.blockMetadataCas, failNextSaveRpc: body.failNextSaveRpc, failNextMetadataCas: body.failNextMetadataCas, failNextVersionRead: body.failNextVersionRead, failReadbackVersionAfterSaveFailure: body.failReadbackVersionAfterSaveFailure } });
+          return sendJson(response, 200, { ok: true, blockSaveRpc: cloud.blockSaveRpc, received: { blockSaveRpc: body.blockSaveRpc, blockMetadataCas: body.blockMetadataCas, failNextSaveRpc: body.failNextSaveRpc, failNextMetadataCas: body.failNextMetadataCas, failNextVersionRead: body.failNextVersionRead, failReadbackVersionAfterSaveFailure: body.failReadbackVersionAfterSaveFailure, failPostMetadataVersionReadAfterCas: body.failPostMetadataVersionReadAfterCas } });
         }
         if (url.pathname === "/__race/fail-next-version-read" && request.method === "POST") {
           cloud.failNextVersionRead = "reconciliation_version_read_failure";
@@ -127,13 +132,17 @@ const fakeCloudPlugin = {
           return sendJson(response, 200, { ok: true, record: clone(cloud.record), version: cloud.version, updatedAt: cloud.updatedAt });
         }
         if (url.pathname === "/__race/release-save" && request.method === "POST") {
-          cloud.releaseSaveRpc?.();
+          const release = cloud.releaseSaveRpc;
+          cloud.releaseSaveRpc = null;
+          release?.();
           cloud.blockSaveRpc = false;
           log({ kind: "save_rpc_gate_released" });
           return sendJson(response, 200, { ok: true });
         }
         if (url.pathname === "/__race/release-cas" && request.method === "POST") {
-          cloud.releaseMetadataCas?.();
+          const release = cloud.releaseMetadataCas;
+          cloud.releaseMetadataCas = null;
+          release?.();
           cloud.blockMetadataCas = false;
           log({ kind: "metadata_cas_gate_released" });
           return sendJson(response, 200, { ok: true });
@@ -181,6 +190,11 @@ const fakeCloudPlugin = {
             cloudUpdatedAt: now(),
           };
           cloud.updatedAt = cloud.record.updatedAt;
+          if (cloud.failPostMetadataVersionReadAfterCas) {
+            cloud.failPostMetadataVersionReadAfterCas = false;
+            cloud.failNextVersionRead = "post_metadata_after_cas";
+            log({ kind: "post_metadata_version_read_failure_armed", afterCommittedCas: true, beforeSaveRpc: true });
+          }
           const row = rowFromRecord(cloud.record, cloud.updatedAt);
           log({ kind: "metadata_cas", result: "updated", dayCount: row.content.days.length, dayDataKeys: Object.keys(row.content.daysData), returnedRow: clone(row) });
           if (cloud.blockMetadataCas) {
@@ -189,6 +203,56 @@ const fakeCloudPlugin = {
           }
           log({ kind: "metadata_cas_response_sent", blockSaveRpc: cloud.blockSaveRpc });
           return sendJson(response, 200, { data: row, error: null });
+        }
+        if (url.pathname === "/__race/snapshot" && request.method === "GET") {
+          if (cloud.activeMutations > 0 || cloud.releaseSaveRpc || cloud.releaseMetadataCas || cloud.blockSaveRpc || cloud.blockMetadataCas) {
+            return sendJson(response, 409, { error: "Cannot snapshot Fake Cloud while a mutation or gated request is pending" });
+          }
+          return sendJson(response, 200, {
+            state: {
+              record: clone(cloud.record),
+              initialSnapshot: clone(cloud.initialSnapshot),
+              initialSnapshotUpdatedAt: cloud.initialSnapshotUpdatedAt,
+              version: cloud.version,
+              updatedAt: cloud.updatedAt,
+              leaseOwner: clone(cloud.leaseOwner),
+              staleNextClients: [...cloud.staleNextClients],
+              blockSaveRpc: cloud.blockSaveRpc,
+              failNextSaveRpc: cloud.failNextSaveRpc,
+              failNextMetadataCas: cloud.failNextMetadataCas,
+              blockMetadataCas: cloud.blockMetadataCas,
+              participantMapCallCount: cloud.participantMapCallCount,
+              failParticipantMapOnCall: cloud.failParticipantMapOnCall,
+              failReadbackVersionAfterSaveFailure: cloud.failReadbackVersionAfterSaveFailure,
+              failNextVersionRead: cloud.failNextVersionRead,
+              failPostMetadataVersionReadAfterCas: cloud.failPostMetadataVersionReadAfterCas,
+              logs: clone(cloud.logs),
+            },
+          });
+        }
+        if (url.pathname === "/__race/restore" && request.method === "POST") {
+          const { state } = await readJsonBody(request);
+          if (!state || typeof state !== "object") return sendJson(response, 400, { error: "Missing Fake Cloud snapshot" });
+          cloud.record = clone(state.record);
+          cloud.initialSnapshot = clone(state.initialSnapshot);
+          cloud.initialSnapshotUpdatedAt = state.initialSnapshotUpdatedAt;
+          cloud.version = state.version;
+          cloud.updatedAt = state.updatedAt;
+          cloud.leaseOwner = clone(state.leaseOwner);
+          cloud.staleNextClients = new Set(state.staleNextClients ?? []);
+          cloud.blockSaveRpc = state.blockSaveRpc === true;
+          cloud.releaseSaveRpc = null;
+          cloud.failNextSaveRpc = state.failNextSaveRpc ?? null;
+          cloud.failNextMetadataCas = state.failNextMetadataCas ?? null;
+          cloud.blockMetadataCas = state.blockMetadataCas === true;
+          cloud.releaseMetadataCas = null;
+          cloud.participantMapCallCount = state.participantMapCallCount ?? 0;
+          cloud.failParticipantMapOnCall = state.failParticipantMapOnCall ?? null;
+          cloud.failReadbackVersionAfterSaveFailure = state.failReadbackVersionAfterSaveFailure === true;
+          cloud.failNextVersionRead = state.failNextVersionRead ?? null;
+          cloud.failPostMetadataVersionReadAfterCas = state.failPostMetadataVersionReadAfterCas === true;
+          cloud.logs = clone(state.logs ?? []);
+          return sendJson(response, 200, { ok: true });
         }
         if (url.pathname === "/__race/state" && request.method === "GET") {
           return sendJson(response, 200, {
@@ -354,6 +418,8 @@ const fakeCloudPlugin = {
       } catch (error) {
         log({ kind: "fake_server_error", message: error?.stack || String(error) });
         return sendJson(response, 500, { error: error?.message || String(error) });
+      } finally {
+        if (tracksMutation) cloud.activeMutations = Math.max(0, cloud.activeMutations - 1);
       }
     });
   },
@@ -466,6 +532,34 @@ const reloadHarness = async (client, url) => {
 
 const readLocalHarnessState = async (page) => page ? page.evaluate("({autosyncResult: localStorage.getItem('__autosyncResult'), storedTrips: localStorage.getItem('travel_companion_custom_trips'), pending: localStorage.getItem('travel_companion_itinerary_sync_trip-daysdata-lease-race-fixture')})") : null;
 const readServerState = async (baseUrl) => fetch(`${baseUrl}/__race/state`).then((response) => response.json());
+const readFakeCloudSnapshot = async (baseUrl) => {
+  const response = await fetch(`${baseUrl}/__race/snapshot`);
+  if (!response.ok) throw new Error(`Fake Cloud snapshot failed: HTTP ${response.status}`);
+  return response.json().then((payload) => payload.state);
+};
+const restoreFakeCloudSnapshot = async (baseUrl, state) => {
+  const response = await fetch(`${baseUrl}/__race/restore`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ state }),
+  });
+  if (!response.ok) throw new Error(`Fake Cloud restore failed: HTTP ${response.status}`);
+};
+const readBrowserStorageSnapshot = async (page) => page.evaluate(`({
+  localStorage: Object.fromEntries(Array.from({ length: localStorage.length }, (_, index) => {
+    const key = localStorage.key(index); return [key, localStorage.getItem(key)];
+  })),
+  sessionStorage: Object.fromEntries(Array.from({ length: sessionStorage.length }, (_, index) => {
+    const key = sessionStorage.key(index); return [key, sessionStorage.getItem(key)];
+  })),
+})`);
+const restoreBrowserStorageSnapshot = async (page, snapshot) => page.evaluate(`(() => {
+  const snapshot = ${JSON.stringify(snapshot)};
+  localStorage.clear(); sessionStorage.clear();
+  for (const [key, value] of Object.entries(snapshot.localStorage)) localStorage.setItem(key, value);
+  for (const [key, value] of Object.entries(snapshot.sessionStorage)) sessionStorage.setItem(key, value);
+  return true;
+})()`);
 const assertSuccessfulItinerarySnapshot = ({ cloudState, localSnapshot, label }) => {
   const cloud = cloudState.record;
   const dayCount = cloud.meta.dayCount;
@@ -1167,6 +1261,69 @@ const runMetadataCasFailureRetryScenario = async ({ pageA, baseUrl }) => {
   };
 };
 
+const runPostCasPreSaveFailureRetryScenario = async ({ pageA, baseUrl }) => {
+  const seed = await invoke(pageA, "seed", {
+    scenario: "shrink",
+    options: { failPostMetadataVersionReadAfterCas: true },
+  });
+  assert.equal(seed.seedResponse.received.failPostMetadataVersionReadAfterCas, true);
+  const first = await invoke(pageA, "updateTripToThreeDays");
+  assert.ok(first.error, "the injected post-CAS version-read failure must stop before Save RPC");
+  const failedState = await readServerState(baseUrl);
+  const failedLocal = await invoke(pageA, "readLocal");
+  const failedVersionRead = failedState.logs.find((item) =>
+    item.name === "tc_read_itinerary_version" && item.injectedFailure === "post_metadata_after_cas");
+  assert.ok(failedState.logs.some((item) => item.kind === "metadata_cas" && item.result === "updated"),
+    "Metadata CAS must commit before the injected failure");
+  assert.ok(failedVersionRead, "the injected failure must occur on the version read after Metadata CAS");
+  assert.equal(failedState.record.meta.dayCount, 3,
+    "the committed Metadata CAS must retain the target dayCount");
+  assert.deepEqual(Object.keys(failedState.record.detail.content.daysData).sort(), ["1", "2", "3", "4"],
+    "the pre-Save failure must preserve the not-yet-trimmed Cloud daysData key");
+  assert.equal(failedState.logs.filter((item) => item.name === "tc_save_itinerary_days").length, 0,
+    "Save RPC must not start after the injected post-CAS version-read failure");
+  assert.equal(failedLocal.pending?.status, "pending",
+    "the same target must remain recoverable as Pending after the post-CAS failure");
+  assert.equal(failedState.leaseOwner, null,
+    "the Editor Lease must be released even when the post-CAS version read fails");
+
+  const retry = await invoke(pageA, "updateTripToThreeDays");
+  assert.equal(retry.error, null, "same-target Editor retry must finish the remaining Save RPC");
+  const retryState = await readServerState(baseUrl);
+  const retryLocal = await invoke(pageA, "readLocal");
+  assert.equal(retryState.record.meta.dayCount, 3);
+  assert.deepEqual(Object.keys(retryState.record.detail.content.daysData).sort(), ["1", "2", "3"]);
+  assert.equal(retryState.logs.filter((item) => item.name === "tc_save_itinerary_days").length, 1,
+    "the retry must perform exactly one Save RPC after the pre-Save failure");
+  assert.equal(retryState.version, 2,
+    "the retry must advance the itinerary version exactly once");
+  assert.equal(retryLocal.pending?.status, "synced",
+    "Pending may settle only after the retry completes Cloud save and readback");
+  return {
+    label: "Post-Metadata-CAS failure before Save RPC and same-target Editor retry",
+    evidence: {
+      firstAttempt: {
+        error: first.error,
+        metadataCasCommitted: Boolean(failedVersionRead),
+        failedStep: "post_metadata_version_read",
+        saveRpcCount: failedState.logs.filter((item) => item.name === "tc_save_itinerary_days").length,
+        cloudDayCount: failedState.record.meta.dayCount,
+        cloudDaysDataKeys: Object.keys(failedState.record.detail.content.daysData),
+        pendingStatus: failedLocal.pending?.status,
+        leaseReleased: failedState.leaseOwner === null,
+      },
+      sameTargetRetry: {
+        error: retry.error,
+        saveRpcCount: retryState.logs.filter((item) => item.name === "tc_save_itinerary_days").length,
+        cloudVersion: retryState.version,
+        cloudDayCount: retryState.record.meta.dayCount,
+        cloudDaysDataKeys: Object.keys(retryState.record.detail.content.daysData),
+        pendingStatus: retryLocal.pending?.status,
+      },
+    },
+  };
+};
+
 const runShrinkFailureRecoveryScenario = async ({ pageA, baseUrl }) => {
   const casSeed = await invoke(pageA, "seed", {
     scenario: "shrink",
@@ -1403,6 +1560,42 @@ const main = async () => {
   let scenarioResults = [];
   let failure = null;
   const devtoolsFile = path.join(profileDir, "DevToolsActivePort");
+  let environmentClosed = false;
+  const cleanupEnvironment = async () => {
+    if (environmentClosed) return;
+    pageA?.close();
+    pageB?.close();
+    try { await browserClient?.call("Browser.close"); } catch {}
+    browserClient?.close();
+    if (chrome.exitCode === null && chrome.signalCode === null) {
+      const waitForChromeExit = new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          resolve();
+        };
+        const timeout = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          chrome.off("exit", finish);
+          reject(new Error("Timed out waiting for isolated Chrome to exit before profile cleanup"));
+        }, 10000);
+        chrome.once("exit", finish);
+        if (chrome.exitCode !== null || chrome.signalCode !== null) finish();
+      });
+      chrome.kill();
+      await waitForChromeExit;
+    }
+    await vite.close();
+    await rm(profileDir, { recursive: true, force: true });
+    if (existsSync(profileDir)) throw new Error(`Temporary Chrome profile still exists after cleanup: ${profileDir}`);
+    for (const item of scenarioResults) {
+      if (item.restoration) item.restoration.temporaryChromeProfile = "removed_after_suite";
+    }
+    environmentClosed = true;
+  };
   try {
     await waitFor(async () => existsSync(devtoolsFile), "isolated Chrome DevTools endpoint", 15000);
     let activePortText = "";
@@ -1428,8 +1621,53 @@ const main = async () => {
     const runIsolatedScenario = async (scenario) => {
       await reloadHarness(pageA, scenarioUrl);
       await pageA.evaluate("localStorage.clear(); sessionStorage.clear();");
+      await reloadHarness(pageA, scenarioUrl);
       await invoke(pageA, "waitReady");
-      scenarioResults.push(await scenario({ pageA, baseUrl }));
+      await delay(250);
+      const baselineCloud = await readFakeCloudSnapshot(baseUrl);
+      const baselineBrowser = await readBrowserStorageSnapshot(pageA);
+      let result;
+      let scenarioError = null;
+      try {
+        result = await scenario({ pageA, baseUrl });
+      } catch (error) {
+        scenarioError = error;
+      }
+      let restorationError = null;
+      try {
+        await fetch(`${baseUrl}/__race/release-save`, { method: "POST" });
+        await fetch(`${baseUrl}/__race/release-cas`, { method: "POST" });
+        await waitFor(async () => {
+          try { return await readFakeCloudSnapshot(baseUrl); }
+          catch { return null; }
+        }, "all Fake Cloud mutations to settle before restoring scenario baseline", 8000);
+        await restoreFakeCloudSnapshot(baseUrl, baselineCloud);
+        await restoreBrowserStorageSnapshot(pageA, baselineBrowser);
+        await reloadHarness(pageA, scenarioUrl);
+        await restoreFakeCloudSnapshot(baseUrl, baselineCloud);
+        const restoredCloud = await readFakeCloudSnapshot(baseUrl);
+        const restoredBrowser = await readBrowserStorageSnapshot(pageA);
+        assert.deepEqual(restoredCloud, baselineCloud,
+          "Fake Cloud record, version, lease, injected-fault flags and logs must return to the exact pre-scenario snapshot");
+        assert.deepEqual(restoredBrowser, baselineBrowser,
+          "browser localStorage and sessionStorage must return to the exact pre-scenario snapshot");
+        if (result) {
+          result.restoration = {
+            fakeCloud: "restored_exactly",
+            browserStorage: "restored_exactly",
+            baselineTripPresent: Boolean(baselineCloud.record),
+            temporaryChromeProfile: "isolated_until_suite_cleanup",
+          };
+        }
+      } catch (error) {
+        restorationError = error;
+      }
+      if (scenarioError && restorationError) {
+        throw new AggregateError([scenarioError, restorationError], "Scenario failed and its pre-scenario state could not be fully restored");
+      }
+      if (restorationError) throw restorationError;
+      if (scenarioError) throw scenarioError;
+      scenarioResults.push(result);
     };
     await runIsolatedScenario(runDayCountScenario);
     await runIsolatedScenario(runEditorAutosyncCoordinatorScenario);
@@ -1438,10 +1676,12 @@ const main = async () => {
     await runIsolatedScenario(runRemoteCloudConflictAndCrossSessionRecoveryScenario);
     await runIsolatedScenario(runMetadataCasFailureRetryScenario);
     await runIsolatedScenario(runSaveRpcReadbackScenario);
+    await runIsolatedScenario(runPostCasPreSaveFailureRetryScenario);
     await runIsolatedScenario(runShrinkFailureRecoveryScenario);
     await runIsolatedScenario(runM01RouteRebaseScenario);
     await runIsolatedScenario(runParticipantHydrationFallbackScenario);
 
+    await cleanupEnvironment();
     await mkdir(outputDir, { recursive: true });
     const report = {
       status: "PASS",
@@ -1494,6 +1734,14 @@ const main = async () => {
             "",
           ];
         }
+        if (item.label === "Post-Metadata-CAS failure before Save RPC and same-target Editor retry") {
+          return [
+            `## ${item.label}`,
+            `- First attempt: failed step=${evidence.firstAttempt.failedStep}; CAS committed=${evidence.firstAttempt.metadataCasCommitted}; Save RPC count=${evidence.firstAttempt.saveRpcCount}; dayCount=${evidence.firstAttempt.cloudDayCount}; daysData keys=${evidence.firstAttempt.cloudDaysDataKeys.join(",")}; Pending=${evidence.firstAttempt.pendingStatus}; Lease released=${evidence.firstAttempt.leaseReleased}`,
+            `- Same-target retry: error=${Boolean(evidence.sameTargetRetry.error)}; Save RPC count=${evidence.sameTargetRetry.saveRpcCount}; version=${evidence.sameTargetRetry.cloudVersion}; dayCount=${evidence.sameTargetRetry.cloudDayCount}; daysData keys=${evidence.sameTargetRetry.cloudDaysDataKeys.join(",")}; Pending=${evidence.sameTargetRetry.pendingStatus}`,
+            "",
+          ];
+        }
         if (item.label === "Shrink day-count CAS and Save RPC failures") {
           return [
             `## ${item.label}`,
@@ -1524,11 +1772,11 @@ const main = async () => {
         }
         return [
           `## ${item.label}`,
-          `- Metadata CAS count=${evidence.metadataCasCount}; Save RPC count=${evidence.saveRpcCount}; fallback recorded=${evidence.fallbackRecorded}`,
-          `- Participant mapping=${JSON.stringify(evidence.participantMapping)}`,
+          `- Evidence=${JSON.stringify(evidence)}`,
           "",
         ];
       }),
+      "Per-scenario cleanup: Fake Cloud and browser localStorage/sessionStorage were restored to exact pre-scenario snapshots and verified; temporary Chrome profile removed after the suite.",
       "Full request/response logs and snapshots are in results.json.",
     ].join("\n");
     await writeFile(path.join(outputDir, "summary.md"), summary, "utf8");
@@ -1553,13 +1801,7 @@ const main = async () => {
     }
     throw error;
   } finally {
-    pageA?.close();
-    pageB?.close();
-    try { await browserClient?.call("Browser.close"); } catch {}
-    browserClient?.close();
-    try { chrome.kill(); } catch {}
-    try { await vite.close(); } catch {}
-    try { await rm(profileDir, { recursive: true, force: true }); } catch {}
+    if (!environmentClosed) await cleanupEnvironment();
     if (failure) console.error(failure.stack || failure);
   }
 };

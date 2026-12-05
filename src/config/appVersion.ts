@@ -1,20 +1,19 @@
 /** App 發布版本設定；須與 public/app-version.json 保持一致。 */
-export const APP_VERSION = "3.11.20";
+export const APP_VERSION = "3.11.21";
 
 /**
  * 最近一次已發布版本；此版本必須存在於 versionHistory.ts。
  * production build 會驗證這個規則，避免升版後遺漏版本歷史。
  */
-export const PREVIOUS_RELEASE_VERSION = "3.11.19";
+export const PREVIOUS_RELEASE_VERSION = "3.11.20";
 
-export const RELEASE_DATE = "2026-12-04";
+export const RELEASE_DATE = "2026-12-05";
 
 export const RELEASE_NOTES = [
   "此為 DEBUG／PATCH 版本，採一般更新（不強制更新）。",
-  "修正增加旅程天數後首次保存的協調競態，補強跨 Session Pending／Lease 保護，並保留合併後仍有效的路段估算資料。",
-  "修正 Weather interval 座標精度邊界判斷，避免浮點數微小差異造成錯誤的目標判定。",
-  "Weather 新卡片即時顯示調查與最小補證已完成；未重現的歷史症狀保留為非阻塞未知。",
-  "Trip Editor 的正式登入 Session／Supabase 讀回及跨裝置實機驗收、Map estimate 專屬雲端讀回證據仍依各自調查文件追蹤；本次發布不宣稱相關根因調查全部結案。",
+  "修正大眾運輸路線估算將行程所在地時間誤當 UTC 的問題，依路線起點 IANA 時區轉換出發時間與日間 fallback。",
+  "修正 Google Routes API 省略空 routes 欄位時被誤判為 malformed 的問題，正確區分無可用路線與格式錯誤回應。",
+  "Transit 路線快取未命中時，使用 Places 座標與 Google Time Zone API 確認路線所在地時區；正式 API 每日配額上限為 100 次。",
 ];
 
 /** 目前版本發布時保存的更新政策；不隨執行中客戶端是否已達最低版本而改變。 */

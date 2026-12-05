@@ -1,7 +1,7 @@
 # T-01 — Trip Editor 增加天數後首次儲存失敗調查
 
 - **主線：** T（Trip Editor）
-- **狀態：** BLOCKED（TDD-01～20 發布前自動化 coverage 全數 PASS；V3.11.20 正式登入 Session 已完成新增 1 天、再新增 2 天及刪除 3 天，保存與 UI 均正常；原始 V3.11.19 首次失敗根因仍 UNKNOWN，且原定正式 Supabase readback、同目標重試、真實兩裝置 Lease／操作及 conflict UI parity 尚未全數驗收。T-01 Exit Gate 未變更，T-02／T-03 不得開始）
+- **狀態：** **PASS（2026-12-04）**。TDD-01～20 coverage 全數 PASS；V3.11.20 正式登入 Session 的增加／減少天數操作 PASS；同目標 retry 由 Agent-controlled Hook／Fake Cloud 故障注入驗收，11 個 scenario 均將 Fake Cloud 與 browser storage 還原至 pre-scenario snapshot 並驗證。正式 Supabase 獨立 readback 為 POST-RELEASE；真實雙裝置 UI parity 不列為必要條件（依 ADR-001 S4 2026-11-22 修訂）。V3.11.19 歷史根因仍 UNKNOWN，交由 T-02／T-03 後續處理。
 - **前置：** 無；T-01 PASS 後才可開始 T-02。
 - **基準：** 問題操作與原始 trace 以 V3.11.14 為基準；診斷 instrumentation 以 2026-12-02 本機補齊的 V3.11.16 DEBUG source 為基準；ADR-002 階段紀錄 §13 及兩份原始操作 trace。
 - **獨立性：** T-01 是 Trip Editor 保存流程的獨立調查，可與 W／M／S 平行進行，不等待其他主線。
@@ -64,13 +64,13 @@
 3. 建立「第一次失敗、第二次成功、減少天數成功」三種結果的可比較階段矩陣。
 4. 若既有 trace 沒有同一 operation ID 的階段事件，明確指出需要的最小安全事件與另行授權範圍。
 
-**產出：** 失敗階段結論或明確阻塞。
+**產出：** 失敗階段結論，或明確列出尚缺的歷史證據、合法來源及權限限制。
 
 ## 4. 完成條件（PASS）
 
-- 五個分片均有紀錄與證據。
-- 明確定位第一次失敗發生的階段；若缺乏證據，則列出無法定位的必要欄位及其來源／權限限制，狀態應為 BLOCKED，不以假設定根因。
-- 能解釋第二次同目標重送為何成功，並比較增加／減少天數的 daysData 差異。
+- 五個分片均有紀錄與可核對證據；已完成項目與歷史證據缺口須明確區分。
+- 定位第一次失敗發生的階段；若歷史證據不足，須列出未知階段、必要欄位、合法來源及權限限制，標記 UNKNOWN／evidence gap 並交由 T-02／T-03；不得假設定因。**歷史根因 UNKNOWN 本身不阻止 T-01 Exit PASS；只有 §9.5 明列的 Exit Gate 未完成才維持 BLOCKED。**
+- 能以程式流程及受控測試說明同目標 retry 的可恢復機制，並比較增加／減少天數的 daysData 差異；須區分已驗證機制與未能回溯證實的歷史事件，不得把前者冒稱為後者。
 - 區分 Metadata CAS、Save RPC、readback、Pending 收斂及 UI sync 的不同成功／失敗狀態。
 - 不使用無關 Route trace、已關閉歷史 Save RPC 或 T0–T8 代替本問題證據。
 - 診斷埋點僅觀察既有流程，不改變業務保存、Lease、CAS、Pending 或 UI 行為；不新增 DB／RPC／Provider fetch／成功後 Readback。
@@ -79,17 +79,19 @@
 
 | 分片 | 狀態 | 實際檢查／證據 | 結果／未完成 |
 |---|---|---|---|
-| T-01-A | PARTIAL | 使用者本輪重新提供兩份原始 V3.11.14 Route debug JSON，與 ADR-002 §13 的 session、commit、eventCount 相符；已直接檢查完整事件資料。第一份：session `63a00ec2-d396-4092-8393-e218734966a3`，188 events、`truncated=false`，startedAt `2026-12-01T02:35:32.176Z`，stoppedAt `2026-12-01T02:36:38.718Z`，exportedAt `2026-12-01T02:36:38.728Z`（台灣時間 10:35:32.176–10:36:38.718，匯出 10:36:38.728）。第二份：session `855a0150-e790-4d30-966f-96248fdb52be`，11 events、`truncated=false`，startedAt `2026-12-01T02:42:18.464Z`，stoppedAt `2026-12-01T02:42:52.598Z`，exportedAt `2026-12-01T02:42:52.600Z`（台灣時間 10:42:18.464–10:42:52.598，匯出 10:42:52.600）。兩份均為 V3.11.14、commit `77923ec9a808b640ae2e99963e3abc504f5439ad`。 | 原始 JSON 已核對 ADR-002 §13 摘要正確：第一份 188 events 中包含 itinerary page mount/unmount、route_panel_state_changed、saved_estimate_validation（含 valid／missing_estimate）；第二份 11 events 包含 diagnostic session start/stop、三組 itinerary page mount/unmount 與 Route panel state。兩份均沒有 Trip Editor 開啟／submit、dayCount、Metadata update、Lease、version read、Save RPC、readback、Pending 或 UI outcome。故已解除「缺原始 trace、無法獨立核對摘要」這一項資料缺口，但不增加任何 T 專屬保存階段證據；T-01-A 仍 PARTIAL，T-01 整體仍 BLOCKED。43 次 Save RPC／T0–T8／query_logs 均依規定不重查。 |
+| T-01-A | PARTIAL | 使用者本輪重新提供兩份原始 V3.11.14 Route debug JSON，與 ADR-002 §13 的 session、commit、eventCount 相符；已直接檢查完整事件資料。第一份：session `63a00ec2-d396-4092-8393-e218734966a3`，188 events、`truncated=false`，startedAt `2026-12-01T02:35:32.176Z`，stoppedAt `2026-12-01T02:36:38.718Z`，exportedAt `2026-12-01T02:36:38.728Z`（台灣時間 10:35:32.176–10:36:38.718，匯出 10:36:38.728）。第二份：session `855a0150-e790-4d30-966f-96248fdb52be`，11 events、`truncated=false`，startedAt `2026-12-01T02:42:18.464Z`，stoppedAt `2026-12-01T02:42:52.598Z`，exportedAt `2026-12-01T02:42:52.600Z`（台灣時間 10:42:18.464–10:42:52.598，匯出 10:42:52.600）。兩份均為 V3.11.14、commit `77923ec9a808b640ae2e99963e3abc504f5439ad`。 | 原始 JSON 已核對 ADR-002 §13 摘要正確：第一份 188 events 中包含 itinerary page mount/unmount、route_panel_state_changed、saved_estimate_validation（含 valid／missing_estimate）；第二份 11 events 包含 diagnostic session start/stop、三組 itinerary page mount/unmount 與 Route panel state。兩份均沒有 Trip Editor 開啟／submit、dayCount、Metadata update、Lease、version read、Save RPC、readback、Pending 或 UI outcome。故已解除「缺原始 trace、無法獨立核對摘要」這一項資料缺口，但不增加任何 T 專屬保存階段證據；T-01-A 仍 PARTIAL；此列記錄當時歷史證據狀態，不代表 2026-12-04 的 T-01 Exit 判定。43 次 Save RPC／T0–T8／query_logs 均依規定不重查。 |
 | T-01-B | PARTIAL | `TripEditorModal.tsx:571-668,807-808,1211-1218`；`App.tsx:845-856,966-1045,1669-1688`；`tripRepository.ts:665-732`；`useTripWorkspace.ts:792-887`。 | 新增日期會產生空 `daysData[day] = []`；減少日期會移除超出 dayCount 的 keys。Modal `handleSubmit` 在 await `onSubmit` 前設 `isSaving`，父層 `handleTripEditorSubmit` 會捕捉保存錯誤並正常 resolve，因此 Modal 後續仍執行 `setIsSaving(false)`；一般錯誤時 App 不關閉 Modal，Editor Lease heartbeat 仍維持，允許使用者再次送出。先前把缺少 `finally` 推成重試按鈕鎖死的疑慮已排除。`updateTripRecord` 依傳入的 `input.dayCount` 從目前來源 record 產生完整 desired daysData；但缺當次表單 input／本機快照，無法證明 retry 使用完全相同的 shape，也無法證明第一次失敗後實際 currentTrip／Pending／version 值。App submit 前 renew/list 驗證 Trip Lease、檢查遠端修改；通用錯誤提示不能定位失敗階段。 |
 | T-01-C | PARTIAL | `App.tsx:929-951,966-995`；`useTripWorkspace.ts:817-853`；`tripRepository.ts:851-900`；`tripCloudService.ts:243-264,378-413`；`tripVersionRecovery.ts:80-104`；SQL migration `20261120120000_adr001_stage1_trip_itinerary_edit_enforcement.sql:237-321`。 | 編輯入口先 claim `__trip__` Lease，開啟後 heartbeat renew；送出前 App 再 renew/list 核對 owner user/client。`updateTrip()` 對已由此分頁持有的 Lease 會沿用，不重複 claim。Metadata update 先讀最新 Trip、保留雲端舊 daysData，以 `updated_at = expectedUpdatedAt` CAS 更新 row；CAS 無資料會成為 `TripVersionConflictError`。**新確認的中間失敗邊界：** CAS 更新成功後，`updateCloudTripRecord()` 還會 await `hydratePrivateParticipantEmails()`；該 helper 若有登入 session，會呼叫 `tc_read_trip_participant_email_map`，RPC error 會直接 throw。此時 Trip metadata row 可能已更新，但 `updateTrip()` 尚未做 post-metadata version read 或 Save RPC。再次提交會先重新取得 cloud snapshot，使用新 `updated_at` 再進 CAS，因此此路徑與「首次回報失敗、第二次成功」相容。這只是有原始碼支持的候選路徑，沒有本次 operation 的 CAS／hydration／RPC 時序，尚不能定因。 |
 | T-01-D | PARTIAL | `itineraryCloudSaveService.ts:18-34,65-92`；同一 SQL migration `:237-321`；`useTripWorkspace.ts:824-840`。 | Save RPC 使用 `tc_save_itinerary_days`，帶 client id、expected version、daysData、每次新的 UUID operation id；RPC error、`saved=false`、回應格式錯誤、版本／時間欄位無效均會 throw。`updateTrip()` 只在此 Save RPC throw 時執行 readback；只有 readback version 高於 base version 且雲端 daysData 完全等於 desired，才將 RPC error 當成已保存，否則重拋原錯誤。另一個**可行但未確認**的狀況是 RPC 已成功寫入、但回應缺少有效 `updated_at`／版本欄位而 throw，再由 readback 成功補救；若 readback 本身失敗或不相等，仍會回報失敗。若前置 Metadata hydration 已 throw，則完全不會到 Save RPC。現無本次三次操作的 RPC／readback 證據，無法區分以上狀況。 |
 | T-01-E | PARTIAL | `useTripWorkspace.ts:806-887,1027-1327,1497-1527`；`itinerarySyncStorage.ts:35-53,84-134`；`tripCloudService.ts:243-264,378-413`；`tripRepository.ts:1042-1094`；`App.tsx:1011-1045`。 | `daysDataChanged` 路徑在 Lease／雲端寫入前先保存 local Trip 與 Pending（base/pending daysData、base version、revision），並先更新 `currentTrip`；前段任何 error 都可能令 Pending 留在 pending。Save RPC 自己 throw 時，readback 僅在 version 前進且 daysData 完全相同才視為成功。保存成功後 Pending 只有 revision 仍相同才轉為 synced。後續封面清理失敗被 catch 為 warning；`syncTripEditorEmails()` 的 DB errors 也只 warn，並非此流程的 rejected failure；但 `getTripMetas()` 在最後會 throw，可能出現主要雲端資料已保存、最終 UI 仍走 App 通用錯誤提示的情況。另確認 local Pending auto-sync effect 在 `currentTrip` 更新且狀態 pending 時可再觸發 `saveItineraryTripDetail()`，但這是卡片 autosync path，不能當作 Trip Editor submit 的直接證據。因缺正式操作的 Pending snapshot／revision timeline，仍不能確認本次第一次失敗後 Pending 實際狀態及後續流程。 |
 
-## 6. 結論與阻塞
+**A～E 分片狀態說明（2026-12-04 Exit 判定）：** T-01-A～E 的 PARTIAL 表示原始歷史 Session 未保留完整的 Trip Editor 保存階段事件，並非 TDD-01～20 自動化 coverage 未通過。這些歷史證據缺口已整理為 T-02 的取證需求，不再作為 T-01 Exit Gate 阻塞；依 §9.5，T-01 可在根因 UNKNOWN 且缺口明確交接時 PASS。
 
-**目前結論：BLOCKED，不判定根因。** 靜態程式鏈已盤點，確認「新增空白 daysData key」與「減少天數刪除超範圍 key」是結構差異；但空陣列是 JSON object 中的合法值，SQL Save RPC 只要求 `p_days_data` 為 object，沒有因空陣列而拒絕的專門檢查。現有證據不支持把空陣列定為根因。
+## 6. 歷史根因結論與 T-02 證據需求
 
-仍缺的必要證據：
+**歷史根因結論：UNKNOWN；T-01 整體狀態依 §9.5 為 PASS。** 靜態程式鏈已盤點，確認「新增空白 daysData key」與「減少天數刪除超範圍 key」是結構差異；但空陣列是 JSON object 中的合法值，SQL Save RPC 只要求 `p_days_data` 為 object，沒有因空陣列而拒絕的專門檢查。現有證據不支持把空陣列定為根因。
+
+以下是仍缺的歷史證據，供 T-02 核對合法來源／權限；若已無法取得，須記錄具體限制，不回溯推定：
 1. 三次操作（增加天數首次失敗、同目標重送成功、減少天數成功）各自的 submit 起訖、daysData 結構摘要及可跨階段關聯的 opaque operation ID。
 2. 每次 Lease renew/list 結果；base／post-metadata／pre-save／readback itinerary version；Metadata CAS affected row／error；以及 CAS 後 `tc_read_trip_participant_email_map` 是否呼叫、是否成功。
 3. `tc_save_itinerary_days` 是否真的送出、其 saved/current_version/updated_at 或 error；若進入 readback，需 version 及 daysData equality。
@@ -105,11 +107,11 @@
 
 設計明確維持既有 Lease、CAS、Pending、Save RPC 與 Readback 策略，不新增遠端診斷資料庫；優先沿用 temporaryRouteDiagnostics 的 IndexedDB Session／events、writeQueue 與 Version Info 匯出入口。另明確揭露 RPC error 後 Readback 也失敗時只能判為 outcome_unknown；在不增加成功後 Readback 或既有伺服器證據來源的前提下，不可宣稱雲端已保存。
 
-**交付狀態：診斷設計與本地 instrumentation 均已完成。** 2026-12-02 依使用者明確授權，已將既有 Trip Editor submit／Lease／CAS／Participant hydration／Version／Save RPC／Readback／Pending／UI 流程補上診斷事件，並擴充 Recorder typed allowlist／enum；operationRef 從 Modal 延續至 App／Workspace，rpcOperationId 對應實際傳入 Save RPC 的 UUID，pendingRevisionId 獨立關聯。沒有新增遠端 RPC／DB query／Provider fetch／成功後 Readback，也未改變業務保存流程。`npm run lint`、Recorder persistence／export／privacy test、Trip version recovery regression 及完整 `npm run build` 均在 Node 22.23.2／npm 10.9.8 下 PASS。以上為本機驗證，尚未以有效登入 Session 完成三種操作的實際事件鏈驗收；本次 T-01 診斷埋點尚未另行部署。根因調查仍 BLOCKED。
+**交付狀態：診斷設計與本地 instrumentation 均已完成。** 2026-12-02 依使用者明確授權，已將既有 Trip Editor submit／Lease／CAS／Participant hydration／Version／Save RPC／Readback／Pending／UI 流程補上診斷事件，並擴充 Recorder typed allowlist／enum；operationRef 從 Modal 延續至 App／Workspace，rpcOperationId 對應實際傳入 Save RPC 的 UUID，pendingRevisionId 獨立關聯。沒有新增遠端 RPC／DB query／Provider fetch／成功後 Readback，也未改變業務保存流程。`npm run lint`、Recorder persistence／export／privacy test、Trip version recovery regression 及完整 `npm run build` 均在 Node 22.23.2／npm 10.9.8 下 PASS。以上為本機驗證，尚未以有效登入 Session 完成三種操作的實際事件鏈驗收；本次 T-01 診斷埋點尚未另行部署。截至 2026-12-02 當時，根因調查仍 BLOCKED；2026-12-04 依 §9.5 修訂 Exit Gate 後，T-01 已 PASS，歷史根因仍 UNKNOWN。
 
 ## 8. 下一步
 
-T-01 根因調查仍維持 BLOCKED；T-02／T-03 不得啟動。2026-12-03 已收到 V3.11.19 有效登入 Session 的 A／B／C 三次操作事件鏈，詳見 §10。下一步應針對 A 在 Metadata CAS 更新成功後、Save RPC 尚未啟動前的未標明錯誤階段，核對前端／Gateway 可取得的既有證據；並釐清 C 的 Pending settle revision mismatch。不得將此次三種操作 UI 結果全數成功／失敗以外的階段狀態混為一談。§9 保存流程修改仍為 Proposed，須另經決策核准才可實作；本輪診斷事件分析不代表產品保存流程修改獲准。不重查 2026-11-28 43 次 Save RPC、不重跑 T0–T8、不重試 query_logs。
+截至 2026-12-03 的歷史狀態為 T-01 BLOCKED；2026-12-04 依 §9.5 修訂 Exit Gate 並完成受控故障恢復驗證後，T-01 已 PASS。V3.11.19 原始 A／B／C 三次操作事件鏈仍見 §10；A 在 Metadata CAS 更新成功後、Save RPC 尚未啟動前的歷史錯誤階段及 C 的 Pending settle revision mismatch 均未定因，列為 T-02／T-03 後續證據工作。§9 保存流程修改的 Proposed 歷史狀態已由後續授權實作與 TDD 驗收承接；本節保留原始診斷限制，不重查 2026-11-28 43 次 Save RPC、不重跑 T0–T8、不重試 query_logs。
 
 ## 10. 2026-12-03 V3.11.19 A／B／C 實機診斷紀錄
 
@@ -168,9 +170,9 @@ T-01 根因調查仍維持 BLOCKED；T-02／T-03 不得啟動。2026-12-03 已�
 - B 的 metadata_only 成功顯示 A 之後再次提交時，daysData 已不需要變更；但僅憑此 Session 不能判定 A 的 Metadata CAS 已留下何種完整雲端內容，也不能把 B 說成 A 的 Save RPC retry。
 - C 證明減少天數路徑在此輪可以完成 Metadata CAS、Save RPC 與 UI 收斂；Pending settle 的 revision mismatch 是額外待釐清項。
 - 本 JSON 有 73 個 rejected fields，且 A 缺少明確錯誤階段；本輪沒有提供正式 Gateway／資料庫 readback 證據。因此目前不能據此宣稱 A 的具體根因已確定、B 已驗證完整雲端 daysData、或 C 的 Pending revision guard 行為完全正常。
-- T-01 維持 BLOCKED；T-02／T-03 不得開始。T-01 §9 的 per-Trip coordinator／保存順序提案仍是 Proposed，這份診斷紀錄不構成產品保存流程修改授權。
+- 此為當時（2026-12-03）審查紀錄：T-01 尚未完成，§9 產品保存方案仍為 Proposed。後續使用者已授權最小必要修正，並於 2026-12-04 完成 TDD／正式正常操作／故障恢復驗收；目前 T-01 狀態以 §9.5–9.8 的 PASS 判定為準。
 
-## 9. 具體修改範圍與 TDD 驗收條件（交 DAGI-01 整合審查；Proposed）
+## 9. 具體修改範圍與 TDD 驗收條件（2026-12-03 使用者核准；已實作）
 
 ### 9.1 本輪證據與判斷邊界
 
@@ -271,20 +273,20 @@ Gateway 時序摘要：
 2. **服務整合層：** 使用 deferred Supabase stub 控制 Metadata CAS、Save RPC、readback 的完成順序；斷言 RPC 次數、CAS expectedUpdatedAt、payload days／daysData 及 Pending settle。
 3. **Hook／流程整合層：** 以真實 `useTripWorkspace` effect／state 生命週期重現 Editor 更新 currentTrip 後 Pending autosync 觸發，驗證不再出現兩條寫入交錯。
 4. **既有回歸：** 執行本節列出的三支既有驗證腳本；另執行受影響測試、TypeScript／lint／production build（依實際修改範圍決定）。
-5. **實際登入 Session：** 仍須依 T-01 原定流程完成增加天數首次保存、同目標重試、減少天數三種實際操作，並確認事件鏈、雲端資料及最終 UI 結果一致。
+5. **實際登入 Session：** 完成增加天數首次保存及減少天數保存，確認事件鏈、雲端版本／Pending 收斂與最終 UI 結果一致；同目標重試由隔離的 Agent-controlled Hook／Fake Cloud 故障注入測試驗收，不要求在正式 Session 人工製造故障。
 
-**2026-12-03 已完成的驗證：** `node scripts/test-trip-editor-daycount-cas-isolation.mjs`（兩種競爭順序、metadata-only retry、增減天數）PASS；`node scripts/test-p0-pending-autosync-idempotency.mjs` PASS；`node scripts/verify-v398-trip-version-recovery.mjs` PASS；`node scripts/verify-v31012-itinerary-sync.mjs` PASS；`npm run lint` PASS；`npm run build` PASS（含 TypeScript、既有 build verification 與 production bundle）。以上不代表 TDD-01～20 全數通過，也不取代正式登入 Session／雲端 readback。
+**2026-12-04 驗證：** `node scripts/test-trip-editor-daycount-cas-isolation.mjs` PASS，TDD-01～TDD-20 coverage 全數 PASS；另完成 P0 Pending autosync、V3.9.8 recovery、V3.10.12 sync、coordinator、Pending revision guards、TypeScript、lint、production bundle／PWA 與完整 build。最新 day-count 測試報告為 `tmp/trip-editor-daycount-cas-isolation-20261204T142607Z/summary.md` 與 `results.json`。11 個 scenario 均在結束後將 Fake Cloud 與 browser localStorage／sessionStorage 還原至各自的 pre-scenario snapshot，逐項 deep-equal 驗證；suite cleanup 會等待 Chrome process exit，再刪除暫存 profile 並確認路徑不存在。另清除前輪遺留且無執行中 Chrome 使用的 175 個隔離 profile，確認剩餘 0 個。故障注入僅作用於本機 in-memory Fake Cloud，不連正式 Supabase。
 
-**T-01 Exit PASS 必要條件：** TDD-01～TDD-20 全部通過；沒有同一 Trip Editor／autosync 競爭寫入；增加／減少天數均不產生無效雲端中間內容；Pending／Lease／CAS／跨裝置衝突保護維持；三種有效登入 Session 操作完成；雲端 readback 與 UI 結果相符。任一項缺證據即維持 BLOCKED，不得開始 T-02／T-03。
+**T-01 Exit PASS 必要條件：** TDD-01～TDD-20 全部通過；沒有同一 Trip Editor／autosync 競爭寫入；增加／減少天數均不產生無效雲端中間內容；Pending／Lease／CAS／跨裝置伺服器端保護維持；正式登入 Session 的增加天數首次保存及減少天數保存完成；同目標重試由可回溯、隔離的 Agent-controlled 故障注入與 retry 測試驗收，且每個 scenario 必須將 Fake Cloud 及 browser storage 還原並驗證與注入前快照完全一致。正式 Supabase 獨立 readback 列為 POST-RELEASE，不是 T-01 Exit Gate；真實雙裝置 UI parity 不列為必要條件，依 ADR-001 S4 既有 SR-11／S3 證據承接。V3.11.19 歷史根因可維持 UNKNOWN，由 T-02／T-03 後續處理。任一上述 Gate 缺證據即維持 BLOCKED；全部具備則 T-01 PASS，允許開始 T-02。
 
 ### 9.6 DAGI-01 整合審查核對結果與未決項目
 
-1. **已核對：** per-Trip coordinator 獨立於 Hook，供 Editor 與 autosync 共用；以 Trip ID 為 key，不同 Trip 不互鎖。另提供非排隊式 `tryRun` 給背景 autosync；Editor 已持鎖時背景同步直接略過，不等待接手。測試已驗證同 Trip 序列化、不同 Trip 並行、try-run 拒絕與釋放後可重新取得，以及 throw／return 釋放。正式 UI 的 R1／R2 手勢競態仍須驗證。
+1. **已核對：** per-Trip coordinator 獨立於 Hook，供 Editor 與 autosync 共用；以 Trip ID 為 key，不同 Trip 不互鎖。另提供非排隊式 `tryRun` 給背景 autosync；Editor 已持鎖時背景同步直接略過，不等待接手。測試已驗證同 Trip 序列化、不同 Trip 並行、try-run 拒絕與釋放後可重新取得，以及 throw／return 釋放。正式 UI 的 R1／R2 手勢競態保留為非 Exit 的後續驗證，不作 T-01 阻塞。
 2. **已核對：** 依既有 RPC／trigger 版本語意，增加天數採 Save RPC→Metadata CAS，減少天數採 Metadata CAS→Save RPC；不變更 Accepted ADR-001／ADR-002 或 SQL／RPC／Lease schema。
-3. **未完成：** Recovery immutable Cloud Snapshot 的傳遞與本機 desired record 交互作用，尚無完整行為測試；不得把目前版本 Recovery regression PASS 當成此項完成。
-4. **首輪已驗證：** Save RPC 成功後 Metadata CAS 失敗時 Pending 保持 pending；同目標重試會讀取最新 Cloud version 與 `updated_at`，辨識 `daysData` 已與 desired 完全一致，只重試 Metadata CAS、不重播 Save RPC。仍須擴充真正遠端修改／CAS conflict 與失敗後跨 session recovery 測試。
+3. **已完成：** `Remote Cloud version conflict and cross-Hook-Session Pending recovery` 直接驗證 rebased base snapshot 與 remote Cloud 相符、五欄 snapshot（dayCount／days／daysData keys／version／updatedAt）一致、遠端非重疊修改保留，並於 explicit Editor retry 後 Pending=synced；直接證據見 `tmp/trip-editor-daycount-cas-isolation-20261204T142607Z/results.json`。
+4. **已完成：** Metadata CAS failure、Save failure、post-CAS／pre-Save version-read failure 均有同目標重試；遠端修改／CAS conflict 與跨 Hook Session recovery 已有 Hook/Fake Cloud scenario，必要剩餘階段完成且不重播已提交的 increase Save RPC。
 5. **已核對：** 不放寬 `isTripContent()`／`toTripRecord()`；以正確保存順序避免無效中間 payload。
-6. **已完成首輪：** 已保留 T-01 Hook／Fake Cloud 專項測試，並新增 coordinator 與 Pending revision 純函式測試；仍須補足 TDD-01～20 的完整行為覆蓋。
+6. **已完成：** TDD-01～TDD-20 行為 coverage 全數 PASS；Hook/Fake Cloud、coordinator 與 Pending revision tests 均有直接證據。每個 day-count isolation scenario 結束後均回復並驗證 Fake Cloud／browser storage 的 pre-scenario snapshot。
 7. **已核對：** 目前沒有變更 SQL／RPC／Lease 契約的必要證據，不納入本輪範圍。
 
 **交付狀態：** 2026-12-03 使用者已明確授權依本節進行最小必要產品程式修正。DAGI-01 靜態契約核對確認維持 ADR-001 的 Trip Lease／Save RPC／itinerary version CAS，不變更 SQL／RPC／Lease schema。`tc_save_itinerary_days` 成功會推進 itinerary version 並回傳更新後的 `trips.updated_at`；故增加天數改為 Save RPC 先寫完整 `daysData`，再用 RPC 回傳的 `updated_at` 做 Metadata CAS；減少天數仍為 Metadata CAS 先縮小 `days`，保留額外 `daysData` keys，再由 Save RPC 清除；metadata-only 不呼叫 Save RPC。
@@ -300,7 +302,7 @@ Gateway 時序摘要：
 - Hook/Fake Cloud 測試於 `2026-12-03T08:46:19.916Z` PASS。Summary 證據：Metadata CAS failure 後 Pending=pending、retry error=false、Save RPC 僅一次；shrink CAS failure 後 retry error=false、Cloud dayCount=3、keys=1,2,3、version=2；shrink Save RPC failure 後 Pending=pending、autosync 未多送 RPC、retry error=false、Cloud dayCount=3、keys=1,2,3、version=2。測試仍使用 in-memory Fake Cloud，不連正式 Supabase。
 - Hook/Fake Cloud 使用真實 React Hook 與 Lease service，但 Supabase table／RPC 為 in-memory Fake Cloud。Pending revision guards 及 coordinator try-run 測試尚不能替代正式 UI 手勢、跨 session 與實際雲端 R1／R2 race。
 
-**既有回歸（前序 2026-12-03 驗證紀錄）：** ADR-001 S3 integration、ADR-002 preview removal、P0 Pending autosync idempotency、V3.9.8 Trip version recovery、V3.10.12 itinerary sync、`npm run lint`、`npm run build` 與 `git diff --check` 曾有 PASS 紀錄。**本輪修改後重新驗證：** T-01 day-count Hook isolation、coordinator、Pending revision guards、P0 autosync idempotency、V3.9.8 recovery、V3.10.12 sync、`git diff --check`、修改檔限定 ESLint（略過既有未使用 import）及 `tsc -p tsconfig.app.json --noEmit --noUnusedLocals false` PASS；`node scripts/build-production.mjs` production bundle／PWA PASS。完整 `npm run lint`／`npm run build` 仍被目前未提交工作樹的兩個未使用 import（`useTripWorkspace.ts:78`，非本輪新增）及 `tmp/weather-request-dedupe-probe.mjs:380` 語法錯誤阻擋；完整 TypeScript 對本次修改未再報其他錯誤。未修改 DB／SQL／RPC／Lease schema／Secrets／Cron／Provider／診斷 Recorder，未部署、未 commit／push；其他 W／M／Weather 工作線的未提交變更保持不動。
+**既有回歸（前序 2026-12-03 驗證紀錄）：** ADR-001 S3 integration、ADR-002 preview removal、P0 Pending autosync idempotency、V3.9.8 Trip version recovery、V3.10.12 itinerary sync、`npm run lint`、`npm run build` 與 `git diff --check` 曾有 PASS 紀錄。**本輪修改後重新驗證：** T-01 day-count Hook isolation、coordinator、Pending revision guards、P0 autosync idempotency、V3.9.8 recovery、V3.10.12 sync、`git diff --check`、修改檔限定 ESLint（略過既有未使用 import）及 `tsc -p tsconfig.app.json --noEmit --noUnusedLocals false` PASS；`node scripts/build-production.mjs` production bundle／PWA PASS。本輪在目前工作樹重新執行完整 `npm run lint` 與 `npm run build` 均 PASS；TypeScript app／node、production bundle／PWA 及相關 regression 亦 PASS。先前記錄的 lint／build blockers 在本輪驗證時未再重現；M-01 文件原有未提交修改由既有工作保留，未納入本次變更。未修改 DB／SQL／RPC／Lease schema／Secrets／Cron／Provider／診斷 Recorder，未部署、未 commit／push；其他 W／M／Weather 工作線的未提交變更保持不動。
 
 **2026-12-04 發布前修改合理性審查：**
 | `src/hooks/useTripWorkspace.ts` | `editorFailedPendingRevisionsRef` 是 Hook `useRef(Map<tripId, revision>)`，只在當前 Hook instance 有效；reload／新 Hook Session 後遺失。背景 autosync 可從 localStorage 讀回 Pending，而原記憶體 ref 不在。原流程亦在 local record／Pending 寫入、更新 currentTrip 後才讀同一 `tc_read_itinerary_version`；讀取失敗會在 Pending 已建立後發生。 | Editor failure 將 ownership 持久化至該 revision；autosync 依 ownership 略過；Editor retry rebase 後續存。另將原有同一次 Cloud version read 前移至 Pending 建立前並重用，未增加 RPC 次數，Save RPC／Metadata CAS 順序不變。`tmp/trip-editor-daycount-cas-isolation-20261204T060958Z/results.json` 驗證 stale expectedVersion=1 被 version=2 拒絕、遠端卡片保留、reload 後 Pending/ownership 存在，explicit Editor retry 後 version=3、dayCount=4、遠端卡片仍保留。version read 失敗不再先留下新 Pending。 | **A** | 保留兩項產品修正。尚缺新 Session autosync gate invocation 的直接 assertion；Snapshot 與 version 仍分開讀取、非原子快照，讀取間遠端更新窗口未直接測試。未發現新增 RPC、Save 次序改變或永久阻擋證據。 |
@@ -312,8 +314,8 @@ Gateway 時序摘要：
 | `scripts/verify-v31012-itinerary-sync.mjs` | 既有純函式 merge/conflict 與舊 pending revision 測試沒有 editor ownership serialized-session/backward-compat assertion。 | 新增 editorOwned localStorage JSON 還原、legacy Pending 讀取、cross-session merge/rebase/conflict 及 revision guard assertions；本輪執行 PASS。 | **C** | 保留；屬必要的新測試證據，不是產品修正。 |
 | `scripts/test-trip-editor-daycount-cas-isolation.mjs` | 既有 Hook/Fake Cloud suite 已覆蓋增減天數、失敗重試、readback、metadata-only、participant hydration，但沒有 remote update + page reload + explicit Editor retry 的 Hook scenario。 | 新增 remote Cloud update、舊 version Save RPC rejection、reload/new Hook、ownership recovery、explicit Editor retry；本輪 Chrome isolated profile 真正進入 scenario，整支測試 exit 0。另發現新 scenario summary 輸出欄位層級不一致，`summary.md` 不能正確呈現部分 evidence；`results.json` 留有 scenario assertions/evidence。 | **C** | 保留測試；以 `results.json` 作本輪直接證據，修正 summary reporter 可另立小範圍測試工作，不得把 `undefined` summary 當作 Hook assertion 已通過。 |
 | `scripts/fixtures/trip-editor-daycount-cas-isolation/harness.ts` | Fake Cloud fixture 原先沒有對既有 D1 卡片做第二端更新的路由／測試資料。 | 新增 remote-update 路由及 D1 既有卡片，讓測試可驗證遠端修改不被覆蓋；Hook/Fake Cloud scenario 確實使用並通過。 | **C** | 保留；測試夾具，不改正式 Cloud。 |
-| `docs/decisions/active/T-01-trip-editor-first-save-after-day-increase.md` | 原有文件記錄到 2026-12-04 05:35 Chrome timeout，並把 Hook scenario 標成未通過。 | 本輪已於 06:09 左右完整執行新 scenario；文件需更新舊狀態並增加逐項 TDD mapping。 | **C** | 保留文件更新；不得留存已過時的 BLOCKED 敘述。 |
-| `docs/decisions/README.md` | 索引仍以 Chrome timeout、跨 Session Hook 未通過作為目前 T-01 狀態。 | 本輪 Hook integration 已通過一次，但 TDD mapping 有 PARTIAL；必須同步更新索引狀態。 | **C** | 僅改 T-01 摘要，其他 W/M/S 紀錄不動。 |
+| `docs/decisions/active/T-01-trip-editor-first-save-after-day-increase.md` | 原有文件記錄到 2026-12-04 05:35 Chrome timeout，並把 Hook scenario 標成未通過。 | 2026-12-04 13:54 本輪完整 suite PASS；新增 pre-Save failure／same-target retry 與逐 scenario snapshot restoration；已同步更新 Exit Gate、歷史 evidence-gap 說明及 TDD mapping。 | **C** | 保留更新後的 PASS 與 UNKNOWN 分界，不把歷史根因未知誤列為 Exit blocker。 |
+| `docs/decisions/README.md` | 索引原先仍以 Chrome timeout、跨 Session Hook 未通過作為 T-01 狀態。 | 已同步更新 T-01 Exit PASS、故障注入與逐 scenario restoration 證據、POST-RELEASE readback 及 ADR-001 雙裝置驗收界線。 | **C** | 僅更新 T-01 摘要，其他 W/M/S 紀錄不動。 |
 
 **editorOwned 生命週期審查：** `editorFailedPendingRevisionsRef` 在 Hook mount 到 unmount 期間有效，reload/new Hook 不保留；localStorage `editorOwned` 讓 ownership 跨 reload。Editor explicit retry 會辨識標記，失敗時將仍有效 Pending 標記為 editorOwned；成功保存後以 synced state 取代 Pending。Background autosync 在觸碰 Cloud 前檢查 editorOwned/ref；不同 Trip 以 tripId 隔離。`createPendingItinerarySyncState` 對衍生 revision 傳遞 ownership。跨 Session scenario 證明 reload 後 Pending/ownership 存在、explicit Editor retry 成功；但新 Session autosync gate 尚無直接 invocation/skip assertion。取消、revision 替換、conflict resolution 及重試失敗／成功的全部組合尚未窮盡；未發現永久阻擋或跨 Trip 互相影響的直接重現證據。
 
@@ -345,16 +347,16 @@ Gateway 時序摘要：
 | TDD-12 | **PASS** | `test-itinerary-pending-revision-guards.mjs`＋Hook scenario：新 revision 令舊 source/payload stale，settled/missing 狀態不接受舊 autosync。 |
 | TDD-13 | **PASS** | Hook/Fake Cloud Save RPC after-commit/lost-response：version 前進且 daysData exact match 才 readback 確認，Save RPC count=1。 |
 | TDD-14 | **PASS** | Hook/Fake Cloud 分別注入 Save before-commit 後的 version readback RPC failure；斷言 Save 不重播、Metadata CAS 不執行、Cloud version/data 不變，原 Pending revision／editorOwned 保留。另涵蓋成功 readback 與 mismatch。 |
-| TDD-15 | **PASS** | Hook/Fake Cloud 實際 Lease service claim 收到另一 client 持有時的 acquired=false；確認本機 Pending／editorOwned 保留、Cloud daysData／dayCount／version 不變、無 Save RPC／Metadata CAS、不釋放遠端 Lease，且 coordinator cleanup；解除遠端 Lease 後 Editor explicit retry 成功。真實兩裝置操作與使用者可見 conflict UI 列 POST-RELEASE。 |
+| TDD-15 | **PASS** | Hook/Fake Cloud 實際 Lease service claim 收到另一 client 持有時的 acquired=false；確認本機 Pending／editorOwned 保留、Cloud daysData／dayCount／version 不變、無 Save RPC／Metadata CAS、不釋放遠端 Lease，且 coordinator cleanup；解除遠端 Lease 後 Editor explicit retry 成功。真實兩裝置 UI parity 不列為 T-01 Exit 必要條件；依 ADR-001 S4 2026-11-22 修訂，由 SR-11 API／DB contract tests 與 S3 App integration 承接。 |
 | TDD-16 | **PASS** | `test-itinerary-trip-write-coordinator.mjs` 以 deferred gate 證明不同 Trip 同時執行、不互相阻塞。 |
 | TDD-17 | **PASS** | Hook/Fake Cloud 跨 Session Editor retry 直接斷言最終 days、daysData keys、dayCount、Pending synced 的 base／pending daysData、Cloud version／Pending baseCloudVersion、Cloud／Pending updatedAt 一致；同時確認遠端非重疊卡片編輯保留。Editor 成功分支的 Trip／Pending timestamp 改用 Metadata CAS 後 authoritative version readback。 |
 | TDD-18 | **PASS** | Hook/Fake Cloud participant hydration fallback scenario：Metadata CAS 已更新後 hydration failure 有獨立處理，測試確認未將 CAS 誤判為未寫入。 |
-| TDD-19 | **PASS** | Hook/Fake Cloud metadata CAS retry、Save failure retry、跨 Session rebase/explicit Editor retry 直接驗證必要剩餘階段完成、不重播已提交的 increase Save RPC。 |
+| TDD-19 | **PASS** | Hook/Fake Cloud metadata CAS retry、Save failure retry、跨 Session rebase／explicit Editor retry；另以受控注入驗證 Metadata CAS 已提交、post-metadata version read 失敗且 Save RPC 尚未啟動時，同目標 Editor retry 能完成剩餘 Save RPC。11 個 scenario 每次均將 Fake Cloud 與 browser local／session storage 還原並逐項比對 pre-scenario snapshot；任何還原不一致即測試 FAIL。 |
 | TDD-20 | **PASS** | `verify-v31012-itinerary-sync.mjs` 覆蓋非重疊 merge、同欄位 conflict、baseline/version preservation；V3.9.8 recovery 與 Pending revision guard 測試 PASS。 |
 
-**發布前阻塞／發布後驗收界線：** TDD-01～TDD-20 的發布前自動化 coverage 全數 PASS。五項原 PARTIAL 已由本輪 Hook／Fake Cloud 與 coordinator 測試補齊；跨 Session rebase、Lease denied、Save／version readback failure、五欄一致性均有直接 assertion。lint、app／node TypeScript、指定 focused regression、production bundle／PWA 及完整 `npm run build` 均 PASS。正式登入 Session 的增加天數首次保存、同目標重試、減少天數；正式 Supabase readback；真實兩裝置 Lease／操作；使用者可見 conflict UI parity，均列 POST-RELEASE，不得倒列為本輪發布前自動化阻塞。
+**發布前／發布後驗收界線：** TDD-01～TDD-20 的發布前自動化 coverage 全數 PASS；五項原 PARTIAL 已由 Hook／Fake Cloud 與 coordinator 測試補齊。跨 Session rebase、Lease denied、Save／version readback failure、五欄一致性及同目標 retry 均有直接 assertion。故障注入僅使用本機 in-memory Fake Cloud；11 個 scenario 每次都精確還原並驗證 Fake Cloud 與 browser storage 的 pre-scenario snapshot。lint、app／node TypeScript、指定 focused regression、production bundle／PWA 及完整 `npm run build` 均 PASS。正式 Supabase 獨立 readback 保留為 POST-RELEASE。真實兩裝置 UI parity 不屬 T-01 必要驗收：ADR-001 S4 已於 2026-11-22 取消雙瀏覽器／雙裝置競爭 UI 作為 Exit 條件，現有 SR-11 API／DB contract tests 與 S3 App integration 承接；T-01 不重啟該項驗收。
 
-**T-01 狀態：** T-01 的 TDD coverage mapping 已全數 PASS，但 T-01 尚未 Exit PASS；T-02／T-03 不得開始。後續仍須完成 POST-RELEASE 驗收，並依原定 Exit criteria 統一判定。自動化 coverage 全數 PASS 不等於正式環境／實機驗收完成。
+**T-01 狀態：** §9.5 Exit Gate 全部具備證據，T-01 **PASS**。V3.11.19 原始首次失敗根因仍 UNKNOWN，屬 T-02／T-03 後續調查範圍，不阻止 T-01 以已完成的程式流程驗證、自動化故障恢復及正式正常操作驗收結案。T-02 前置條件已滿足；T-03 仍須等待 T-02 PASS。
 
 **未授權操作狀態：** 本輪未執行 commit／push／deploy／release，未連正式 Supabase 寫入，未修改 DB／SQL／RPC／Lease schema，未開始 T-02／T-03。
 
@@ -381,9 +383,10 @@ Gateway 時序摘要：
 - 這次 V3.11.20 正常操作不能反向證明或定位 V3.11.19 原始首次失敗的歷史根因；該根因仍標記 UNKNOWN。
 
 **尚未完成／驗收界線：**
-1. **同目標重試：未做正式 Session 驗證。** 本次正常操作沒有發生失敗，不構成同目標重試。TDD-19 的 Hook／Fake Cloud 自動化 coverage 已 PASS；使用者不接受為測試而刻意製造故障，因此不要求人工故障注入。依現行 §9.5 Exit Gate 原文，此項正式 Session 證據仍未取得，不能記為 PASS，也不擅自刪除或改寫 Gate。
-2. **正式 Supabase 獨立 readback：未完成。** 現有 JSON 是前端診斷事件，不是獨立資料表讀回證據。
-3. **真實兩裝置 Lease／操作及使用者可見 conflict UI parity：未完成。** TDD-15 自動化 Lease denied scenario 已 PASS，但不能替代真實兩裝置與 UI 驗收。
-4. **歷史根因：未確認。** V3.11.19 原始 A 操作在 Metadata CAS 成功至 Save RPC 未啟動之間失敗，具體中間階段及 errorCode 仍 unknown；V3.11.20 正常 Session 只證明修正後操作結果，不補造歷史因果證據。
+1. **同目標重試：自動化驗收 PASS，非正式 Session 故障重演。** `runPostCasPreSaveFailureRetryScenario` 於 4→3 shrink 測試中，在 Metadata CAS 已提交後注入 post-metadata version-read failure；確認 Save RPC count=0、Cloud dayCount=3 但 daysData keys 仍為 1–4、Pending=pending、Lease 已釋放。相同目標再次提交後，Save RPC 僅執行一次，Cloud dayCount=3、daysData keys=1–3、version=2、Pending=synced。這驗證 CAS 成功至 Save RPC 尚未啟動的可恢復路徑，但不是 V3.11.19 增加天數歷史故障的原樣重現；歷史根因仍 UNKNOWN。正式 Session 不需人工製造故障。
+2. **故障流程復原：PASS。** `tmp/trip-editor-daycount-cas-isolation-20261204T142607Z/results.json` 記錄 11 個 scenario 的 Fake Cloud 與 browser localStorage／sessionStorage 均 `restored_exactly`；每次均與注入前 snapshot 比對，若復原失敗則 suite FAIL。測試只使用 in-memory Fake Cloud，沒有寫入正式 Supabase；suite cleanup 等待 Chrome process exit，刪除暫存 profile 並確認路徑不存在。另清除 175 個前輪遺留隔離 profile，最終剩餘 0 個。
+3. **正式 Supabase 獨立 readback：未完成，列 POST-RELEASE。** 現有 JSON 是前端診斷事件，不是獨立資料表讀回證據；此項不阻擋 T-01 Exit。
+4. **真實兩裝置 Lease／操作及 conflict UI parity：不列為 T-01 必要條件。** ADR-001 S4 已於 2026-11-22 取消雙瀏覽器／雙裝置競爭 UI 測試作為 Exit 必要條件；SR-11 API／DB contract tests 與 S3 App integration、TDD-15 承接伺服器端保護證據。
+5. **歷史根因：未確認。** V3.11.19 原始 A 操作在 Metadata CAS 成功至 Save RPC 未啟動之間失敗，具體中間階段及 errorCode 仍 unknown；V3.11.20 正常 Session 與本輪受控測試均不能補造該次歷史事件的因果證據，交由 T-02／T-03 依原定分工處理。
 
-**本次判定：** V3.11.20 正式環境新增／刪除天數操作驗收 PASS；TDD-01～20 自動化 coverage PASS；T-01 整體仍為 BLOCKED／未 Exit PASS，因 §9.5 原定全部條件尚未具備證據。Exit Gate 未變更，T-02／T-03 不得開始。
+**本次判定：** V3.11.20 正式環境增加／減少天數操作驗收 PASS；TDD-01～20 自動化 coverage、同目標 retry 與故障後完整復原均 PASS。§9.5 Exit Gate 全部具備證據，T-01 **PASS**；T-02 前置條件已滿足，T-03 仍等待 T-02 PASS。

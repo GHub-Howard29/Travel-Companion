@@ -20,6 +20,7 @@ import {
   recordRouteDiagnosticStage,
   requestRoute,
 } from "./diagnostics.ts";
+import { getReferenceDeparture } from "./routeTime.ts";
 
 type TravelRouteSupabaseClient = SupabaseClient;
 
@@ -535,30 +536,40 @@ const getTransitVehicle = (route: Record<string, unknown>): string => {
   return "other";
 };
 
-const getReferenceDeparture = (
-  tripDepartureDate: string,
-  activeDay: number,
-  departureTime: string,
-  useDaytimeFallback: boolean,
-): string | null => {
-  const tripDate = new Date(`${tripDepartureDate}T00:00:00Z`);
-  if (Number.isNaN(tripDate.getTime())) return null;
-  tripDate.setUTCDate(tripDate.getUTCDate() + Math.max(0, activeDay - 1));
-  const targetWeekday = tripDate.getUTCDay();
+const resolvePlaceTimeZone = async (placeId: string, apiKey: string): Promise<string | null> => {
+  try {
+    const detailsResponse = await fetch(`${GOOGLE_PLACE_DETAILS_URL}/${encodeURIComponent(placeId)}`, {
+      headers: {
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask": "location",
+      },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!detailsResponse.ok) return null;
+    const details = await detailsResponse.json();
+    if (!isRecord(details) || !isRecord(details.location) ||
+      typeof details.location.latitude !== "number" || typeof details.location.longitude !== "number") {
+      return null;
+    }
 
-  const now = new Date();
-  const earliest = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
-  const [hourText, minuteText] = (useDaytimeFallback ? "12:00" : departureTime).split(":");
-  const hour = Number(hourText);
-  const minute = Number(minuteText);
-  if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour > 23 || minute > 59) return null;
-
-  const candidate = new Date(earliest);
-  candidate.setUTCHours(hour, minute, 0, 0);
-  while (candidate.getUTCDay() !== targetWeekday || candidate <= earliest) {
-    candidate.setUTCDate(candidate.getUTCDate() + 1);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const query = new URLSearchParams({
+      location: `${details.location.latitude},${details.location.longitude}`,
+      timestamp: String(timestamp),
+      key: apiKey,
+    });
+    const timeZoneResponse = await fetch(`https://maps.googleapis.com/maps/api/timezone/json?${query.toString()}`, {
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!timeZoneResponse.ok) return null;
+    const timeZonePayload = await timeZoneResponse.json();
+    return isRecord(timeZonePayload) && timeZonePayload.status === "OK" &&
+      typeof timeZonePayload.timeZoneId === "string" && timeZonePayload.timeZoneId
+      ? timeZonePayload.timeZoneId
+      : null;
+  } catch {
+    return null;
   }
-  return candidate.toISOString();
 };
 
 const getAuthorizedClients = async (request: Request, tripId: string) => {
@@ -1190,6 +1201,18 @@ Deno.serve(async (request) => {
         return json({ error: "相同路線正在查詢，請稍後再試。", state: "in-progress" }, 409);
       }
 
+      const routeTimeZone = mode === "transit"
+        ? await resolvePlaceTimeZone(body.origin.placeId, apiKey)
+        : null;
+      if (mode === "transit" && !routeTimeZone) {
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+          cacheHit: false,
+          resultPresent: false,
+          resultKind: "timezone_unavailable",
+        });
+        return json({ error: "無法確認路線所在地時區，暫時無法估算大眾運輸時間。" }, 502);
+      }
+
       const { data: claimed, error: claimError } = await clients.admin.rpc(
         "tc_claim_route_query_slot",
         { maximum_requests: ROUTE_DAILY_LIMIT },
@@ -1209,7 +1232,7 @@ Deno.serve(async (request) => {
 
       let daytimeFallback = false;
       let referenceDeparture = mode === "transit"
-        ? getReferenceDeparture(tripDepartureDate, activeDay, departureTime, false)
+        ? getReferenceDeparture(tripDepartureDate, activeDay, departureTime, false, routeTimeZone!)
         : undefined;
       let route = await requestRoute(apiKey, {
         origin: body.origin,
@@ -1219,7 +1242,7 @@ Deno.serve(async (request) => {
       }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt() } : undefined);
       if (!route && mode === "transit") {
         daytimeFallback = true;
-        referenceDeparture = getReferenceDeparture(tripDepartureDate, activeDay, departureTime, true);
+        referenceDeparture = getReferenceDeparture(tripDepartureDate, activeDay, departureTime, true, routeTimeZone!);
         route = await requestRoute(apiKey, {
           origin: body.origin,
           destination: body.destination,

@@ -69,7 +69,7 @@ export const recordRouteDiagnosticStage = (
     httpStatus?: number;
     durationMs?: number;
     attemptIndex?: number;
-    resultKind?: "route_found" | "no_route" | "malformed" | "provider_error" | "unknown";
+    resultKind?: "route_found" | "no_route" | "malformed" | "provider_error" | "timezone_unavailable" | "unknown";
   } = {},
 ): void => {
   if (!correlationId) return;
@@ -190,10 +190,13 @@ export const requestRoute = async (
     }));
     throw new Error("ROUTE_PROVIDER_PARSE_FAILED");
   }
-  const routes = isRecord(payload) && Array.isArray(payload.routes) ? payload.routes : null;
-  const route = routes && isRecord(routes[0]) ? routes[0] : null;
+  const payloadRecord = isRecord(payload) ? payload : null;
+  const routes = payloadRecord?.routes;
+  const route = Array.isArray(routes) && isRecord(routes[0]) ? routes[0] : null;
   const resultKind = route ? "route_found"
-    : routes && routes.length === 0 ? "no_route" : "malformed";
+    : payloadRecord && routes === undefined ? "no_route"
+    : Array.isArray(routes) && routes.length === 0 ? "no_route"
+    : "malformed";
   if (diagnostic && providerAttemptId) console.info(JSON.stringify({
     event: "diagnostic_route_provider_attempt_completed",
     schemaVersion: 2,

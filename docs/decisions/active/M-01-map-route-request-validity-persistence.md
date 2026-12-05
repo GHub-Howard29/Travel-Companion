@@ -1,7 +1,7 @@
 # M-01 — Map 路段估算呼叫、有效性與持久化調查
 
 - **主線：** M（Map）
-- **狀態：** BLOCKED（A／B／C 的既有呼叫證據已分類；D／E 仍缺新的合格 Estimate-specific Cloud hydration/readback 操作證據。DIAG-01 §18.5 已核准並完成 M-D1／M-D2／M-D4 診斷實作與 TDD；M-02 不得開始）
+- **狀態：** PASS（M-01-A／B／C／D／E 均完成。M-01-D 已在同一 V3.11.20 App runtime 取得同一 estimateRef／operationRef 的 Estimate-specific Cloud hydration equality：comparable=true、readbackMatched=true、origin／destination key 相符、expiryValid=true。M-01-E 為有界結論，舊版歷史 unknown 保留。M-02 尚未啟動，待另行指示）
 - **前置：** 無；M-01 PASS 後才可開始 M-02。
 - **基準：** V3.11.14 route-debug JSON 與同一操作時間窗的 travel-route Edge logs。
 - **既有決策：** ADR-006 只規範地點變更後相鄰路段重估行為，不作背景呼叫異常的根因證據。
@@ -83,8 +83,8 @@
 | M-01-A | COMPLETE | 三份 V3.11.14 原始 route-debug、2026-12-02 兩份 V3.11.16 原始 route-debug、各自同窗 Supabase Edge／Function logs | 已確認 2026-12-02 第一份操作 10 筆 `travel-route` POST：2 筆 `routeEstimate`、4 筆 `placePhotos`、4 筆 `placeAutocomplete`（後者依前端呼叫順序及相應 trace 內部行為歸因；Gateway 未保留 body action）。第二份操作 1 筆 Route POST，與刪除後重估 correlation 一致。既有舊版 2026-12-01 14 筆 POST 的歷史未知項不回頭重查。 |
 | M-01-B | COMPLETE | 既有 `getSavedTravelEstimate`、preferred mode、include／節點過濾、expiry 清理、雲端序列化／反序列化及 2026-12-02 validity events | 既有四筆 V3.11.14 estimate 均由 missing_estimate 觸發並建立；159 次 validity 全 valid。2026-12-02 新增／刪除操作後，前端 invalidation 與新 estimate 建立均有記錄；未發現本次新 estimate 被 merge 清除。 |
 | M-01-C | COMPLETE（本次操作鏈） | V3.11.16 前端 correlation、`travel-route` Edge v23 Function logs、PostgREST trace、cache／reservation／Provider attempt | 新增高雄與屏東各一筆、刪除中間高雄後一筆，三筆皆有 Route estimate correlation；各自 Provider attemptIndex=1、HTTP 200、resultPresent=true；三筆皆 cached=false，cache reservation／query-slot／store／release 流程成功。第一筆 Session 額外 8 筆 POST 已分類為 4 組候選地點搜尋及照片取得，非額外 Route estimate。 |
-| M-01-D | BLOCKED | V3.11.16 原始案例：同窗 Gateway 的三筆 Save RPC／版本讀取／Trip GET 無法直接連結至 estimate；現行 Trip version 27 的四筆 estimate queriedAt 均不在該時間窗。新增 V3.11.17 Android PWA Session `2452f067-f811-45ab-be4f-f8d489ea33c4`：4 筆 Route estimate save 均以相同 `operationRef` 對上 `trip_editor.save_rpc.started/result`，並取得 `rpcOperationId`；RPC 均 `saved=true`，版本 6→7、7→8、9→10、10→11。 | 新 Session 已補足 Route estimate→Save RPC 的 operationRef／rpcOperationId 關聯；但 4 筆 `readbackObserved=false`，沒有 `route_estimate_hydration_observed`，只證明 Save RPC 成功，未證明 estimate 雲端讀回同值。90 筆 `saved_estimate_validation`（86 valid、4 missing）另有 6 個 opaque ref 欄位遭 sanitizer 拒絕，無法逐卡歸屬。原始 V3.11.16 案例仍不可回溯證明；M-01-D 維持 BLOCKED。 |
-| M-01-E | BLOCKED | A–D 現有證據結論 | A／B／C 已完成；沒有發現本輪額外 Route estimate、retry 或 Provider attempt 重複。D 未達 estimate-specific save／readback 證據條件，M-01 不得 PASS，M-02 不得開始。 |
+| M-01-D | COMPLETE | V3.11.17 Android PWA Session `2452f067-f811-45ab-be4f-f8d489ea33c4`：4 筆 Route estimate save 均以相同 `operationRef` 對上 `trip_editor.save_rpc.started/result`，取得 `rpcOperationId`，RPC 均 `saved=true`。V3.11.20 Android PWA 刪除中間地點案例：127 events persisted、writeFailed=0、dropped=0、truncated=false；正式 Supabase 唯讀核對確認估算仍存在於 `trips.content` 與 `route_estimate_cache`，使用者完整關閉 PWA process 後重新開啟仍正常顯示。另以 V3.11.20 同一 Chrome App runtime 完成 M-D2：Session `1511f99f-3846-4b1a-b243-19dfcb641bb3`，159 events／159 persisted、writeFailed=0、dropped=0、truncated=false；`estimateRef=8ff1a6ed-7752-4001-a3e2-781274300b17`、`operationRef=d44142ca-f35f-48d3-acf2-6d7023ca8505`。Save payload identityMatched=true、originKeyMatches=true、destinationKeyMatches=true、expiryValid=true；`route_estimate_save_cloud_result` cloudSynced=true；同一 operation 的 `route_estimate_hydration_observed` comparable=true、readbackMatched=true、readbackOutcome=matched、originKeyMatches=true、destinationKeyMatches=true、expiryValid=true。 | **M-01-D 持久化驗收 PASS。** 同一 runtime 中 Estimate-specific Cloud hydration equality 已由同一 estimateRef／operationRef 完整配對；另有正式 Supabase 唯讀 snapshot 確認 D2 Drive estimate（164,721 m、7,398 s、相同 origin／destination key、queriedAt 與 expiry）存在。第一次 Drive Save 曾因當時未持有有效 Trip Lease 而回傳 `ADR001_EDIT_LEASE_REQUIRED`／HTTP 403；重新進入管理模式並確認有效 lease 後，新的 Save 成功，該 403 是測試操作前置條件未滿足，不作為產品缺陷判定。D1 Transit Save 因 `departureTimeBasis` 空值而得到 `unknown`，未拿來當 PASS；最終 PASS 證據採 D2 Drive。診斷匯出 `rejectedFieldCount=75` 是 Session 全域欄位拒絕數，不歸因於 Route；159 筆事件仍全部持久化，無 dropped／write failure／truncation。 |
+| M-01-E | COMPLETE（有界結論；歷史 unknown 保留） | V3.11.20 Android PWA Session `ebd1825e-b8a2-43ee-8987-d51d818c9f73`、同窗 Supabase function／gateway logs、Route 呼叫鏈與既有回歸測試 | 本次刪除中間地點：1 次前端 Route invoke → 1 筆 Edge POST（action=`routeEstimate`）→ 1 次 Provider fetch（attemptIndex=1、HTTP 200、route_found）；cache miss、reservation/query-slot/store 均成功，無第二次 POST、retry 或 Transit fallback。程式核對所有 Route estimate 均經單一 `getRouteEstimate` invoke；現有呼叫入口屬卡片複製、時間調整、交通面板查詢、卡片保存重估及刪除中間卡片重估等明確操作流程，未找到 Effect 背景呼叫。舊版 2026-12-01 Edge action／cache lookup／Provider attempt unknown 仍保留，不據此宣稱歷史所有 POST 均已歸因；因此結論限於「可觀察的新版操作未發現多餘／重複呼叫」，不是全歷史零異常保證。 |
 
 ### 2026-12-01｜M-01 啟動與 A 初步證據盤點
 
@@ -181,7 +181,7 @@
 - 已確認：同窗 Edge 有 14 筆 `travel-route` POST 200，以及三組完整且均為 2xx 的內部 cache reservation/store/release RPC 流程。
 - 尚未知：14 筆 Edge POST 與 4 筆前端 Route invoke 的逐筆關聯、超出前端事件的 Edge POST 來源、Google Routes provider 實際 outbound 次數、四筆 estimate 寫入哪次 Save payload，以及重開／重載後的雲端讀回結果。
 - 使用者所述「調整時間後重新規劃」已保留為操作背景；但 DEBUG 沒有時間變更前後值或明確 replan reason，現有證據不足以將某一筆 Route request 唯一歸因於時間變更。
-- **M-01 維持 BLOCKED；不得開始 M-02。** 本批資料沒有顯示前端重複 route invoke 或 estimate validity failure，但也不足以排除 Edge 端額外請求，或證明 persistence PASS。
+- **M-01 PASS。** 五個分片 A／B／C／D／E 均已達成各自完成條件；M-01-E 的歷史 unknown 仍保留，不作全歷史零異常保證。M-02 尚未啟動。
 
 ## 6. 排除計畫（2026-12-01；僅既有證據與最小安全驗證）
 
@@ -502,8 +502,89 @@
 - fixture 的 Fake Cloud metadata CAS 僅在 M-01 synthetic scenario 保留傳入的 `daysData`；既有 Trip day-count CAS scenario 仍保留原本隔離天數資料的行為。其他既有 scenario 已維持原 seed 流程。
 - 本機 merge regression `scripts/verify-v31012-itinerary-sync.mjs` 仍 PASS；M-01 Hook/Fake Cloud scenario PASS。未部署、未操作正式 DB／Secrets、未執行 Git stage／commit／push。
 
+**2026-12-04｜V3.11.20 刪除中間地點後重估、雲端保存及 PWA 完整重啟驗收**
+
+**使用者操作與診斷匯出**
+- 版本：V3.11.20，已由使用者確認部署。
+- 使用者執行刪除中間地點，前後地點自動重新估算；診斷匯出共 127 events，成功持久化 127、寫入失敗 0、遺失 0、queue pending 0；匯出 integrityStatus=incomplete（rejectedFieldCount=53），故只採用可核對欄位，不將匯出視為所有診斷欄位完整。
+- Route Edge 回應 success，估算端點 identityMatched=true；估算 localSaved=true、cloudSynced=true。Trip Editor Save RPC success，version 24→25。`route_estimate_save_cloud_result` 的 `readbackObserved=false`，未出現 `route_estimate_hydration_observed`。
+
+**正式 Supabase 唯讀核對**
+- 依診斷估算的 origin／destination place key、mode、distance、duration、queriedAt、expiry 等欄位 fingerprint，定位 matching Trip（診斷 opaque tripRef 與 DB trip ID 不同，故不是以 ID 直接相等配對）。
+- matching `trips.content` 的 `travelToNext` 與 `route_estimate_cache` 有相同估算端點、交通方式、距離 355,640 m、時間 14,051 s、expiry 2027-01-03T09:18:07.454Z；cache row created 2026-12-04T09:18:07.515Z。Trip version 後續已更新至 28，估算仍保留。
+- 本次只執行正式 Supabase SELECT／read-only logs；未寫入 Trip、cache 或其他正式資料。
+
+**使用者實機重新啟動**
+- 使用者確認將 PWA 從 Android 最近使用的 App 完整關閉，使其從記憶體退出，再全新開啟；原路段路徑時間正常顯示。
+- 此操作證明已保存資料可跨 PWA process restart 重新載入並正常顯示。它不是原診斷 Session 內的 Cloud hydration event：完整退出會終止原 runtime memory context，不能補出該 Session 的 `route_estimate_hydration_observed` 或 M-D2 equality 欄位比對。
+
+**判定**
+- M-01-D：同一 V3.11.20 runtime 已取得同一 estimateRef／operationRef 的 `route_estimate_hydration_observed`，`comparable=true`、`readbackMatched=true`、origin／destination key 相符、`expiryValid=true`；產品層雲端持久化及跨 PWA process restart 顯示亦已實證。
+- M-01-E：本次操作未見額外 retry／重複 Provider attempt；其後已完成前端→Edge→Provider 全鏈路關聯及呼叫來源核對，歷史 unknown 依界線保留。詳見本文件末尾「2026-12-04｜M-01-E 背景呼叫判定」。
+- M-01-B 原始 A→B→C 中間卡片修改後 B→C 被 merge 清除的缺陷已有本機 merge regression 及 Hook/Fake Cloud 驗證；本次是刪除中間地點案例，不替代該修改地點案例的 UI 驗收。
+
 **狀態與下一步**
-- M-01-B：本機 merge regression PASS；原始 A→B→C 編輯 B 的操作仍待使用者在本機修正版本重做，並確認 A→B、B→C 自動重估、無需手動切換交通方式，保存及重新載入後均維持有效。
-- M-01-D／E 的 Cloud equality／hydration readback 仍未驗證；M-01 整體維持 BLOCKED，M-02 不得開始。
-- 全專案 lint／TypeScript／build 被其他工作線既有錯誤阻擋，未在本輪擴大修正。
-- 不部署、不動正式 DB／Secrets、不執行 Git stage／commit／push；需待上述實機驗收及 D／E 證據補齊後再評估結案。
+- M-01-A／B／C：保留既有 COMPLETE 證據，不重跑。
+- M-01-D：COMPLETE；Cloud hydration equality PASS，estimateRef／operationRef 完整配對，readbackOutcome=matched，expiryValid=true。
+- M-01-E：COMPLETE（有界結論）；可觀察的 V3.11.20 操作未發現多餘／重複 Route request，舊版歷史 unknown 已明確列示，不作全歷史零異常保證。
+- M-01 整體 PASS；M-02 尚未啟動，是否開始依使用者後續指示執行。
+- 本輪未修改產品程式、測試、DB、Secrets、Edge Function 或部署；未執行 Git stage／commit／push。
+
+### 2026-12-04｜M-01-D 同一 Runtime Cloud hydration equality 驗收
+
+**執行環境與診斷完整性**
+- App：V3.11.20；Chrome／Windows desktop runtime；Git commit `a21af2a28e79fe46474ed0dba92d3c944181b364`。
+- Route diagnostics Session：`1511f99f-3846-4b1a-b243-19dfcb641bb3`；開始 `2026-12-04T11:02:39.708Z`、停止 `2026-12-04T11:05:24.461Z`；159 events／159 persisted、writeFailed=0、dropped=0、truncated=false。rejectedFieldCount=75 為 Session 全域欄位拒絕數，不歸因於 Route；不影響本次必要事件已持久化。
+- 匯出檔名：`travel-companion-route-debug-2026-12-04T11-02-39-708Z.json`。
+
+**同一操作的 Save → Cloud hydration 配對**
+- 操作：D2「台北→台中」Drive estimate；`estimateRef=8ff1a6ed-7752-4001-a3e2-781274300b17`；`operationRef=d44142ca-f35f-48d3-acf2-6d7023ca8505`。
+- sequence 96 `route_estimate_save_started`：source=manual-save、mode=drive。
+- sequence 97 `route_estimate_save_payload_prepared`：identityMatched=true、originKeyMatches=true、destinationKeyMatches=true、expiryValid=true、readbackOutcome=matched。
+- sequence 98 `route_estimate_save_local_result`：localSaved=true、result=success、readbackOutcome=matched。
+- sequence 113 `route_estimate_save_cloud_result`：cloudSynced=true、localSaved=true、result=success。
+- 在同一 App runtime 開啟 Trip Editor，觸發既有 `reloadCurrentTrip(true)` Cloud hydration；sequence 133 `route_estimate_hydration_observed` 與 Save 的 estimateRef／operationRef 完全相同，source=cloud-read、comparable=true、readbackObserved=true、readbackOutcome=matched、readbackMatched=true、originKeyMatches=true、destinationKeyMatches=true、expiryValid=true。
+- 這是 Estimate-specific Cloud hydration equality 證據，不是單靠 Save HTTP 200、Trip version、一般 UI 顯示或跨 process restart 推論。
+
+**正式 Supabase 唯讀交叉核對**
+- 以唯讀 SELECT 檢查專用測試 Trip `trip-99f05da7-4c98-4b2a-acd1-7748ffd2f62e` 的 D2 第一段 `travelToNext`；Cloud snapshot 為 mode=drive、distanceMeters=164721、durationSeconds=7398、originKey／destinationKey 與本次估算相符、queriedAt=`2026-12-04T11:04:23.701Z`、expiresAt=`2027-01-01T12:58:09.674+00:00`。
+- 僅執行 SELECT；未對正式 DB 寫入資料。
+
+**測試操作中的排除與限制**
+- 初次 Drive Save 因先前開啟 Trip Editor 已結束管理模式並釋放 Trip Lease，當時未持有有效 Lease，回傳 `ADR001_EDIT_LEASE_REQUIRED`／HTTP 403。重新進入管理模式並以唯讀 SQL 確認有效 Lease 後，新的 Save 操作成功；該次 403 是測試操作前置條件未滿足，不作為產品缺陷。
+- D1 Transit Save 的 `departureTimeBasis` 為空值，該筆 hydration comparable=false／unknown；未拿來當 PASS。最終驗收採 D2 Drive，避免將 Transit 欄位未知誤作成功。
+- 未新增 Save 後 readback RPC、未新增診斷 instrumentation、未強制 reload／重啟 App；Cloud hydration 由既有 Trip Editor 入口觸發。
+
+**判定**
+- M-D1／M-D2／M-D4 的實際執行證據鏈已完整：paired estimate identity → local Save equality → cloudSynced=true → 同 operation Cloud hydration equality matched → expiry validity true。
+- **M-01-D COMPLETE；M-01 整體 PASS。** M-01-E 的歷史 unknown 仍保留，不擴大成全歷史零異常保證；M-02 尚未啟動，等待使用者另行指示。
+
+### 2026-12-04｜M-01-E 背景呼叫判定
+
+**一、V3.11.20 實機操作：前端 → Edge → Provider 一對一關聯**
+- Session：`ebd1825e-b8a2-43ee-8987-d51d818c9f73`；Android Chrome standalone PWA；V3.11.20；127 events 均持久化，writeFailed=0、dropped=0、truncated=false、queueDrained=true。`rejectedFieldCount=53` 使 integrityStatus=incomplete；這是全域欄位拒絕數，不能歸因到 Route，也不改變 persisted event count。
+- 前端只出現 1 筆 `route_edge_request_started`（sequence 17，source=`card-delete-auto-route`、mode=`drive`），及 1 筆對應 `route_edge_response_received`（sequence 20，success、cached=false、durationMs=1283、transitDaytimeFallback=false）。同一 correlationId=`859093b8-a0cd-4efe-be6a-5ba8d8ceaa3d`；另有 1 筆 materialized、1 筆 created、1 筆 response disposition，未出現 `route_edge_request_failed`、`route_query_started` 或第二筆 Route request。
+- 正式 Supabase gateway：同窗只有 1 筆 `travel-route` POST HTTP 200（execution time 861ms、Function version 24），另有 1 筆 OPTIONS preflight。POST request_id=`01a24058-bb7c-7024-8111-5f5128315323`、execution_id=`72768aa2-92e1-41c3-994a-22581a5eeb14`；OPTIONS 不計為 Route invoke。
+- 同一 execution 的 function logs 以 correlationId 對上前端事件，edgeRequestId=`264de96e-a51e-4976-bf4a-fbb9f63920cf`；`diagnostic_route_request_received` 明確標示 action=`routeEstimate`。cache_lookup 為 miss（cacheHit=false、cacheRowPresent=false）；reservation_claim acquired=true／attemptIndex=1；query_slot granted=true。
+- Provider 僅 1 筆 `diagnostic_route_provider_attempt_started`，providerAttemptId=`8d06c07c-f4a5-4cbc-8bfd-4b9006aeacec`、attemptIndex=1、mode=drive；同一 attempt completed，HTTP 200、durationMs=183、resultKind=`route_found`。其後 cache_store succeeded=true、response_emitted resultPresent=true。故本次實機操作完整確認 **1 次使用者觸發的 Route invoke → 1 筆 Edge POST → 1 次 Provider HTTP attempt**，無額外 POST、retry 或 Transit fallback 第二次 fetch。
+- 同一 Session 有 30 筆 `saved_estimate_validation`；這是前端 render／eligibility 驗證，不是 Edge request 或 Provider 呼叫，不得把 30 次 validation 當成 30 次背景請求。事件數完整性如上，但 53 個 rejected fields 仍使 domain 欄位完整性不成立。
+
+**二、目前程式呼叫鏈與觸發來源核對**
+- `src/services/travelRouteService.ts` 只有一個 `supabase.functions.invoke("travel-route")` 共用 wrapper；`getRouteEstimate()` 透過該 wrapper送出 action=`routeEstimate`，wrapper 單次 invoke，錯誤即向上拋出，沒有前端自動 retry loop。全 `src` 搜尋只有 `ItineraryPage.tsx` 一處 `getRouteEstimate()` 呼叫，集中於 `requestTravelEstimate()`。
+- `requestTravelEstimate()` 的呼叫入口為明確操作流程：複製卡片後自動估算（`copy-cards-auto-route`）、使用者時間調整預覽（`time-adjustment`）、交通面板選擇交通方式（`travel-panel`）、卡片保存後相鄰路段重估（`card-save-auto-route`）、刪除中間交通節點後重估（`card-delete-auto-route`）。未找到 `useEffect`／render effect 直接呼叫 `getRouteEstimate` 或 `requestTravelEstimate` 的背景觸發點。
+- 刪除流程先由 `getTravelSegmentsAfterDeletion()` 找出刪除中間交通節點後新形成的相鄰路段，再透過 `getTravelSegmentsNeedingEstimate()` 篩選：僅限刪除前後原本夾在中間節點兩側的新路段、兩端地點已確認且不同、非航班連接、且沒有有效既有 estimate。最後只對篩選結果逐段呼叫一次 `requestTravelEstimate()`。
+- `scripts/verify-itinerary-travel.mjs` 對刪除中間卡片明確斷言只重估 A→C；刪除首卡／末卡、刪除未納入交通計算的節點、新路段端點未確認、航班連接均斷言不發出重估請求。本輪重新執行該 verifier：PASS。
+- Edge 的 Transit 首次無結果時可按既有設計 fallback 再發一次 Provider attempt；`supabase/functions/travel-route/diagnostics.test.ts` 六項測試全 PASS，包含 fallback attempt 使用不同 providerAttemptId、維持同一 correlation。這是明確的 Transit fallback 行為，不等同無條件重試；本次 drive request 的 `transitDaytimeFallback=false` 且只觀察到 attemptIndex=1。
+
+**三、既有歷史請求與未知項分層**
+- 2026-12-02 V3.11.16 已分類操作：第一份操作 10 筆 `travel-route` POST，分為 2 筆 routeEstimate、4 筆 placePhotos、4 筆 placeAutocomplete；第二份刪除中間地點操作 1 筆 Route POST，與刪除後重估 correlation 一致。M-01-C 另已記錄三筆 Route estimate 各自 Provider attemptIndex=1、HTTP 200；第一份 Session 額外 8 筆 POST 已分類為 4 組候選地點搜尋及照片取得，不是額外 Route estimate。
+- 2026-12-01 V3.11.14 舊時間窗仍有歷史 unknown：02:08–02:12 時窗 8 筆 POST 中，2 筆有 Route 內部 cache reservation/store 流程，另外 6 筆 action 未能直接分類；06:43–06:47 相關時窗 14 筆 POST 中，3 筆有完整 Route cache-miss／reservation/store 流程、5 筆有 Place Photo slot claim、1 筆只有 cache lookup 且結果未知、5 筆 action unknown。這些舊版事件缺少可把前端 trace 與 Edge invocation 直接關聯的共同 ID，且當時沒有逐次 Provider dispatch／response event；不得用時間接近、payload length 或使用者相同推定 Route 歸屬，也不得將未知項推論成重複 Route request。
+- 上述 V3.11.14 unknown 是明確保留的歷史限制，不再擴大查詢或重做使用者操作；它們不構成「已證明異常」，也不能被本次 V3.11.20 單一成功操作反向消除。Provider 實際 attempt 數只在有逐次 dispatch／completion 記錄的 V3.11.16／V3.11.20 證據中計數。
+
+**四、M-01-E 結論**
+- **已確認正常：** V3.11.20 刪除中間交通節點後只產生一筆必要的新相鄰路段估算；前端、Edge action、Provider attempt 一對一，快取 miss／reservation／query slot／Provider／cache store 流程正常；未觀察到多餘 Route request、重複 POST 或非預期 Provider retry。
+- **已排除的誤計：** OPTIONS preflight、Edge 內部 cache／reservation／query-slot／store／release RPC、前端 saved-estimate validity checks、Place Photo／Place Autocomplete POST 均不計為 Route estimate request 或 Provider attempt。
+- **已確認設計行為：** Transit fallback 在首次無結果時可能有第二次 Provider attempt，但有獨立 attempt ID 與測試覆蓋；本次 drive 操作未觸發 fallback。
+- **未知保留：** 舊版 V3.11.14 的 6 筆及 5 筆 action unknown、1 筆 cache lookup 結果 unknown，以及該批 Provider attempt 數，因當時缺少 correlation／attempt logs 無法回溯。這些未知不影響本次新版一對一關聯結論，但不允許宣稱所有歷史 POST 均已歸因。
+- **判定：M-01-E COMPLETE（有界結論）。** 在可直接關聯的 V3.11.16／V3.11.20 證據及目前 Route 呼叫鏈中，未確認多餘／重複背景 Route 呼叫；歷史 unknown 依證據規則保留。UI flicker 不作為 M-01-E 的通過條件，亦不由此判定 M-01 根因已全部排除。
+- 本輪只讀取程式／文件、正式 Supabase logs，執行三項既有 focused verifier／test；未修改產品程式／測試、正式 DB、Secrets、Edge Function 或部署，未新增任何 instrumentation，未執行 Git stage／commit／push。
