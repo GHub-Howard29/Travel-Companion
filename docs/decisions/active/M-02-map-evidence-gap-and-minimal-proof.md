@@ -202,6 +202,6 @@
 - Git 工作樹原有兩份 M-02 文件未提交修改予以保留；本輪新增／修改範圍為 `routeTime.ts`、`routeTime.test.ts` 及 M-02 文件。 `git diff --check` PASS。
 
 **狀態與邊界**
-- 本機程式與自動化驗證 PASS；正式 Supabase `travel-route` 仍是 ACTIVE v25，尚未包含本次參考日期修正。
-- 未呼叫 Google Routes／Time Zone API，未修改 DB、Secrets、配額或正式 Edge，未執行 commit／push／部署。
-- M-02 保持 IN PROGRESS。使用者已指定本次版本為 V3.11.22 並授權進行完整發布流程；目前進入候選驗證與發布階段。正式 Edge 部署後，再以 Android standalone PWA 重做松山案例，確認 Provider request 的當地出發時間及回傳結果；本機測試 PASS 不代替正式實機驗收。
+- 本機程式與自動化驗證 PASS；V3.11.22 release source commit `803ffd96a8009126c582a4aa7f864200f165648c`、annotated tag `v3.11.22`（tag object `072ebaf560b97c54f63f1f5490fd18d10e9bee81`）已推送，`develop`／`main` 均同步至 source commit。正式 Supabase `travel-route` 已部署 ACTIVE v26；GitHub Pages artifact commit `4849af1d25fcbe3ccbe53a5b7edff09a8d2ded61`、workflow #131 SUCCESS，公開 metadata 3.11.22，66 個資產 HTTP 200／SHA-256 66/66 相符。CORS OPTIONS HTTP 200；無 Bearer token 的合法 JSON POST 由函式授權檢查拒絕（403）。
+- 本次本機回歸未呼叫 Google Routes／Time Zone API；未新增 DB migration／schema／正式資料，未變更 Secrets、Cron、Google API quota；只部署既有 `travel-route` Edge Function。`weather-forecast` 維持 ACTIVE v23。
+- M-02 保持 IN PROGRESS。V3.11.22 正式發布及 Edge 部署已完成；唯一剩餘驗收為 Android standalone PWA 重做松山案例，確認 Provider request 的當地參考出發時間已由 2026/12/05 08:30 JST 推進至下週同星期，並記錄實際 Provider 回傳結果。本機測試、Edge ACTIVE 與 Pages smoke 均不代替正式 Android 實機驗收。
