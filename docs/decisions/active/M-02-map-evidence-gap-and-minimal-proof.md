@@ -204,28 +204,26 @@
 **狀態與邊界**
 - 本機程式與自動化驗證 PASS；V3.11.22 release source commit `803ffd96a8009126c582a4aa7f864200f165648c`、annotated tag `v3.11.22`（tag object `072ebaf560b97c54f63f1f5490fd18d10e9bee81`）已推送，`develop`／`main` 均同步至 source commit。正式 Supabase `travel-route` 已部署 ACTIVE v26；GitHub Pages artifact commit `4849af1d25fcbe3ccbe53a5b7edff09a8d2ded61`、workflow #131 SUCCESS，公開 metadata 3.11.22，66 個資產 HTTP 200／SHA-256 66/66 相符。CORS OPTIONS HTTP 200；無 Bearer token 的合法 JSON POST 由函式授權檢查拒絕（403）。
 - 本次本機回歸未呼叫 Google Routes／Time Zone API；未新增 DB migration／schema／正式資料，未變更 Secrets、Cron、Google API quota；只部署既有 `travel-route` Edge Function。`weather-forecast` 維持 ACTIVE v23。
-- M-02 保持 IN PROGRESS。V3.11.22 正式發布及 Edge 部署已完成；Android standalone PWA 松山案例仍待實機驗收。本輪另經使用者明確授權，僅補強 Transit 參考出發時間與 Provider attempt 診斷，不修改任何路線計算邏輯、不部署、不執行 Git 操作。
+- M-02 保持 IN PROGRESS。V3.11.22 時間修正與 V3.11.23 診斷補強均已正式發布；`travel-route` ACTIVE v27。Android standalone PWA 松山案例仍待實機驗收；不以版本發布或診斷欄位部署視為根因已解決。
 
-### 2026-12-05 — Transit Provider 實際出發時間診斷補強（LOCAL PASS）
+### 2026-12-05 — Transit Provider 實際出發時間診斷補強（V3.11.23 PRODUCTION DEPLOYED）
 
 **授權範圍**
-- 使用者同意只補強診斷，先不修改路線計算邏輯。
-- 不部署正式 Edge、不修改 DB／Secrets／Google API quota、不執行 commit／push。
+- 使用者同意補強診斷，不修改路線計算邏輯；其後明確授權以 V3.11.23 進行發布。
+- 僅部署 `travel-route` Edge Function 與 GitHub Pages 前端；不新增 DB migration／schema／正式資料，不變更 Secrets／Cron／Google API quota。
 
 **實作**
-- `travel-route/index.ts`：在有效 Route Diagnostics correlation 下，對 Transit primary／daytime fallback 各輸出一筆 `diagnostic_route_reference_departure`，包含 `tripDepartureDate`、`activeDay`、本次採用的 `requestedDepartureTime`、起點 `timeZone`、`attemptPurpose` 及實際計算後 `providerDepartureTime`（UTC ISO 8601）。
-- `travel-route/diagnostics.ts`：每筆 `diagnostic_route_provider_attempt_started` 增加 `attemptPurpose`；Transit attempt 同時記錄實際放入 Google Routes request body 的 `departureTime`。因此可將參考日期計算結果與實際 outbound 欄位直接比對。
-- 不記錄起訖 Place ID、Trip ID、原始 Provider response body、API key 或其他行程內容；沒有有效診斷 correlation 時維持不輸出診斷 log。未改動時間計算、fallback 決策、Provider request 欄位或結果解析邏輯。
+- Transit primary／daytime fallback 各記錄參考出發時間及其用途；Provider attempt 同時記錄實際送出的 `departureTime`，可用同一 correlation ID 比對。
+- 診斷紀錄不包含起訖 Place ID、Trip ID、原始 Provider response body 或 API key；沒有有效診斷 correlation 時不增加診斷 log。
+- 未修改路線時間計算、fallback 決策、Provider request 行為或結果解析邏輯。
 
-**驗證**
-- 首次 Deno typecheck 發現新增測試中的 closure assignment narrowing 問題；改以 request body 字串陣列保存測試輸入，未變更產品邏輯。
-- `deno test supabase/functions/travel-route/diagnostics.test.ts`：**7 passed／0 failed**。
-- `deno check supabase/functions/travel-route/index.ts`：PASS。
-- `git diff --check`：PASS。
-- 測試確認 Transit 診斷時間與實際 outbound request `departureTime` 相同，且 log 不含測試 Place ID。
-- 尚未執行完整 `npm run lint`／`npm run build`；本輪僅做 Edge diagnostics focused regression 與 Edge typecheck。
+**驗證與發布**
+- Route diagnostics／時間回歸：**15 passed／0 failed**。
+- `npm run lint`、完整 `npm run build`（含 TypeScript、PWA 與 postbuild checks）、Route verifier、Edge `deno check`、文件連結（192 份 Markdown／495 個本地目標）、`git diff --check`：PASS。
+- GitHub Pages 公開 metadata 為 `3.11.23`，minimumSupportedVersion=`3.9.27`、`forceUpdate=false`；66 個公開檔案全部 HTTP 200，正規化 CRLF／LF 後 SHA-256 66/66 相符。
+- 正式 `travel-route` ACTIVE v27；CORS OPTIONS HTTP 200；無 Bearer token 的合法 JSON POST 由函式授權檢查拒絕（403）。
+- Release source commit `fbb9053570e093f2b273e6a57a8a3b57e31b9536`；annotated tag `v3.11.23`；GitHub Pages artifact `6d712e10bdedf80f9a684cc18e088367b2d8d08a`，workflow #47502312333 SUCCESS。
 
 **下一步**
-- 需先依一般發布／部署授權流程將診斷補強部署至正式 `travel-route`；目前正式版本仍為 ACTIVE v26，尚不會產生新欄位。
-- 部署後在 Android standalone PWA 完整關閉再開啟，重做松山 D5 Transit 手動估算，使用同一 correlation ID 對照 `diagnostic_route_reference_departure` 與 Provider attempt started／completed，判讀兩次 outbound 時間及 `no_route`／其他結果。
-- M-02 仍 IN PROGRESS，不以診斷補強本身視為問題已解決或實機驗收 PASS。
+- Android standalone PWA 完整關閉再開啟，重做松山 D5 Transit 手動估算；以同一 correlation ID 對照參考時間、實際送出時間及 Provider 結果。
+- M-02 仍 IN PROGRESS；尚未取得部署後 Android standalone 實機證據，不宣稱問題已解決或 M-02 Exit PASS。
