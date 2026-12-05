@@ -14,6 +14,16 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.21",
+    date: "2026-12-05",
+    isMandatoryRelease: false,
+    notes: [
+      "修正 Transit 出發時間依路線起點 IANA 時區轉換，並以當地 12:00 作為日間 fallback。",
+      "修正 Google Routes API 省略／空 routes 欄位時的 no_route 分類。",
+      "Android standalone PWA 松山 Transit 案例實機驗收仍待補。",
+    ],
+  },
+  {
     version: "3.11.20",
     date: "2026-12-04",
     isMandatoryRelease: false,

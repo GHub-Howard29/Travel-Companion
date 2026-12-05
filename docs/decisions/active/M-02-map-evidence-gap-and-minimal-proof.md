@@ -132,3 +132,76 @@
 - GitHub Pages artifact commit `7981f1c5dd855eb411e1f05ccf07e3af1fdd078f`，Pages API build status `built`；公開 metadata 為 `3.11.21`／`2026-12-05`。dist 66 個檔案全部 HTTP 200，正規化 CRLF／LF 後 SHA-256 與本機 dist 全數一致。
 - Google Time Zone API 已啟用，既有 Maps Server Key 的 API target restrictions 保留 Places／Routes 並新增 Time Zone API；專案每日 quota `100`，一次 Taipei smoke 回 `Status=OK`、`timeZoneId=Asia/Taipei`。未輸出或更換 key，未修改 Supabase Secrets。
 - 無新增 DB migration／schema／正式資料／Supabase Secrets／Cron 變更。Android standalone PWA 松山 Transit 案例仍待使用者實機驗收；在此之前不宣稱 M-02 整體 Exit PASS。
+
+### 2026-12-05 — V3.11.21 Transit 再現：Google Maps 有路線、PWA 無結果
+
+**使用者操作順序**
+- 進入管理 → 選擇交通方式；目視初始為開車 → 手動切換大眾運輸 → 等待結果，PWA 顯示查不到可用路線 → 切回開車，正常取得結果 → 再切大眾運輸，仍顯示查不到路線 → 結束。
+- 使用者之後點選地圖外連，Google Maps 顯示多組伊予鐵道／步行轉乘方案；截圖上方為「立即出發」，列出約 13:40 起的班次。這證明 Google Maps 對其外連條件有路線，不等同證明與 Edge Routes API 的出發日期／時間及起訖 Place ID 完全相同。
+
+**PWA Route Diagnostics（上傳 Session）**
+- Session `e72734b6-5067-4d98-b0d0-85e0cba61e00`；App `3.11.21`；source commit `2ee6f7a8dd3d9d65d5efabf19aa5bb81ccc2c2e9`；裝置紀錄為 Chrome／Windows、`standalone=false`。全 Session 174 events persisted、writeFailed／dropped／truncated 均為 0，但 `rejectedFieldCount=55`、integrity `incomplete`；本次 Route 必要欄位仍可用。
+- 第一次 Transit：correlation `4dfca15b-af03-4981-a110-f2d64b87a60b`，PWA generation 11，Edge 回 HTTP 502（2,282 ms）。正式 `travel-route` ACTIVE v25 logs 對應 Provider attempt 1／2 均 HTTP 200，`resultPresent=false`、`resultKind=no_route`（分別 109／158 ms）；cache miss、reservation claim 與 query-slot claim 均成功。
+- 切換 Drive：correlation `c2c974ec-64da-4362-929e-fa61d0903906`，generation 12，HTTP success、`cached=true`、636 ms；這是既有 Drive cache hit，不是 Transit 成功的對照。
+- 第二次 Transit：correlation `51458315-fa3f-4637-9351-be686cd72c5b`，PWA generation 13，Edge 回 HTTP 502（700 ms）。正式 v25 logs 對應 Provider attempt 1／2 均 HTTP 200，`resultPresent=false`、`resultKind=no_route`（分別 74／56 ms）；cache miss、reservation claim 與 query-slot claim 均成功。
+- 兩次 Transit 都有兩次 Provider attempt；不是前端未發 request，也不是 cache hit、reservation busy 或 query-slot 拒絕。v25 已將合法省略／空 `routes` 分類為 `no_route`，本次日誌直接證實目前 Provider 回應已分類為 `no_route`，不再是 v24 的 `malformed` 分類問題。PWA 顯示的「查不到路線」與這個 no-route 結果一致。
+
+**目前判讀與限制**
+- 本次新證據將問題進一步定位為：Routes API 對兩次 Transit 查詢均回 HTTP 200、但沒有可用 route；v25 正確分類為 `no_route`，所以 Edge 以 502 回傳目前查不到路線。這不是「Provider 有回路線但 PWA 沒有採用／顯示」的證據。
+- Google Maps 截圖選擇「立即出發」，顯示約 13:40 的班次。唯讀 source 核對已確認 `handleRouteBrowse()` 產生的 Google Maps URL 只帶 `api=1`、起訖文字、`travelmode` 及可選的起訖 Place ID；**沒有帶入行程日期、卡片離開時間或 `departure_time`**，因此 Google Maps 以「立即出發」顯示當下約 13:40 的路線。
+- 相對地，PWA 的 `ItineraryPage.tsx` 將行程卡片 `origin.departureTime || origin.time`、`trip.departureDate`、`activeDay` 傳給 `getRouteEstimate()`；Edge v25 的 `getReferenceDeparture()` 依行程日期的星期選取參考日期，再用卡片 HH:mm 與起點 IANA timezone 轉成 UTC。Transit fallback 另以同一參考日期當地 12:00 查詢。兩邊目前不是相同的出發時間／日期條件；Google Maps 顯示現在有班次，不能反證 Routes API 在 PWA 指定的參考時間也應有班次。
+- 因此目前最強解釋是**查詢時間條件不同**，而不是「Google Maps 已證明同一條路線存在，但 PWA 收到後未顯示」。兩次 v25 Provider attempts 都是 HTTP 200／`no_route`，PWA 的查無路線狀態與回應一致。尚未直接從本次 PWA diagnostics 取得實際 request departure instant／Place ID，故仍需核對本次卡片 HH:mm、activeDay 及 Edge reference date 是否符合預期；不能先歸因為 v25 時區轉換失效或 UI 顯示缺陷。
+- 本 Session 明確記錄 `standalone=false`，因此它是桌面 Chrome 網頁環境的有效新案例，但不能取代 M-02 原定 Android standalone PWA 驗收。
+- **下一步（本次核對後更新）：** 已確認 2027/02/13 相對 2026/12/05 為 70 天，超過 Google Maps Transit Partner 文件所述兩個月遠期行程範圍；但本專案 Edge v25 並未把該未來日期直接送給 Routes API，而是只取目標日期星期，再選擇目前附近相同星期的參考日期。以本次操作時間 2026-12-05T04:35:23Z、目標星期六計算，參考日期為 2026/12/05。故「超過兩個月」可解釋 Google Maps 若直接查 2027/02/13 時可能缺少時刻表，不能直接解釋本次 PWA 對 2026/12/05 參考日期的 no_route。仍須核對本次卡片 departureTime／activeDay／trip departureDate，尤其卡片時間是否早於目前時間；本次診斷沒有保存這些欄位或實際 Provider departure timestamp。暫不修改程式、測試、DB、Secrets、Edge Function 或部署。
+
+### 2026-12-05 — Google Transit 遠期時刻表限制與 PWA 參考日期核對
+
+**Google 官方資料**
+- Google Transit Partners「General errors」將「We don't have the most recent timetables for this area」列為常見回報問題；同頁對「No transit schedule data available」列出多種可能原因，包括指定時間沒有可行班次、GTFS feed 已到期／有錯誤，以及行程超過兩個月。該文件不能證明畫面上的特定警告必然由兩個月限制造成，但確認兩個月是 Google Maps Transit 的遠期行程限制之一：[Google Transit Partners — General errors](https://support.google.com/transitpartners/answer/10761734?hl=en)。
+- Google Transit feed 說明指出，多數服務 feed 的有效資料通常在 60 天內到期；若未延伸或更新服務期間，可能出現資料缺口；feed 更新文件亦要求在舊 feed 到期前更新並維持服務日期連續：[Update data in the static feed](https://support.google.com/transitpartners/answer/6377344?hl=en)。
+- Google Routes API Transit 的 API 層接受未來最多 100 天，但官方同時提醒遠期班次會變動，不能保證預測結果一致：[Routes API — Get a transit route](https://developers.google.com/maps/documentation/routes/transit-route)。因此 Routes API 的 100 天參數上限，不代表 Google Maps App／底層業者 feed 能提供完整 100 天的時刻表。
+
+**與本次 PWA 請求的關係**
+- 2026/12/05 至 2027/02/13 相差 70 天；按日曆兩個月界線 2027/02/05 計算，2027/02/13 超出 8 天。
+- 但 supabase/functions/travel-route/routeTime.ts 的 getReferenceDeparture()（本機目前 V3.11.21 source）先從 tripDepartureDate + activeDay 取得目標星期，再從目前日期附近選出同星期參考日期；它沒有把 2027/02/13 原樣作為 Routes API departure date。
+- 本次 Session 的操作時間為 2026-12-05T04:35:23Z，即日本當地 13:35 左右。若目標日為 2027/02/13（星期六），目前附近相同星期的參考日期計算為 2026/12/05。實際 Provider 查詢時間仍由卡片 departureTime 決定；fallback 為參考日期當地 12:00。
+- 因此，70 天遠期限制可能影響使用者在 Google Maps 手動指定 2027/02/13 的查詢，但本次 PWA Edge v25 實際採用的是 2026/12/05 的同星期參考日期，不能把本次 no_route 直接歸因為 2027/02/13 超過兩個月。
+- 本次 Google Maps 外連已核對未帶行程日期／卡片時間，畫面為「立即出發」；所以該截圖本身也不是 2027/02/13 的遠期班次驗證。
+- 使用者提供的行程截圖已明確確認：D5 為 2027/02/13（六）；起點「松山大和魯內酒店」抵達 08:00、離開 08:30；終點「特急宇和海 7 號／或開車」抵達 09:14、離開 09:49。故本次 Transit 估算的卡片出發時間為 08:30 JST。
+- 以本次參考日期 2026/12/05 配合 08:30 JST 換算，Provider departure timestamp 為 2026-12-04T23:30:00Z。截圖手機時間為 13:16 JST；Route Diagnostics 操作時間為 2026-12-05T04:35:23Z（13:35:23 JST）。因此 PWA 查詢時間比當時操作時間早約 4 小時 46 分至 5 小時 5 分。
+- Google Routes API 官方規格明確允許 Transit 查詢過去最多 7 天，因此 08:30 已過去並不代表 API request 非法或必然被拒絕；但它代表 PWA 查的是當天已過的班次時刻，而 Google Maps 外連未帶行程日期／卡片時間，畫面採「立即出發」。兩者不是同一查詢條件，不能直接用 Google Maps 現在有路線來反證 PWA 08:30 的歷史時刻查詢應有路線：[Routes API computeRoutes](https://developers.google.com/maps/documentation/routes/reference/rest/v2/TopLevel/computeRoutes)。
+- PWA diagnostics 未保存本次完整的 departureTime／activeDay／tripDepartureDate／Provider timestamp；但使用者截圖已補足卡片時間，且 Edge v25 source 的參考日期演算法已核對。仍需以相同起訖 Place、相同 2026/12/05 08:30 JST 條件做對照，才可判定 no_route 是否符合當時歷史班次資料。
+
+**目前判定**
+- 2027/02/13 超過 Google Maps Transit 兩個月遠期範圍，是使用者在 Google Maps 直接查未來日期時的合理限制線索；但不是本次 PWA no_route 的直接根因證據，因 PWA 已映射至近端參考日期。
+- 本次 PWA 實際參考時刻是 2026/12/05 08:30 JST，已比操作時間早約五小時；Google Maps 外連則採立即出發。先前兩者比較不等時，不能據此判定 PWA parser／API 異常。
+- 本段當時提出的 Google Maps／Provider 同時刻對照方案，已由後續 source 核對及 TDD 確認更直接的參考日期缺陷取代；最新根因、修正及唯一 Next Move 以本文件後續「同日參考出發時間已過：TDD 修正」段落為準。
+- 本輪只做 source／官方文件唯讀核對；未修改程式、測試、DB、Secrets、Edge Function 或部署。
+
+### 2026-12-05 — 同日參考出發時間已過：TDD 修正（LOCAL PASS）
+
+**使用者操作條件與根因**
+- 使用者截圖確認 D5 為 2027/02/13（六），起點松山大和魯內酒店離開時間 08:30 JST；Route Diagnostics 操作時間為 2026-12-05T04:35:23Z（13:35:23 JST）。
+- `2026-12-04T23:30:00Z` 與 `2026/12/05 08:30 JST` 是同一個 instant，UTC 日期前一天是正常表示，並非時區轉換錯誤。先前將 UTC 日期變更描述成時區錯誤，已更正。
+- 真正缺陷位於 `getReferenceDeparture()` 的參考日期選擇：它選出 2026/12/05 這個符合星期六的參考日期後，雖然依 IANA 時區正確轉換 08:30，卻沒有比較該 instant 是否已早於當下 13:35 JST，因此把已過的當日 08:30 傳給 Provider。Transit fallback 當地 12:00 在同一操作時間也已過，亦受相同缺口影響。
+
+**TDD 與最小修正**
+- RED：新增「同星期且當地指定出發時間已過」回歸測試；修正前實際值為 `2026-12-04T23:30:00.000Z`（12/05 08:30 JST），預期為 `2026-12-11T23:30:00.000Z`（12/12 08:30 JST），測試依預期失敗。
+- GREEN：在 `routeTime.ts` 完成既有候選時間的 IANA local datetime 轉換後，取得當下與候選時間的當地日期；只有當候選日期就是當地今天、且候選 instant 小於或等於 now 時，才把參考日期往後移 7 天並重新轉換。主要出發時間及 12:00 fallback 共用此邏輯。
+- 保留既有參考日期策略：若原候選是今天以前的最近同星期日期，不因其時間已在過去而一律改成未來日期；避免改變既有以近端歷史同星期資料作為參考的行為。既有測試持續覆蓋此相容性。
+- 新增測試涵蓋：同日時間已過移至下週、同日時間尚未到仍保留今天、時間恰好等於 now 時移至下週，以及 fallback 當地 12:00 已過移至下週。
+
+**驗證證據**
+- RED：新回歸測試在修正前 FAIL，實際值與預期值差一週，確認測試命中目標缺陷。
+- `npm run test:route-edge-diagnostics`：**14 passed／0 failed**（Route time 8 項、diagnostics 6 項）。
+- `deno check supabase/functions/travel-route/index.ts`：PASS。
+- `npm run verify:travel-route`：PASS。
+- `npm run lint`：PASS。
+- `npm run build`：PASS，包含 TypeScript、既有驗證鏈、production bundle、PWA 及 postbuild checks。
+- 本次執行環境：Deno 2.9.8、Node v22.23.2、npm 10.9.8（公司主機 TPEPC-TM7503-01，已使用專案 Node 路徑）。
+- Git 工作樹原有兩份 M-02 文件未提交修改予以保留；本輪新增／修改範圍為 `routeTime.ts`、`routeTime.test.ts` 及 M-02 文件。 `git diff --check` PASS。
+
+**狀態與邊界**
+- 本機程式與自動化驗證 PASS；正式 Supabase `travel-route` 仍是 ACTIVE v25，尚未包含本次參考日期修正。
+- 未呼叫 Google Routes／Time Zone API，未修改 DB、Secrets、配額或正式 Edge，未執行 commit／push／部署。
+- M-02 保持 IN PROGRESS。使用者已指定本次版本為 V3.11.22 並授權進行完整發布流程；目前進入候選驗證與發布階段。正式 Edge 部署後，再以 Android standalone PWA 重做松山案例，確認 Provider request 的當地出發時間及回傳結果；本機測試 PASS 不代替正式實機驗收。

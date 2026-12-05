@@ -90,12 +90,32 @@ export const getReferenceDeparture = (
     candidate.setUTCDate(candidate.getUTCDate() + 1);
   }
 
-  return localDateTimeToUtc(
+  let departure = localDateTimeToUtc(
     candidate.getUTCFullYear(),
     candidate.getUTCMonth() + 1,
     candidate.getUTCDate(),
     hour,
     minute,
     timeZone,
-  ).toISOString();
+  );
+
+  const nowLocal = getTimeZoneParts(now, timeZone);
+  const departureLocal = getTimeZoneParts(departure, timeZone);
+  const isSameLocalDateAsNow = departureLocal.year === nowLocal.year &&
+    departureLocal.month === nowLocal.month &&
+    departureLocal.day === nowLocal.day;
+
+  if (isSameLocalDateAsNow && departure.getTime() <= now.getTime()) {
+    candidate.setUTCDate(candidate.getUTCDate() + 7);
+    departure = localDateTimeToUtc(
+      candidate.getUTCFullYear(),
+      candidate.getUTCMonth() + 1,
+      candidate.getUTCDate(),
+      hour,
+      minute,
+      timeZone,
+    );
+  }
+
+  return departure.toISOString();
 };
