@@ -95,7 +95,7 @@
 | M-02-A | COMPLETE | M-01 主檔、決策索引及 M-01-E 歷史限制核對 | 無 M-01 Exit 阻塞；M-01-B UI 後驗收及 Transit-specific hydration 僅列後續候選，不重開 M-01 |
 | M-02-B | COMPLETE | 使用者實機診斷 Session `bd09f628-e7af-4f27-ae11-38bf117d7669`；PWA correlation `33f874df-e354-4207-90ee-25024f58bc6f` 與正式 Edge logs 對照；v24 Provider attempt 兩次 HTTP 200／malformed | 已定位失敗在 Edge `requestRoute()` 的 Provider response／parser 邊界；非 PWA 未送出、cache／reservation／query-slot、HTTP／network／timeout 或 UI 採用問題。日本 08:30 被轉成 17:30 JST 的正式程式缺陷亦確認 |
 | M-02-C | COMPLETE（根因組合高可信；Provider 原始 body 未留存） | 正式 v24 source、兩次 Provider attempt logs、使用者卡片時間、Google Routes API response contract、Protocol Buffers ProtoJSON repeated-field 規格 | 最可能根因：08:30 JST 被錯轉為 17:30 JST，fallback 再查 21:00 JST；無路線時空 repeated `routes` 可能在 JSON 中省略，v24 parser 將缺失欄位誤判 malformed。原始 body 未留存，故不宣稱本次 payload shape 已直接證實。最小修正方案見下方 |
-| M-02-D | LOCAL IMPLEMENTATION COMPLETE／LOCAL VERIFICATION PASS；V3.11.21 正式部署待執行 | `routeTime.ts`／`diagnostics.ts`／`index.ts`、Deno regression、Route static verification、lint、完整 build | 兩項最小修正已實作：以起點 Place Details 座標解析 IANA timezone，再依當地 wall-clock 產生 UTC instant；省略或空 `routes` 分類為 `no_route`。10 項 Deno tests、Route contract verification、`deno check`、全專案 lint、完整 build 均 PASS。Google Time Zone API 已啟用；現有 Maps Server Key 已允許該 API，專案每日配額已設為 100 次。正式 travel-route Edge 部署納入 V3.11.21 發布流程，Android PWA 松山案例待部署後實機驗收。 |
+| M-02-D | LOCAL IMPLEMENTATION COMPLETE／LOCAL VERIFICATION PASS／PRODUCTION EDGE DEPLOYED（ACTIVE v25）；Android PWA 實機驗收待補 | `routeTime.ts`／`diagnostics.ts`／`index.ts`、Deno regression、Route static verification、lint、完整 build、正式 Edge v25 | 兩項最小修正已實作：以起點 Place Details 座標解析 IANA timezone，再依當地 wall-clock 產生 UTC instant；省略或空 `routes` 分類為 `no_route`。10 項 Deno tests、Route contract verification、`deno check`、全專案 lint、完整 build 均 PASS。Google Time Zone API 已啟用；現有 Maps Server Key 已允許該 API，專案每日配額已設為 100 次。正式 `travel-route` Edge 已部署 ACTIVE v25；CORS OPTIONS HTTP 200，無登入授權的合法 JSON 請求回 403。Android PWA 松山案例仍待實機驗收。 |
 
 ## 6. 下一步
 
@@ -114,14 +114,21 @@
 - 未修改正式 Edge／DB／Secrets，未部署，未執行 Git 操作。工作樹原有 M-01／T-01／fixture 未提交變更均保留。
 
 **下一步與授權界線**
-- M-02-D 本機實作與自動化驗證已完成；正式驗收尚未完成。
+- M-02-D 本機實作與自動化驗證已完成，正式 `travel-route` Edge 已部署 ACTIVE v25；Android standalone PWA 松山案例實機驗收尚未完成。
 - Google Cloud 專案 `keen-enigma-483806-i9` 已啟用 **Google Time Zone API**；既有 Maps Server Key 的 API target restrictions 保留 Places／Routes，並新增 Time Zone API。`timezone-backend.googleapis.com/billable_default` 專案每日 quota override 已設定為 100 次，核對 EffectiveLimit=100。Billing enabled；一次實際 Taipei smoke request 回 `Status=OK`、`timeZoneId=Asia/Taipei`。未輸出或更換 API key／Supabase Secrets。
-- 使用者於 2026-12-05 核准 V3.11.21 完整發布流程；正式 `travel-route` Edge 部署依本次發布授權執行。Android PWA 松山案例重測仍須在部署後由實際 Android standalone PWA 操作驗收，不以本機測試或 Edge smoke 代替。
+- 使用者於 2026-12-05 核准 V3.11.21 完整發布流程；正式 `travel-route` Edge 已部署 ACTIVE v25。部署後 CORS OPTIONS smoke HTTP 200，缺少登入授權的合法 JSON POST 回 403。Android PWA 松山案例重測仍須由實際 Android standalone PWA 操作驗收，不以本機測試或 Edge smoke 代替。
 
 ### 2026-12-05 — 授權後既有實作復核（LOCAL VERIFICATION PASS）
 
 - 以目前工作樹中的 M-02-D 修改為基礎完成唯讀程式審查；本輪未新增或修改程式碼。確認 Transit cache miss 後先以起點 Place Details 取得座標，再呼叫 Google Time Zone API 取得 IANA `timeZoneId`，並以該時區轉換行程 wall-clock `HH:mm`；fallback 使用同一地點當地 12:00。時區解析失敗會明確回報，且不消耗 Route query slot；Drive／Walk 不呼叫時區 API。
 - 確認 Provider HTTP 200 的 object payload 若省略 `routes` 或回傳空 array，會分類為 `no_route`；明確錯誤型別仍分類為 `malformed`。
 - 新鮮驗證：`npm run test:route-edge-diagnostics` **10 passed／0 failed**；`npm run verify:travel-route` PASS；`deno check supabase/functions/travel-route/index.ts` PASS；`npm run lint` PASS；`npm run build` PASS（含完整既有驗證鏈、TypeScript、production bundle、PWA 及 postbuild checks）。環境：Node v22.23.2／npm 10.9.8／Deno 2.9.8。
-- 本段 LOCAL VERIFICATION 階段尚未執行 Google Cloud API 實際呼叫或正式 Edge 部署；後續已於 2026-12-05 完成 Google Time Zone API 啟用、既有 key API target restriction 與每日 quota 設定，詳見上方「下一步與授權界線」。正式 Edge 部署及 Android PWA 松山案例驗收仍待本次發布流程與實機操作。
-- 本次 API 啟用只修改 Google Cloud API service 狀態、既有 Maps Server Key 的 API target restriction 及專案 quota override；未修改 Supabase Secrets、正式 DB、migration 或程式碼，未部署 Edge Function，未執行 Git 操作。保留工作樹中 M-01／T-01／fixture 變更。
+- 本段 LOCAL VERIFICATION 階段尚未執行 Google Cloud API 實際呼叫或正式 Edge 部署；後續已於 2026-12-05 完成 Google Time Zone API 啟用、既有 key API target restriction、每日 quota 設定，並於 V3.11.21 將 `travel-route` 部署為 ACTIVE v25。正式 Android PWA 松山案例驗收仍待實機操作。
+- 本次 API 啟用只修改 Google Cloud API service 狀態、既有 Maps Server Key 的 API target restriction 及專案 quota override；未修改 Supabase Secrets、正式 DB、migration 或程式碼。Edge Function 部署與 Git 操作依後續 V3.11.21 發布流程完成。
+
+### 2026-12-05 — V3.11.21 正式發布與部署（PRODUCTION EDGE DEPLOYED）
+- Git source commit `2ee6f7a8dd3d9d65d5efabf19aa5bb81ccc2c2e9`；annotated tag `v3.11.21`（tag object `594563ba40c0997b97b69447bc3b6e5a88ddd1af`）；`develop`／`main` 均同步至 source commit。
+- Supabase project `omnnmpcbcicpltkkobae` 的 `travel-route` Edge Function 已部署為 ACTIVE v25；`weather-forecast` 維持 ACTIVE v23。CORS OPTIONS 回 HTTP 200；缺少登入授權的合法 JSON POST 回 HTTP 403。
+- GitHub Pages artifact commit `7981f1c5dd855eb411e1f05ccf07e3af1fdd078f`，Pages API build status `built`；公開 metadata 為 `3.11.21`／`2026-12-05`。dist 66 個檔案全部 HTTP 200，正規化 CRLF／LF 後 SHA-256 與本機 dist 全數一致。
+- Google Time Zone API 已啟用，既有 Maps Server Key 的 API target restrictions 保留 Places／Routes 並新增 Time Zone API；專案每日 quota `100`，一次 Taipei smoke 回 `Status=OK`、`timeZoneId=Asia/Taipei`。未輸出或更換 key，未修改 Supabase Secrets。
+- 無新增 DB migration／schema／正式資料／Supabase Secrets／Cron 變更。Android standalone PWA 松山 Transit 案例仍待使用者實機驗收；在此之前不宣稱 M-02 整體 Exit PASS。
