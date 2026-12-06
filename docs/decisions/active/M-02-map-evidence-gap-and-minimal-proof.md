@@ -1,7 +1,7 @@
 # M-02 — Map 遺留問題、新發現缺陷與功能驗收
 
 - **主線：** M（Map）
-- **狀態：** ACCEPTED／IN PROGRESS（2026-12-04 使用者核准調整定位；M-01 已 PASS）
+- **狀態：** ACCEPTED／COMPLETE（2026-12-06；M-01 已 PASS；方案 B 全部驗收完成）
 - **前置：** M-01 PASS。
 - **獨立性／等待：** 不等待 W／S／T；若涉及 Workspace trigger，引用 S 線資料，不重做 Workspace 調查。
 - **前階段：** [M-01](M-01-map-route-request-validity-persistence.md) 已完成 Route estimate 呼叫、有效性、觸發、cache/provider 分層及保存／Cloud hydration 驗證。M-02 不重開 M-01 已 PASS 案例。
@@ -115,7 +115,7 @@
 | M-02-A | COMPLETE | M-01 主檔、決策索引及 M-01-E 歷史限制核對 | 無 M-01 Exit 阻塞；M-01-B UI 後驗收及 Transit-specific hydration 僅列後續候選，不重開 M-01 |
 | M-02-B | COMPLETE | 使用者實機診斷 Session `bd09f628-e7af-4f27-ae11-38bf117d7669`；PWA correlation `33f874df-e354-4207-90ee-25024f58bc6f` 與正式 Edge logs 對照；v24 Provider attempt 兩次 HTTP 200／malformed | 已定位失敗在 Edge `requestRoute()` 的 Provider response／parser 邊界；非 PWA 未送出、cache／reservation／query-slot、HTTP／network／timeout 或 UI 採用問題。日本 08:30 被轉成 17:30 JST 的正式程式缺陷亦確認 |
 | M-02-C | COMPLETE（根因組合高可信；Provider 原始 body 未留存） | 正式 v24 source、兩次 Provider attempt logs、使用者卡片時間、Google Routes API response contract、Protocol Buffers ProtoJSON repeated-field 規格 | 最可能根因：08:30 JST 被錯轉為 17:30 JST，fallback 再查 21:00 JST；無路線時空 repeated `routes` 可能在 JSON 中省略，v24 parser 將缺失欄位誤判 malformed。原始 body 未留存，故不宣稱本次 payload shape 已直接證實。最小修正方案見下方 |
-| M-02-D | LOCAL IMPLEMENTATION COMPLETE／LOCAL VERIFICATION PASS／PRODUCTION EDGE DEPLOYED（ACTIVE v25）；Android PWA 實機驗收待補 | `routeTime.ts`／`diagnostics.ts`／`index.ts`、Deno regression、Route static verification、lint、完整 build、正式 Edge v25 | 兩項最小修正已實作：以起點 Place Details 座標解析 IANA timezone，再依當地 wall-clock 產生 UTC instant；省略或空 `routes` 分類為 `no_route`。10 項 Deno tests、Route contract verification、`deno check`、全專案 lint、完整 build 均 PASS。Google Time Zone API 已啟用；現有 Maps Server Key 已允許該 API，專案每日配額已設為 100 次。正式 `travel-route` Edge 已部署 ACTIVE v25；CORS OPTIONS HTTP 200，無登入授權的合法 JSON 請求回 403。Android PWA 松山案例仍待實機驗收。 |
+| M-02-D | COMPLETE／V3.11.24 PRODUCTION DEPLOYED／REAL-DEVICE ACCEPTANCE PASS | `routeTime.ts`／`diagnostics.ts`／`index.ts`、Deno regression、Route static verification、lint、完整 build、正式 Edge v28、使用者兩項實機驗收回報 | 兩項最小修正已實作：以起點 Place Details 座標解析 IANA timezone，再依當地 wall-clock 產生 UTC instant；省略或空 `routes` 分類為 `no_route`。後續自動化、lint、完整 build 與 V3.11.24 正式部署均依 §284–290 及方案 B SOP 驗證通過。2026-12-06 使用者確認 Android standalone PWA reload／完整關閉重開後 Transit 選擇、卡片資料及起訖點連結保留；第二裝置開啟同一行程後雲端讀回一致，兩項實機驗收 PASS。 |
 
 ## 6. 下一步
 
@@ -288,3 +288,12 @@
 - `fake-indexeddb` 原已列於 package manifest／lock，僅本機 node_modules 缺少安裝；依既有 Lockfile 執行 `npm ci --include=dev --ignore-scripts` 後完成安裝，未變更依賴版本或宣告。完整 `npm run build`、`npm run postbuild`、`npm run lint`、Route diagnostics／route time **19 passed／0 failed**、ADR001 Cloud Save、行程交通／排序、Route verifier、reservation、Pending idempotency、workspace recovery、Deno check、docs-links（193 份 Markdown／504 個本地目標）及 `git diff --check` 均 PASS。
 - `test:adr001-cloud-save-service` 已移除要求保留舊版保存路徑的過時斷言，改驗證目前版本復原／CAS 與非行程欄位專用保存流程；測試 PASS。
 - V3.11.24 已正式發布：程式 source commit `84f7c12`、annotated tag `v3.11.24` 已推送；GitHub Pages workflow #133 SUCCESS，公開 metadata 3.11.24、dist 66 個檔案全部 HTTP 200；正式 `travel-route` ACTIVE v28，CORS OPTIONS 200、合法 routeEstimate 未登入 POST 403。自動化及建置驗證通過，細節見 NAVITIME 評估／SOP §2「V3.11.24 發布後確認」。Android standalone PWA 實際操作及跨裝置雲端同步驗收仍未完成。故 M-02 維持 IN PROGRESS，不宣告 B-5／B-6 全部完成。
+
+### 2026-12-06 — V3.11.24 使用者實際操作回報
+
+- **日本 Transit unavailable 情境：** 使用者實際操作確認，原先無法取得大眾運輸規劃結果時，現在可保存最後選擇的交通方式，返回主畫面；原有規劃失敗畫面上的 Google Maps 外連入口仍可正常使用，並能開啟起點、終點正確的 Transit 路線規劃。此結果符合原有入口不變及失敗後保存／卡片連結的主要操作要求。
+- **台灣 Transit success 情境：** 使用者確認 Google API 可正常取得大眾運輸規劃結果，估算時間正常顯示於 UI；既有成功規劃流程未因本次修改而回歸失效。
+- **證據界線：** 本次及後續均為 Product Owner 實際操作回報；不推定未回報的其他裝置、資料或環境狀態。
+- **目前驗收判定：** B-5 #14 規劃失敗當下既有外連入口與正確起訖點操作，依使用者回報 PASS；B-5 #15 的失敗後保存、返回及卡片間 Transit 連結主要流程依回報 PASS。台灣有效 Transit 時間顯示依回報 PASS；Android standalone PWA reload／完整關閉重開後設定及資料保留 PASS；第二裝置雲端讀回一致 PASS。
+- **最終驗收結果（2026-12-06）：** 使用者確認 Android standalone PWA 重新載入及完整關閉後重新開啟，日本行程的 Transit 選擇、卡片資料及正確起訖點連結均保留，PASS；第二台裝置開啟同一行程後，雲端讀回結果一致，PASS。兩項結果均為 Product Owner 實際操作回報。
+- **M-02 Exit 判定：** M-02-A／B／C／D 均 COMPLETE；方案 B B-5／B-6 的必要驗收已依自動化驗證、V3.11.24 正式部署及使用者實機回報完成。M-02 整體 ACCEPTED／COMPLETE（2026-12-06）。
