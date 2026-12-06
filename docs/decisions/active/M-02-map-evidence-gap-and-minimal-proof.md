@@ -38,7 +38,27 @@
 
 ## 3. 完成條件（PASS）
 
-- 每個納入問題均有明確影響、根因證據及排除／保留的假設。
+### 3.1 方案 B 決策（Accepted，2026-12-06；取代方案 A）
+
+- 日本大眾運輸維持既有 Google Routes API，不新增 NAVITIME 或其他路線服務商。
+- 有效 Transit 路線正常顯示估算時間；無有效估算時以非阻斷提示呈現，使用者仍可編輯、保存行程。
+- Transit estimate 是可缺省的衍生資料；卡片／Trip 保存、Pending、Lease／CAS、local persistence、cloud sync 均維持既有交易規則。估算失敗不得阻止行程保存；保存失敗不得偽裝成估算失敗或保存成功。
+- 估算失敗只清除受影響路段失效的 estimate，保留 `travelModeToNext=transit` 及其他非路線欄位；不得讓錯誤起訖點／錯誤 mode 的舊 estimate 經 merge、rebase、reload 或跨裝置讀取復活。
+- Google Maps Transit 外部規劃入口獨立於 estimate 狀態；估算成功、失敗、過期、尚未查詢均可用正確起訖點開啟。
+
+### 3.2 保存失敗與錯誤分類驗收（B-1 至 B-6）
+
+方案 B 的完整規範、錯誤分類矩陣、失敗邊界及 12 項驗收案例，唯一權威文件為 [NAVITIME 評估／SOP §2「方案 B」](M-02-NAVITIME-transit-provider-evaluation-and-sop.md)。雖文件保留 NAVITIME 歷史證據，其 §2 的方案 B 是現行 Accepted 決策；不得以本階段摘要取代該規範。
+
+以下為 M-02 執行時的最低 Exit 門檻：
+1. Provider success、no route、no Transit segment、invalid route、provider unavailable、timeout、network、auth／quota、timezone 失敗均能分開辨識；只有 Estimate 變為 unavailable，行程仍可保存。
+2. Local/Pending/Cloud persistence、Lease/CAS、auth/permission、request validation、data integrity 的錯誤維持原失敗狀態，不得被吞掉或降級。
+3. Estimate unavailable 時清除舊估算、保留使用者交通模式偏好；reload、Pending rebase、Cloud merge、跨裝置 hydration 後不得復活錯誤估算。
+4. Google Maps Transit URL 驗證實際含正確 travel mode 與起訖點；不依賴 estimate 是否存在。
+5. Drive／Walk 行為不受 Transit 降級影響。
+6. 自動化回歸、必要的 PWA 操作驗收均完成；未驗證項目不得標為 PASS。
+
+**授權：** 2026-12-06 核准的是方案 B 決策與驗收條件；程式／測試修改、資料契約／DB schema、Secrets、部署、發布及 Git 操作仍須另行明確授權。
 - 對可修正問題完成最小修正及相關回歸驗證；無法由程式修正的第三方服務限制，須確認實際限制及可接受替代方案。
 - 本次 Transit 案例至少能定位失敗發生於 PWA 請求、Edge 邏輯、Provider、資料解析或 UI 採用的哪一層；若需實機／正式環境證據，列明最小操作及取得方式。
 - 明確區分本機驗證、正式部署與實機驗收；不以報告或埋點完成代替問題解決。
@@ -224,6 +244,39 @@
 - 正式 `travel-route` ACTIVE v27；CORS OPTIONS HTTP 200；無 Bearer token 的合法 JSON POST 由函式授權檢查拒絕（403）。
 - Release source commit `fbb9053570e093f2b273e6a57a8a3b57e31b9536`；annotated tag `v3.11.23`；GitHub Pages artifact `6d712e10bdedf80f9a684cc18e088367b2d8d08a`，workflow #47502312333 SUCCESS。
 
-**下一步**
-- Android standalone PWA 完整關閉再開啟，重做松山 D5 Transit 手動估算；以同一 correlation ID 對照參考時間、實際送出時間及 Provider 結果。
-- M-02 仍 IN PROGRESS；尚未取得部署後 Android standalone 實機證據，不宣稱問題已解決或 M-02 Exit PASS。
+
+### 2026-12-06 — 方案 A：NAVITIME（SUPERSEDED）
+
+方案 A 原核准內容及歷史決策證據完整保留於 [NAVITIME 評估／SOP](M-02-NAVITIME-transit-provider-evaluation-and-sop.md) §11；Product Owner 已明確核准由方案 B 取代。此段不再作現行實作依據。
+
+### 2026-12-06 — 方案 B：Google Routes API 原服務＋非阻斷式 Transit 規劃（ACCEPTED）
+
+方案 B 已由 Product Owner 正式 Accepted 並取代方案 A。其唯一完整權威規格為 [方案 B 保存／錯誤分類與驗收條件](M-02-NAVITIME-transit-provider-evaluation-and-sop.md) §2（B-1 至 B-6）；本階段僅保留進度與驗收結果，不重複維護完整分類矩陣。
+
+**方案定位**
+- 不新增地圖／路線服務商，延續既有 Google Routes API 作為 Transit 規劃來源。
+- 有效 Transit 路線正常顯示時間；無有效估算時只有 estimate 降級為 unavailable，使用者仍可編輯及保存行程。
+- 行程本體保存／同步、Lease／CAS、權限及資料完整性錯誤維持原有失敗語意，不能因 estimate 降級而被吞掉。
+- Google Maps Transit 外部入口不依賴內部估算狀態，且以正確 travel mode 與起訖點開啟。
+- 本決策核准產品行為與驗收條件，不授權程式／測試修改、DB schema、Secrets、部署、發布或 Git 操作。
+
+**方案 B 驗收摘要**
+- 無有效估算時提供非阻斷提示，Transit estimate 可缺省；不得以虛構時間／成功狀態取代缺失估算。
+- Transit 估算失敗不得阻擋行程編輯及保存；保存／同步、Lease／CAS、權限與資料完整性失敗仍須照原流程回報，不能被吞掉。
+- 只清除受影響路段的 estimate，保留 `travelModeToNext=transit`；不可讓舊起訖點／舊 mode estimate 經 rebase、merge、reload 或跨裝置 hydration 復活。
+- Google Maps Transit 外部入口與估算狀態獨立，必須用正確 Transit mode 與起訖點開啟。**規劃失敗當下畫面既有的連外入口及其顯示／操作方式必須維持不變，不新增按鈕、連結或 UI 區塊。**完整分類及驗收案例見 NAVITIME 評估／SOP §2 B-1 至 B-6。
+- **失敗後保存與卡片連結（新增強制驗收）：** Transit API 無法取回有效結果時，使用者仍須能依既有流程保存並返回卡片畫面；兩張相鄰卡片中間的既有交通連結，必須保留使用者設定的 Transit 模式及正確起訖點，點擊後可正確開啟 Google Maps Transit 規劃路徑。不得因 estimate unavailable 而遺失設定或改變連外行為。
+- **既有正常功能不得受影響（強制回歸門檻）：** 必須驗證既有開車、步行、行程新增、編輯、刪除、複製、排序、保存及同步行為仍正常；既有 Google Maps 開車／步行外部規劃入口仍正常。Transit 估算失敗只可影響該路段估算，不得清除行程資料、改變使用者交通方式設定，或連帶影響整份行程。上述任一既有功能回歸失敗，即不得宣告 B 方案驗收完成；不得以 Transit 容錯已通過抵銷既有功能退步。
+
+**目前狀態與邊界**
+- 方案 B 已 Accepted 並取代方案 A（Superseded）；完整邊界與驗收條件以 NAVITIME 評估／SOP §2 B-1 至 B-6 為準。
+- 本決策核准產品行為及驗收條件，不授權程式／測試修改、DB／資料契約變更、Secrets、部署、發布或 Git 操作。實作須另行明確授權。
+- Estimate 缺省、相鄰路段清除、保存失敗隔離、既有規劃失敗畫面外連保護，以及失敗後返回卡片畫面仍保留 Transit 設定與正確連外路徑的完整規範與驗收案例，統一以 NAVITIME 評估／SOP §2 B-1 至 B-6 為準。
+
+**方案 A 歷史供應商限制（僅供追溯）**
+- NAVITIME 方案 A 的 RapidAPI 巴士覆蓋、快取條款、直接合約授權及費用等歷史資料完整保留於 NAVITIME 評估／SOP §11；因方案 A 已 Superseded，這些項目不再是現行 M-02 導入阻塞或後續工作。
+
+**後續工作邊界**
+- 方案 B 已定案；程式／測試修改仍待使用者另行授權，不因決策 Accepted 自動開始。
+- 僅在完成必要的產品驗收時調整 Google Maps Transit URL；不得順便重構其他 Google Maps 行為。
+- M-02 原 Android standalone PWA 松山 D5 實機驗收仍是獨立遺留驗收項目，依既有範圍完成，不得與 A/B 決策狀態混為一談。
