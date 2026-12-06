@@ -277,6 +277,14 @@
 - NAVITIME 方案 A 的 RapidAPI 巴士覆蓋、快取條款、直接合約授權及費用等歷史資料完整保留於 NAVITIME 評估／SOP §11；因方案 A 已 Superseded，這些項目不再是現行 M-02 導入阻塞或後續工作。
 
 **後續工作邊界**
-- 方案 B 已定案；程式／測試修改仍待使用者另行授權，不因決策 Accepted 自動開始。
-- 僅在完成必要的產品驗收時調整 Google Maps Transit URL；不得順便重構其他 Google Maps 行為。
+- Product Owner 已另行授權本機程式修改及 TDD；本輪程式實作與自動化驗證紀錄見 NAVITIME 評估／SOP §2「方案 B 實作與 TDD 記錄」。
+- 沿用既有 Google Maps Transit 外部入口及 URL 行為，不新增 UI 或另一套連結；只將原 URL 組裝抽成可測試函式，輸出參數及操作方式維持不變。
 - M-02 原 Android standalone PWA 松山 D5 實機驗收仍是獨立遺留驗收項目，依既有範圍完成，不得與 A/B 決策狀態混為一談。
+
+### 2026-12-06 — 方案 B 程式實作、TDD 與 V3.11.24 發布進度
+
+- 已完成 Transit estimate unavailable 時保存交通方式偏好、失效估算清除、舊估算防止沿用、行程本體保存失敗保留使用者輸入，以及 Google Routes 回應分類與 fallback 條件補強。
+- 已驗證既有 Google Maps 入口仍沿用原 UI，Drive／Walk／Transit 的外連模式、起訖點及 Place ID 均有自動化測試。
+- `fake-indexeddb` 原已列於 package manifest／lock，僅本機 node_modules 缺少安裝；依既有 Lockfile 執行 `npm ci --include=dev --ignore-scripts` 後完成安裝，未變更依賴版本或宣告。完整 `npm run build`、`npm run postbuild`、`npm run lint`、Route diagnostics／route time **19 passed／0 failed**、ADR001 Cloud Save、行程交通／排序、Route verifier、reservation、Pending idempotency、workspace recovery、Deno check、docs-links（193 份 Markdown／504 個本地目標）及 `git diff --check` 均 PASS。
+- `test:adr001-cloud-save-service` 已移除要求保留舊版保存路徑的過時斷言，改驗證目前版本復原／CAS 與非行程欄位專用保存流程；測試 PASS。
+- V3.11.24 發布流程進行中；本機實作及自動化驗證已通過，正式 `travel-route` Edge 與 GitHub Pages 部署及公開 smoke 尚待完成。Android standalone PWA 實際操作及跨裝置雲端同步驗收仍未完成。故 M-02 維持 IN PROGRESS，不宣告 B-5／B-6 全部完成。

@@ -47,6 +47,21 @@ export const recordRouteRequestReceived = (
   }));
 };
 
+export type RouteProviderResultKind =
+  | "route_found"
+  | "no_route"
+  | "no_transit_segment"
+  | "malformed"
+  | "provider_unavailable"
+  | "provider_auth_or_quota"
+  | "route_request_invalid"
+  | "provider_request_error"
+  | "timeout"
+  | "network_error"
+  | "parse_error"
+  | "timezone_unavailable"
+  | "unknown";
+
 export type RouteDiagnosticStage =
   | "cache_lookup"
   | "reservation_claim"
@@ -69,7 +84,7 @@ export const recordRouteDiagnosticStage = (
     httpStatus?: number;
     durationMs?: number;
     attemptIndex?: number;
-    resultKind?: "route_found" | "no_route" | "malformed" | "provider_error" | "timezone_unavailable" | "unknown";
+    resultKind?: RouteProviderResultKind;
   } = {},
 ): void => {
   if (!correlationId) return;
@@ -85,11 +100,27 @@ export const recordRouteDiagnosticStage = (
 };
 
 export interface RouteProviderDiagnosticContext {
-  correlationId: string;
+  correlationId?: string;
   edgeRequestId?: string;
   attemptIndex: number;
   attemptPurpose?: "primary" | "daytime_fallback";
+  onResultKind?: (resultKind: RouteProviderResultKind) => void;
 }
+
+export const hasTransitSegment = (route: Record<string, unknown>): boolean => {
+  const legs = Array.isArray(route.legs) ? route.legs : [];
+  return legs.some((leg) => {
+    if (!isRecord(leg) || !Array.isArray(leg.steps)) return false;
+    return leg.steps.some((step) => {
+      if (!isRecord(step) || !isRecord(step.transitDetails)) return false;
+      return isRecord(step.transitDetails.transitLine);
+    });
+  });
+};
+
+export const shouldUseTransitDaytimeFallback = (
+  resultKind: RouteProviderResultKind | null,
+): boolean => resultKind === "no_route" || resultKind === "no_transit_segment";
 
 export const requestRoute = async (
   apiKey: string,
@@ -111,7 +142,7 @@ export const requestRoute = async (
   };
   if (input.mode === "transit" && input.departureTime) body.departureTime = input.departureTime;
 
-  const providerAttemptId = diagnostic ? crypto.randomUUID() : null;
+  const providerAttemptId = diagnostic?.correlationId ? crypto.randomUUID() : null;
   const startedAt = Date.now();
   if (diagnostic && providerAttemptId) console.info(JSON.stringify({
     event: "diagnostic_route_provider_attempt_started",
@@ -139,6 +170,10 @@ export const requestRoute = async (
       body: JSON.stringify(body),
     });
   } catch (error) {
+    const resultKind: RouteProviderResultKind = error instanceof DOMException && error.name === "TimeoutError"
+      ? "timeout"
+      : "network_error";
+    diagnostic?.onResultKind?.(resultKind);
     if (diagnostic && providerAttemptId) console.info(JSON.stringify({
       event: "diagnostic_route_provider_attempt_completed",
       schemaVersion: 2,
@@ -148,14 +183,22 @@ export const requestRoute = async (
       providerAttemptId,
       attemptIndex: diagnostic.attemptIndex,
       mode: input.mode,
-      errorCode: error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network",
-      resultKind: error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network_error",
+      errorCode: resultKind === "timeout" ? "timeout" : "network",
+      resultKind,
       durationMs: Math.max(0, Date.now() - startedAt),
     }));
     return null;
   }
 
   if (!response.ok) {
+    const resultKind: RouteProviderResultKind = response.status === 401 || response.status === 403 || response.status === 429
+      ? "provider_auth_or_quota"
+      : response.status === 400
+        ? "route_request_invalid"
+        : response.status >= 500
+          ? "provider_unavailable"
+          : "provider_request_error";
+    diagnostic?.onResultKind?.(resultKind);
     if (diagnostic && providerAttemptId) console.info(JSON.stringify({
       event: "diagnostic_route_provider_attempt_completed",
       schemaVersion: 2,
@@ -168,7 +211,7 @@ export const requestRoute = async (
       httpStatus: response.status,
       durationMs: Math.max(0, Date.now() - startedAt),
       resultPresent: false,
-      resultKind: "http_error",
+      resultKind,
     }));
     return null;
   }
@@ -177,6 +220,7 @@ export const requestRoute = async (
   try {
     payload = await response.json();
   } catch {
+    diagnostic?.onResultKind?.("parse_error");
     if (diagnostic && providerAttemptId) console.info(JSON.stringify({
       event: "diagnostic_route_provider_attempt_completed",
       schemaVersion: 2,
@@ -196,10 +240,11 @@ export const requestRoute = async (
   const payloadRecord = isRecord(payload) ? payload : null;
   const routes = payloadRecord?.routes;
   const route = Array.isArray(routes) && isRecord(routes[0]) ? routes[0] : null;
-  const resultKind = route ? "route_found"
-    : payloadRecord && routes === undefined ? "no_route"
-    : Array.isArray(routes) && routes.length === 0 ? "no_route"
+  const resultKind: RouteProviderResultKind = route ? "route_found"
+    : !payloadRecord ? "malformed"
+    : routes === undefined || routes === null || (Array.isArray(routes) && routes.length === 0) ? "no_route"
     : "malformed";
+  diagnostic?.onResultKind?.(resultKind);
   if (diagnostic && providerAttemptId) console.info(JSON.stringify({
     event: "diagnostic_route_provider_attempt_completed",
     schemaVersion: 2,

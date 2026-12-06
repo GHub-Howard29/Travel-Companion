@@ -2,6 +2,7 @@ import type { ItineraryItem, TripDetail } from "../types";
 import { getRouteDiagnosticCardRef, recordRouteDiagnosticEvent } from "./temporaryRouteDiagnostics.ts";
 import { getItineraryTimeValue } from "./itineraryTime.ts";
 import {
+  getPreferredTravelMode,
   getTravelNodeIndexes,
   isIncludedInTravelCalculation,
 } from "./itineraryTravel.ts";
@@ -39,7 +40,7 @@ export const ensureItineraryDaysDataIds = (
 
 const withoutStaleTravelEstimate = (item: ItineraryItem): ItineraryItem => {
   if (!item.travelToNext) return item;
-  const nextItem = { ...item };
+  const nextItem = { ...item, travelModeToNext: getPreferredTravelMode(item) };
   delete nextItem.travelToNext;
   return nextItem;
 };

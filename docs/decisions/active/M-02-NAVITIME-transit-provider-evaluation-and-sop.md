@@ -150,6 +150,27 @@
 - 自動化測試 PASS 不取代必要的 PWA 實際操作驗收；未驗的項目必須明確標記未驗證。
 - 本 Accepted decision 不含程式變更授權；實作、測試、部署、發布及 Git 操作均依使用者後續指令辦理。
 
+### 方案 B 實作與 TDD 記錄（2026-12-06）
+
+**本輪實作內容**
+- Transit estimate unavailable 時，仍可儲存使用者選擇的 Transit 模式；只清除該路段不再有效的估算，不寫入虛構時間，也不沿用其他交通模式的舊估算。Drive／Walk 仍維持原本必須有有效估算才能透過此面板儲存的條件。
+- 新增、刪除、複製、排序及重新估算流程遇到 Transit estimate failure 時，保留相應交通方式偏好；行程本體未完成本機保存時，不清空表單／面板或誤報成功。
+- Google Routes 回應分類補強：省略／null／空 routes 為 `no_route`；沒有實際 Transit segment 為 `no_transit_segment`；HTTP 400、401／403／429、5xx、其他 4xx、timeout、network 及 parse error 各自保留分類。只有 `no_route`／`no_transit_segment` 才執行日間 fallback，避免 Provider 權限／配額或服務故障造成不必要的第二次 API 呼叫。
+- Google Maps 既有入口及畫面不變；只將原 URL 組裝抽成可測試函式，確認 Drive／Walk／Transit 的 travel mode、起訖文字及 Place ID 正確。
+- 未新增 UI、資料表、欄位或資料庫 migration；未變更 Secrets、API 配額、正式環境或部署。
+
+**TDD 與本機驗證結果**
+- 先新增回歸測試確認原本 Transit estimate unavailable 無法保存交通方式，及外連 URL 無法直接單元測試；確認 RED 後完成最小修改，相關測試轉為 GREEN。
+- `npm run test:route-edge-diagnostics`：**19 passed／0 failed**（Route diagnostics 11 項、Route time 8 項）。
+- `npm run verify:itinerary-travel`、`npm run verify:itinerary-order`、`npm run verify:travel-route`、`npm run verify:temporary-route-diagnostics`：PASS。
+- `npm run test:route-estimate-reservation`、`npm run test:p0-pending-autosync-idempotency`、`npm run test:trip-workspace-recovery-lifecycle`：PASS。
+- `npm run lint`、Deno `check`、前端及 Node TypeScript `tsc --noEmit`、production build script、`npm run postbuild`、`git diff --check`：PASS。
+- 完整 `npm run build` 初次執行曾因本機 `node_modules` 未安裝既有開發依賴 `fake-indexeddb` 而中止；該套件原已列於 `package.json`／`package-lock.json`，依 Lockfile 執行 `npm ci --include=dev --ignore-scripts` 後完成安裝，`npm run test:weather-request-diagnostics` 通過，完整 `npm run build` 與 `npm run postbuild` 亦通過。未新增／變更套件版本或依賴宣告。另 `test:adr001-cloud-save-service` 的舊斷言原要求已不符合現行架構的直接保存路徑，已改為驗證目前的版本復原／CAS 與非行程欄位專用保存流程；該測試通過。
+
+**尚未完成的驗收**
+- 尚未在 Android standalone PWA 實際操作規劃失敗、儲存、返回卡片、點擊卡片間交通連結及 reload；也尚未完成跨裝置雲端同步的實機驗收。這些項目不得以自動化測試代替。
+- 本輪程式修改目前只在本機工作樹，尚未 commit／push；未部署 Edge Function、未發布前端。B-6 尚不能宣告完成，M-02 維持 IN PROGRESS。
+
 ## 3. 已實測案例與結果
 
 ### 3.1 固定測試案例

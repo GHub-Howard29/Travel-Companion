@@ -152,6 +152,8 @@ assert.match(cloudService, /compareAndSwap:.*updateCloudTripRecord/s);
 const repository = readFileSync(new URL("../src/services/tripRepository.ts", import.meta.url), "utf8");
 assert.match(repository, /既有 Trip 不可透過非版本 upsert 保存/);
 assert.match(repository, /insertCloudTripRecord\(supabase, record\)/, "new Trip creation must retain the dedicated insert path");
-assert.match(repository, /updateCloudTripRecord\(supabase, record, version\)/, "the guarded legacy versioned path is still present pending S3 caller migration");
+assert.match(repository, /updateTripWithVersionRecovery\(/, "existing Trip metadata saves must use the current version-recovery and CAS path");
+assert.match(repository, /update: \(version\) => updateCloudTripRecord\(supabase, record, version, diagnostics\)/, "metadata writes must retain the expected cloud version");
+assert.match(repository, /updateCloudTripNonItineraryFields\(/, "Checklist and Other Info must use the dedicated non-itinerary save path");
 
 console.log("ADR-001 S2 Cloud Save and non-itinerary Repository contract tests passed.");

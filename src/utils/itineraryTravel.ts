@@ -53,6 +53,20 @@ export const getPreferredTravelMode = (
   return "drive";
 };
 
+export const withTravelModePreference = (
+  origin: ItineraryItem,
+  mode: TravelMode,
+  estimate?: SavedTravelEstimate,
+): ItineraryItem => {
+  const nextItem = { ...origin, travelModeToNext: mode };
+  if (estimate?.mode === mode) {
+    nextItem.travelToNext = estimate;
+  } else {
+    delete nextItem.travelToNext;
+  }
+  return nextItem;
+};
+
 export const isFlightConnection = (
   origin: ItineraryItem,
   destination: ItineraryItem,

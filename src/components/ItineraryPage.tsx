@@ -66,6 +66,7 @@ import {
   getTravelModeLabel,
   getTravelNodeIndexes,
   getTravelTimeWarning,
+  withTravelModePreference,
   hasDistinctConfirmedPlaces,
   isConfirmedPlace,
   isFlightConnection,
@@ -1851,7 +1852,7 @@ export const ItineraryPage = ({
     try {
       const stableDaysData = ensureItineraryDaysDataIds(trip.content.daysData);
       const savedItems = invalidateChangedTravelDestinations(orderOriginal, orderDraft);
-      await onSaveTripDetail({
+      const saveResult = await onSaveTripDetail({
         ...trip,
         content: {
           ...trip.content,
@@ -1861,6 +1862,7 @@ export const ItineraryPage = ({
           },
         },
       }, stableDaysData);
+      if (!saveResult.localSaved) throw new Error("本機行程資料未成功保存，排序草稿仍保留，請重試。");
       resetOrder();
       setShowOrderSaved(true);
     } catch (error) {
@@ -2017,15 +2019,19 @@ export const ItineraryPage = ({
             const diagnostic = createRouteEstimateSaveDiagnostic(estimate, origin, destination, "copy-cards-auto-route", routeEstimateSaveOperationRef);
             if (diagnostic) routeEstimateDiagnostics.push(diagnostic);
           } catch {
+            nextItems = nextItems.map((item, index) => index === originIndex
+              ? withTravelModePreference(item, mode)
+              : item);
             routeFailures += 1;
           }
         }
         nextDaysData[dayKey] = nextItems;
       }
-      await onSaveTripDetail({
+      const saveResult = await onSaveTripDetail({
         ...trip,
         content: { ...trip.content, daysData: nextDaysData },
       }, stableDaysData, { routeEstimateDiagnostics });
+      if (!saveResult.localSaved) throw new Error("目前無法完成複製保存，請確認編輯權限後再試一次。");
       setAutoRouteError(routeFailures > 0
         ? `行程已複製，但有 ${routeFailures} 段路線自動查詢失敗；可在交通工具頁面重試。`
         : null);
@@ -2846,7 +2852,9 @@ export const ItineraryPage = ({
         }, { traceId });
         return;
       }
-      setRouteError(error instanceof Error ? error.message : "路線查詢暫時無法使用。");
+      setRouteError(mode === "transit"
+        ? "目前無法取得大眾運輸時間；仍可儲存交通方式，或使用 Google Maps 查看路線。"
+        : error instanceof Error ? error.message : "路線查詢暫時無法使用。");
       recordRouteDiagnosticEvent("route_query_failed", {
         source: "travel-panel",
         generation: requestGeneration,
@@ -2868,7 +2876,9 @@ export const ItineraryPage = ({
   };
 
   const saveTravelEstimate = async () => {
-    if (!activeTravelSegment || !previewEstimate || previewEstimate.mode !== selectedTravelMode) return;
+    if (!activeTravelSegment || isRouteLoading) return;
+    const estimate = previewEstimate?.mode === selectedTravelMode ? previewEstimate : undefined;
+    if (!estimate && selectedTravelMode !== "transit") return;
     const dayKey = String(activeDay);
     const stableDaysData = ensureItineraryDaysDataIds(trip.content.daysData);
     const currentEvents = stableDaysData[dayKey] ?? [];
@@ -2876,51 +2886,73 @@ export const ItineraryPage = ({
     const destination = activeTravelSegment.destination;
     const traceId = activeRouteTraceRef.current;
     const saveOperationRef = createRouteDiagnosticOperationRef();
-    const routeEstimateDiagnostic = createRouteEstimateSaveDiagnostic(previewEstimate, origin, destination, "manual-save", saveOperationRef);
+    const routeEstimateDiagnostic = estimate
+      ? createRouteEstimateSaveDiagnostic(estimate, origin, destination, "manual-save", saveOperationRef)
+      : undefined;
     const estimateRef = routeEstimateDiagnostic?.estimateRef;
     recordRouteDiagnosticEvent("travel_estimate_persist_requested", {
       source: "manual-save",
       originCardRef: getRouteDiagnosticCardRef(origin.id),
       destinationCardRef: getRouteDiagnosticCardRef(destination.id),
-      mode: previewEstimate.mode,
-      resultPresent: true,
+      mode: selectedTravelMode,
+      resultPresent: Boolean(estimate),
     }, { traceId });
     const nextEvents = currentEvents.map((event, index) =>
       index === activeTravelSegment.originIndex
-        ? {
-            ...event,
-            travelModeToNext: previewEstimate.mode,
-            travelToNext: previewEstimate,
-          }
+        ? withTravelModePreference(event, selectedTravelMode, estimate)
         : event,
     );
-    const saveResult = await onSaveTripDetail({
-      ...trip,
-      content: {
-        ...trip.content,
-        daysData: { ...stableDaysData, [dayKey]: nextEvents },
-      },
-    }, stableDaysData, routeEstimateDiagnostic ? { routeEstimateDiagnostic } : undefined);
-    if (estimateRef && isRouteDiagnosticsActive()) recordRouteEstimateDisposition(previewEstimate, "adopted", "manual-save", traceId);
-    if (saveResult.cloudSynced) {
-      recordRouteDiagnosticEvent("travel_estimate_persist_succeeded", {
+    try {
+      const saveResult = await onSaveTripDetail({
+        ...trip,
+        content: {
+          ...trip.content,
+          daysData: { ...stableDaysData, [dayKey]: nextEvents },
+        },
+      }, stableDaysData, routeEstimateDiagnostic ? { routeEstimateDiagnostic } : undefined);
+      if (!saveResult.localSaved) {
+        recordRouteDiagnosticEvent("travel_estimate_persist_failed", {
+          source: "manual-save",
+          originCardRef: getRouteDiagnosticCardRef(origin.id),
+          destinationCardRef: getRouteDiagnosticCardRef(destination.id),
+          mode: selectedTravelMode,
+          requestStatus: "failed",
+          resultPresent: Boolean(estimate),
+          localSaved: false,
+          cloudSynced: false,
+        }, { traceId });
+        setRouteError("交通方式未能儲存，請確認行程編輯權限後再試一次。");
+        return;
+      }
+      if (estimateRef && estimate && isRouteDiagnosticsActive()) {
+        recordRouteEstimateDisposition(estimate, "adopted", "manual-save", traceId);
+      }
+      recordRouteDiagnosticEvent(estimate
+        ? "travel_estimate_persist_succeeded"
+        : "travel_mode_preference_persisted", {
         source: "manual-save",
         originCardRef: getRouteDiagnosticCardRef(origin.id),
         destinationCardRef: getRouteDiagnosticCardRef(destination.id),
-        mode: previewEstimate.mode,
-        resultPresent: true,
+        mode: selectedTravelMode,
+        requestStatus: saveResult.cloudSynced ? "success" : "pending",
+        resultPresent: Boolean(estimate),
+        localSaved: true,
+        cloudSynced: saveResult.cloudSynced,
       }, { traceId });
-    } else {
+      setActiveTravelSegment(null);
+    } catch (error) {
       recordRouteDiagnosticEvent("travel_estimate_persist_failed", {
         source: "manual-save",
         originCardRef: getRouteDiagnosticCardRef(origin.id),
         destinationCardRef: getRouteDiagnosticCardRef(destination.id),
-        mode: previewEstimate.mode,
+        mode: selectedTravelMode,
         requestStatus: "failed",
-        resultPresent: false,
+        resultPresent: Boolean(estimate),
+        localSaved: false,
+        cloudSynced: false,
       }, { traceId });
+      setRouteError(error instanceof Error ? error.message : "交通方式未能儲存，請稍後再試。");
     }
-    setActiveTravelSegment(null);
   };
 
   const saveItem = async () => {
@@ -3079,12 +3111,12 @@ export const ItineraryPage = ({
             const diagnostic = createRouteEstimateSaveDiagnostic(estimate, origin, destination, "card-save-auto-route", routeEstimateSaveOperationRef);
             if (diagnostic) recalculatedDiagnostics.push(diagnostic);
           } catch (error) {
-            finalItems[originIndex] = { ...origin, travelToNext: undefined };
-            setAutoRouteError(
-              error instanceof Error
+            finalItems[originIndex] = withTravelModePreference(origin, mode);
+            setAutoRouteError(mode === "transit"
+              ? "活動已儲存，但目前無法取得大眾運輸時間；仍可使用 Google Maps 查看路線。"
+              : error instanceof Error
                 ? `活動已儲存，但自動路線規劃失敗：${error.message}`
-                : "活動已儲存，但自動路線規劃暫時無法使用。",
-            );
+                : "活動已儲存，但自動路線規劃暫時無法使用。");
           }
         }
         return {
@@ -3103,6 +3135,7 @@ export const ItineraryPage = ({
         },
       }, stableDaysData, { routeEstimateDiagnostics, operationRef: weatherOperationRef, recalculateRouteSegments });
       if (!saveResult.localSaved && nextEvent.id) weatherCardOperationRefsRef.current.delete(`${trip.id}:${nextEvent.id}`);
+      if (!saveResult.localSaved) throw new Error("目前無法完成行程保存，請確認編輯權限後再試一次。");
       if (weatherOperationRef && isRouteDiagnosticsActive()) recordDiagnosticEvent({
         domain: "weather",
         event: "weather_show_weather_save_completed",
@@ -3197,15 +3230,18 @@ export const ItineraryPage = ({
           const diagnostic = createRouteEstimateSaveDiagnostic(estimate, origin, destination, "card-delete-auto-route", routeEstimateSaveOperationRef);
           if (diagnostic) routeEstimateDiagnostics.push(diagnostic);
         } catch (error) {
-          setAutoRouteError(
-            error instanceof Error
+          savedEvents = savedEvents.map((event, eventIndex) => eventIndex === originIndex
+            ? withTravelModePreference(event, mode)
+            : event);
+          setAutoRouteError(mode === "transit"
+            ? "卡片已刪除，但目前無法取得新路段的大眾運輸時間；仍可使用 Google Maps 查看路線。"
+            : error instanceof Error
               ? `卡片已刪除，但新路段自動規劃失敗：${error.message}`
-              : "卡片已刪除，但新路段自動規劃暫時無法使用。",
-          );
+              : "卡片已刪除，但新路段自動規劃暫時無法使用。");
         }
       }
 
-      await onSaveTripDetail({
+      const saveResult = await onSaveTripDetail({
         ...trip,
         content: {
           ...trip.content,
@@ -3215,7 +3251,15 @@ export const ItineraryPage = ({
           },
         },
       }, stableDaysData, { routeEstimateDiagnostics });
+      if (!saveResult.localSaved) {
+        setAutoRouteError("卡片刪除未能保存，原行程資料已保留；請確認編輯權限後再試。");
+        return;
+      }
       resetForm();
+    } catch (error) {
+      setAutoRouteError(error instanceof Error
+        ? `無法完成卡片刪除：${error.message}`
+        : "無法完成卡片刪除，請稍後再試。");
     } finally {
       setIsItemSaving(false);
     }
@@ -4907,7 +4951,7 @@ export const ItineraryPage = ({
             <button
               type="button"
               onClick={() => void saveTravelEstimate()}
-              disabled={!previewEstimate || previewEstimate.mode !== selectedTravelMode || isRouteLoading}
+              disabled={isRouteLoading || (selectedTravelMode !== "transit" && (!previewEstimate || previewEstimate.mode !== selectedTravelMode))}
               className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
             >
               <Check size={16} /> 儲存這個交通方式

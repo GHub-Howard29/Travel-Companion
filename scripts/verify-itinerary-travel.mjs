@@ -16,8 +16,10 @@ import {
   isFlightConnection,
   isIncludedInTravelCalculation,
   removeExpiredTravelEstimates,
+  withTravelModePreference,
 } from "../src/utils/itineraryTravel.ts";
 import { sanitizeStoredTripRecord } from "../src/storage/tripStorage.ts";
+import { getGoogleMapsRouteUrl } from "../src/utils/navigationUtils.ts";
 import {
   copyItineraryItemToDays,
   createItineraryCopy,
@@ -32,6 +34,61 @@ const deleteItemBlock = itineraryPage.slice(
   itineraryPage.indexOf("const deleteItem = async"),
   itineraryPage.indexOf("const renderItemForm ="),
 );
+const saveOrderBlock = itineraryPage.slice(
+  itineraryPage.indexOf("const saveOrder = async"),
+  itineraryPage.indexOf("const openCopyDialog ="),
+);
+const queryTravelModeBlock = itineraryPage.slice(
+  itineraryPage.indexOf("const queryTravelMode = async"),
+  itineraryPage.indexOf("const saveTravelEstimate = async"),
+);
+const saveTravelEstimateBlock = itineraryPage.slice(
+  itineraryPage.indexOf("const saveTravelEstimate = async"),
+  itineraryPage.indexOf("const saveItem = async"),
+);
+const saveItemBlock = itineraryPage.slice(
+  itineraryPage.indexOf("const saveItem = async"),
+  itineraryPage.indexOf("const deleteItem = async"),
+);
+const saveCopiesBlock = itineraryPage.slice(
+  itineraryPage.indexOf("const saveCopies = async"),
+  itineraryPage.indexOf("const selectTimeAdjustmentStart ="),
+);
+const travelPanelBlock = itineraryPage.slice(
+  itineraryPage.indexOf('<h3 id="travel-mode-title"'),
+  itineraryPage.indexOf("</section>", itineraryPage.indexOf('<h3 id="travel-mode-title"')),
+);
+assert.ok(
+  queryTravelModeBlock.includes('mode === "transit"') && queryTravelModeBlock.includes("目前無法取得大眾運輸時間"),
+  "Transit estimate 失敗應提供非阻斷提示，不應顯示原始系統錯誤",
+);
+assert.match(
+  saveTravelEstimateBlock,
+  /withTravelModePreference/,
+  "估算 unavailable 時仍須保存使用者選擇的交通方式",
+);
+assert.match(
+  saveTravelEstimateBlock,
+  /if \(!saveResult\.localSaved\)/,
+  "行程本體未完成本機保存時不得關閉交通面板或宣告保存完成",
+);
+assert.match(saveItemBlock, /if \(!saveResult\.localSaved\)/, "新增或編輯卡片未完成本機保存時不得清空表單");
+assert.match(deleteItemBlock, /if \(!saveResult\.localSaved\)/, "刪除卡片未完成本機保存時不得當作成功");
+assert.match(saveCopiesBlock, /if \(!saveResult\.localSaved\)/, "複製卡片未完成本機保存時不得關閉複製流程");
+assert.match(saveOrderBlock, /if \(!saveResult\.localSaved\)/, "排序未完成本機保存時必須保留排序草稿");
+assert.match(saveItemBlock, /withTravelModePreference\(origin, mode\)/, "自動估算失敗時必須保留該路段交通方式偏好");
+assert.match(deleteItemBlock, /withTravelModePreference\(event, mode\)/, "刪除後新路段估算失敗時必須保留原交通方式偏好");
+assert.match(saveCopiesBlock, /withTravelModePreference\(item, mode\)/, "複製後自動估算失敗時必須保留既有路段交通方式偏好");
+assert.ok(
+  travelPanelBlock.includes('selectedTravelMode !== "transit"') && travelPanelBlock.includes("previewEstimate.mode !== selectedTravelMode"),
+  "只有 Transit 估算失敗可放行保存偏好，Drive／Walk 維持原本需有估算的條件",
+);
+assert.ok(
+  travelPanelBlock.includes("handleRouteBrowse(") && travelPanelBlock.includes("selectedTravelMode"),
+  "Transit estimate unavailable 時仍須保留現有 Google Maps 外連入口",
+);
+assert.ok(itineraryPage.includes("nextTravelEvent.location,") && itineraryPage.includes("preferredMode,"), "卡片間既有外連必須使用已保存的交通方式偏好");
+assert.ok(itineraryPage.includes("hasSavedTravelPreference || canManageItinerary"), "估算失敗後仍須保留既有卡片間外連入口");
 assert.match(
   deleteItemBlock,
   /getTravelSegmentsAfterDeletion/,
@@ -70,6 +127,39 @@ const destination = {
   location: "B",
   place: placeB,
 };
+
+for (const [mode, expectedTravelMode] of [
+  ["drive", "driving"],
+  ["walk", "walking"],
+  ["transit", "transit"],
+]) {
+  const routeUrl = new URL(getGoogleMapsRouteUrl(placeA, "A", placeB, "B", mode));
+  assert.equal(routeUrl.searchParams.get("api"), "1");
+  assert.equal(routeUrl.searchParams.get("travelmode"), expectedTravelMode);
+  assert.equal(routeUrl.searchParams.get("origin"), "A");
+  assert.equal(routeUrl.searchParams.get("destination"), "B");
+  assert.equal(routeUrl.searchParams.get("origin_place_id"), placeA.placeId);
+  assert.equal(routeUrl.searchParams.get("destination_place_id"), placeB.placeId);
+}
+
+const unavailableTransitPreference = withTravelModePreference(
+  { ...origin, travelModeToNext: "drive" },
+  "transit",
+);
+assert.equal(unavailableTransitPreference.travelModeToNext, "transit", "估算失敗仍須保留使用者選擇的 Transit 模式");
+assert.equal(unavailableTransitPreference.travelToNext, undefined, "估算失敗不得沿用舊交通方式的估算時間");
+assert.equal(unavailableTransitPreference.title, origin.title, "保存交通方式不得改動卡片其他欄位");
+const validTransitEstimate = { ...validEstimate, mode: "transit" };
+const successfulTransitPreference = withTravelModePreference(
+  { ...origin, travelModeToNext: "drive" },
+  "transit",
+  validTransitEstimate,
+);
+assert.equal(successfulTransitPreference.travelModeToNext, "transit");
+assert.equal(successfulTransitPreference.travelToNext, validTransitEstimate, "有效估算應與交通方式一起保存");
+const mismatchedEstimatePreference = withTravelModePreference(origin, "transit", validEstimate);
+assert.equal(mismatchedEstimatePreference.travelModeToNext, "transit");
+assert.equal(mismatchedEstimatePreference.travelToNext, undefined, "不得把其他交通方式的估算寫入 Transit 路段");
 
 assert.equal(getSavedTravelEstimate(origin, destination), validEstimate);
 assert.equal(hasDistinctConfirmedPlaces(origin, destination), true);
@@ -172,6 +262,14 @@ const afterMiddleDelete = invalidateChangedTravelDestinations(
   beforeMiddleDelete,
   [deleteA, deleteC],
 );
+const legacyDeleteA = { ...deleteA };
+delete legacyDeleteA.travelModeToNext;
+const afterLegacyMiddleDelete = invalidateChangedTravelDestinations(
+  [legacyDeleteA, deleteB, deleteC],
+  [legacyDeleteA, deleteC],
+);
+assert.equal(afterLegacyMiddleDelete[0].travelModeToNext, "transit", "清除舊估算前必須把估算中的交通方式保存為偏好");
+assert.equal(afterLegacyMiddleDelete[0].travelToNext, undefined);
 assert.equal(afterMiddleDelete[0].travelToNext, undefined, "刪除中間卡片後不得沿用 A→B 舊估算");
 assert.equal(afterMiddleDelete[0].travelModeToNext, "transit", "刪除後保留 A 原本的交通方式偏好");
 assert.deepEqual(

@@ -1,17 +1,18 @@
 /** App 發布版本設定；須與 public/app-version.json 保持一致。 */
-export const APP_VERSION = "3.11.23";
+export const APP_VERSION = "3.11.24";
 
 /**
  * 最近一次已發布版本；此版本必須存在於 versionHistory.ts。
  * production build 會驗證這個規則，避免升版後遺漏版本歷史。
  */
-export const PREVIOUS_RELEASE_VERSION = "3.11.22";
+export const PREVIOUS_RELEASE_VERSION = "3.11.23";
 
-export const RELEASE_DATE = "2026-12-05";
+export const RELEASE_DATE = "2026-12-06";
 
 export const RELEASE_NOTES = [
   "此為 DEBUG／PATCH 版本，採一般更新（不強制更新）。",
-  "改善大眾運輸路線問題的診斷資訊，方便確認實際查詢時間與結果。",
+  "改善大眾運輸路線估算失敗時的保存體驗，並補強路線錯誤判斷與驗證。",
+  "同步修正雲端保存測試，使其符合目前的版本保護與專用保存流程。",
 ];
 
 /** 目前版本發布時保存的更新政策；不隨執行中客戶端是否已達最低版本而改變。 */

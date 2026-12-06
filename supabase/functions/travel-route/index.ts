@@ -19,6 +19,9 @@ import {
   recordRouteRequestReceived,
   recordRouteDiagnosticStage,
   requestRoute,
+  hasTransitSegment,
+  shouldUseTransitDaytimeFallback,
+  type RouteProviderResultKind,
 } from "./diagnostics.ts";
 import { getReferenceDeparture } from "./routeTime.ts";
 
@@ -1071,23 +1074,48 @@ Deno.serve(async (request) => {
     */
     if (body.action !== "routeEstimate" || !isPlace(body.origin) || !isPlace(body.destination) ||
       !["drive", "walk", "transit"].includes(String(body.mode))) {
+      recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+        resultPresent: false,
+        resultKind: "route_request_invalid",
+      });
       return json({ error: "路線查詢資料格式不正確。" }, 400);
     }
     if (getPlaceKey(body.origin) === getPlaceKey(body.destination)) {
+      recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+        resultPresent: false,
+        resultKind: "route_request_invalid",
+      });
       return json({ error: "起點與終點不可為同一地點。" }, 400);
     }
 
     const mode = String(body.mode);
     if (diagnosticCorrelationId) console.info(JSON.stringify({ event: "diagnostic_route_estimate_started", schemaVersion: 2, domain: "route", correlationId: diagnosticCorrelationId, edgeRequestId: diagnosticEdgeRequestId, mode }));
     let providerAttemptIndex = 0;
-    const diagnosticContext = diagnosticCorrelationId ? {
-      correlationId: diagnosticCorrelationId,
-      edgeRequestId: diagnosticEdgeRequestId ?? undefined,
+    let lastProviderResultKind: RouteProviderResultKind | null = null;
+    const diagnosticContext = {
+      ...(diagnosticCorrelationId ? {
+        correlationId: diagnosticCorrelationId,
+        edgeRequestId: diagnosticEdgeRequestId ?? undefined,
+      } : {}),
       nextAttempt: () => ++providerAttemptIndex,
-    } : null;
-    const apiKey = requiredEnv("GOOGLE_MAPS_API_KEY");
+      onResultKind: (resultKind: RouteProviderResultKind) => { lastProviderResultKind = resultKind; },
+    };
+    let apiKey: string;
+    try {
+      apiKey = requiredEnv("GOOGLE_MAPS_API_KEY");
+    } catch {
+      recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+        resultPresent: false,
+        resultKind: "provider_auth_or_quota",
+      });
+      return json({ error: "地圖服務目前無法提供路線估算。" }, 503);
+    }
     if (body.departureTime !== undefined && body.departureTime !== "" &&
       !isValidTime(body.departureTime)) {
+      recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+        resultPresent: false,
+        resultKind: "route_request_invalid",
+      });
       return json({ error: "出發時間格式不正確。" }, 400);
     }
     const departureTime = isValidTime(body.departureTime) ? body.departureTime : "12:00";
@@ -1095,6 +1123,10 @@ Deno.serve(async (request) => {
     const activeDay = body.activeDay;
     if (!tripDepartureDate || typeof activeDay !== "number" ||
       !Number.isInteger(activeDay) || activeDay < 1 || activeDay > 366) {
+      recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+        resultPresent: false,
+        resultKind: "route_request_invalid",
+      });
       return json({ error: "旅程日期格式不正確。" }, 400);
     }
     const itineraryDate = new Date(`${tripDepartureDate}T00:00:00Z`);
@@ -1225,7 +1257,7 @@ Deno.serve(async (request) => {
         recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
           cacheHit: false,
           resultPresent: false,
-          resultKind: "unknown",
+          resultKind: "provider_auth_or_quota",
         });
         return json({ error: "今日路線查詢已達 100 次上限，請明日再試。" }, 429);
       }
@@ -1249,48 +1281,86 @@ Deno.serve(async (request) => {
           providerDepartureTime: referenceDeparture ?? null,
         }));
       }
-      let route = await requestRoute(apiKey, {
-        origin: body.origin,
-        destination: body.destination,
-        mode,
-        departureTime: referenceDeparture ?? undefined,
-      }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt(), attemptPurpose: "primary" } : undefined);
-      if (!route && mode === "transit") {
-        daytimeFallback = true;
-        referenceDeparture = getReferenceDeparture(tripDepartureDate, activeDay, departureTime, true, routeTimeZone!);
-        if (diagnosticCorrelationId) {
-          console.info(JSON.stringify({
-            event: "diagnostic_route_reference_departure",
-            schemaVersion: 2,
-            domain: "route",
-            correlationId: diagnosticCorrelationId,
-            edgeRequestId: diagnosticEdgeRequestId,
-            tripDepartureDate,
-            activeDay,
-            requestedDepartureTime: "12:00",
-            timeZone: routeTimeZone,
-            attemptPurpose: "daytime_fallback",
-            providerDepartureTime: referenceDeparture ?? null,
-          }));
-        }
+      let route: Record<string, unknown> | null = null;
+      try {
         route = await requestRoute(apiKey, {
           origin: body.origin,
           destination: body.destination,
           mode,
           departureTime: referenceDeparture ?? undefined,
-        }, diagnosticContext ? { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt(), attemptPurpose: "daytime_fallback" } : undefined);
-      }
-      if (!route) {
+        }, { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt(), attemptPurpose: "primary", onResultKind: diagnosticContext.onResultKind });
+        if (route && mode === "transit" && !hasTransitSegment(route)) {
+          route = null;
+          lastProviderResultKind = "no_transit_segment";
+        }
+        const primaryResultKind = lastProviderResultKind as RouteProviderResultKind | null;
+        if (!route && mode === "transit" && shouldUseTransitDaytimeFallback(primaryResultKind)) {
+          daytimeFallback = true;
+          referenceDeparture = getReferenceDeparture(tripDepartureDate, activeDay, departureTime, true, routeTimeZone!);
+          if (diagnosticCorrelationId) {
+            console.info(JSON.stringify({
+              event: "diagnostic_route_reference_departure",
+              schemaVersion: 2,
+              domain: "route",
+              correlationId: diagnosticCorrelationId,
+              edgeRequestId: diagnosticEdgeRequestId,
+              tripDepartureDate,
+              activeDay,
+              requestedDepartureTime: "12:00",
+              timeZone: routeTimeZone,
+              attemptPurpose: "daytime_fallback",
+              providerDepartureTime: referenceDeparture ?? null,
+            }));
+          }
+          route = await requestRoute(apiKey, {
+            origin: body.origin,
+            destination: body.destination,
+            mode,
+            departureTime: referenceDeparture ?? undefined,
+          }, { correlationId: diagnosticContext.correlationId, edgeRequestId: diagnosticContext.edgeRequestId, attemptIndex: diagnosticContext.nextAttempt(), attemptPurpose: "daytime_fallback", onResultKind: diagnosticContext.onResultKind });
+          if (route && mode === "transit" && !hasTransitSegment(route)) {
+            route = null;
+            lastProviderResultKind = "no_transit_segment";
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "ROUTE_PROVIDER_PARSE_FAILED") throw error;
         recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "provider_result", {
           resultPresent: false,
-          resultKind: "provider_error",
+          resultKind: "parse_error",
         });
         recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
           cacheHit: false,
           resultPresent: false,
-          resultKind: "provider_error",
+          resultKind: "parse_error",
+        });
+        return json({ error: "路線服務回傳資料不完整。" }, 502);
+      }
+      if (!route) {
+        const resultKind = lastProviderResultKind ?? "provider_unavailable";
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "provider_result", {
+          resultPresent: false,
+          resultKind,
+        });
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+          cacheHit: false,
+          resultPresent: false,
+          resultKind,
         });
         return json({ error: "目前查不到可用的路線結果。" }, 502);
+      }
+
+      if (mode === "transit" && !hasTransitSegment(route)) {
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "provider_result", {
+          resultPresent: false,
+          resultKind: "no_transit_segment",
+        });
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+          cacheHit: false,
+          resultPresent: false,
+          resultKind: "no_transit_segment",
+        });
+        return json({ error: "目前沒有可用的大眾運輸路線。" }, 502);
       }
 
       const durationSeconds = parseDurationSeconds(route.duration);

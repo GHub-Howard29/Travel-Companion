@@ -4,6 +4,8 @@ import {
   recordRouteDiagnosticStage,
   recordRouteRequestReceived,
   requestRoute,
+  hasTransitSegment,
+  shouldUseTransitDaytimeFallback,
 } from "./diagnostics.ts";
 
 const validCorrelationId = "d20d9f5b-e06e-488a-8766-e899fd223809";
@@ -172,6 +174,30 @@ Deno.test("Route Provider diagnostics are silent without an active diagnostic co
   }
 });
 
+Deno.test("Route Provider reports outcome to fallback logic even when diagnostics are disabled", async () => {
+  const logs: string[] = [];
+  const outcomes: string[] = [];
+  const originalInfo = console.info;
+  const originalFetch = globalThis.fetch;
+  console.info = (...args: unknown[]) => logs.push(String(args[0]));
+  globalThis.fetch = async () => Response.json({ routes: null });
+  try {
+    await requestRoute("test-key", {
+      origin: { placeId: "origin" },
+      destination: { placeId: "destination" },
+      mode: "transit",
+    }, {
+      attemptIndex: 1,
+      onResultKind: (kind) => outcomes.push(kind),
+    });
+    assertEquals(outcomes, ["no_route"]);
+    assertEquals(logs.length, 0);
+  } finally {
+    console.info = originalInfo;
+    globalThis.fetch = originalFetch;
+  }
+});
+
 Deno.test("Route Provider distinguishes no-route, malformed and parse-error results", async () => {
   const logs: string[] = [];
   const originalInfo = console.info;
@@ -189,6 +215,7 @@ Deno.test("Route Provider distinguishes no-route, malformed and parse-error resu
       [1, {}],
       [2, { fallbackInfo: {} }],
       [3, { routes: [] }],
+      [4, { routes: null }],
     ] as const) {
       response = Response.json(payload);
       assertEquals(await requestRoute("test-key", input, { correlationId: validCorrelationId, attemptIndex }), null);
@@ -196,7 +223,6 @@ Deno.test("Route Provider distinguishes no-route, malformed and parse-error resu
     }
 
     for (const [attemptIndex, payload] of [
-      [4, { routes: null }],
       [5, { routes: "invalid" }],
       [6, { routes: ["invalid-route"] }],
       [7, []],
@@ -215,8 +241,94 @@ Deno.test("Route Provider distinguishes no-route, malformed and parse-error resu
     }
     assert(parseError);
     assertEquals(JSON.parse(logs.at(-1)!).resultKind, "parse_error");
+    const parseOutcomes: string[] = [];
+    response = new Response("not-json", { status: 200 });
+    try {
+      await requestRoute("test-key", input, {
+        correlationId: validCorrelationId,
+        attemptIndex: 9,
+        onResultKind: (kind) => parseOutcomes.push(kind),
+      });
+    } catch {
+      // The caller receives the parse failure; diagnostics retain its explicit category.
+    }
+    assertEquals(parseOutcomes, ["parse_error"]);
   } finally {
     console.info = originalInfo;
+    globalThis.fetch = originalFetch;
+  }
+});
+
+Deno.test("Transit routes require an actual transit segment, not a walk-only route", () => {
+  assertEquals(hasTransitSegment({
+    legs: [{ steps: [{ transitDetails: { transitLine: { vehicle: { type: "BUS" } } } }] }],
+  }), true);
+  assertEquals(hasTransitSegment({
+    legs: [{ steps: [{ distanceMeters: 800, staticDuration: "600s" }] }],
+  }), false);
+  assertEquals(hasTransitSegment({ legs: [] }), false);
+});
+
+Deno.test("Transit daytime fallback retries only no-route outcomes, not provider failures", () => {
+  assertEquals(shouldUseTransitDaytimeFallback("no_route"), true);
+  assertEquals(shouldUseTransitDaytimeFallback("no_transit_segment"), true);
+  for (const resultKind of [
+    "provider_auth_or_quota",
+    "provider_unavailable",
+    "route_request_invalid",
+    "provider_request_error",
+    "timeout",
+    "network_error",
+    "parse_error",
+    "malformed",
+    null,
+  ] as const) {
+    assertEquals(shouldUseTransitDaytimeFallback(resultKind), false);
+  }
+});
+
+Deno.test("Route Provider classifies upstream HTTP failures for non-blocking estimate handling", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("{}", { status: 503 });
+  try {
+    for (const [status, expected] of [
+      [403, "provider_auth_or_quota"],
+      [429, "provider_auth_or_quota"],
+      [503, "provider_unavailable"],
+      [400, "route_request_invalid"],
+      [404, "provider_request_error"],
+    ] as const) {
+      globalThis.fetch = async () => new Response("{}", { status });
+      const outcomes: string[] = [];
+      await requestRoute("test-key", {
+        origin: { placeId: "origin" },
+        destination: { placeId: "destination" },
+        mode: "transit",
+      }, {
+        correlationId: validCorrelationId,
+        attemptIndex: status,
+        onResultKind: (kind) => outcomes.push(kind),
+      });
+      assertEquals(outcomes, [expected]);
+    }
+    for (const [failure, expected] of [
+      [new Error("network down"), "network_error"],
+      [new DOMException("request timed out", "TimeoutError"), "timeout"],
+    ] as const) {
+      globalThis.fetch = async () => { throw failure; };
+      const outcomes: string[] = [];
+      await requestRoute("test-key", {
+        origin: { placeId: "origin" },
+        destination: { placeId: "destination" },
+        mode: "transit",
+      }, {
+        correlationId: validCorrelationId,
+        attemptIndex: 10,
+        onResultKind: (kind) => outcomes.push(kind),
+      });
+      assertEquals(outcomes, [expected]);
+    }
+  } finally {
     globalThis.fetch = originalFetch;
   }
 });

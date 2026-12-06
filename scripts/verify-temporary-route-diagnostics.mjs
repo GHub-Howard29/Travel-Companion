@@ -58,7 +58,7 @@ assert.match(itineraryPage, /endpointRole: "destination"/);
 for (const callerPattern of [
   /createRouteEstimateSaveDiagnostic\(estimate, origin, destination, "copy-cards-auto-route"/,
   /createRouteEstimateSaveDiagnostic\(item\.travelToNext, item, destination, "time-adjustment"/,
-  /createRouteEstimateSaveDiagnostic\(previewEstimate, origin, destination, "manual-save"/,
+  /createRouteEstimateSaveDiagnostic\(estimate, origin, destination, "manual-save"/,
   /createRouteEstimateSaveDiagnostic\(estimate, origin, destination, "card-save-auto-route"/,
   /createRouteEstimateSaveDiagnostic\(estimate, origin, destination, "card-delete-auto-route"/,
 ]) assert.match(itineraryPage, callerPattern, `missing endpoint pairing for ${callerPattern}`);
