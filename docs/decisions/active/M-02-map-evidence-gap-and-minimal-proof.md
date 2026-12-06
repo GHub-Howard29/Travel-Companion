@@ -270,7 +270,7 @@
 
 **目前狀態與邊界**
 - 方案 B 已 Accepted 並取代方案 A（Superseded）；完整邊界與驗收條件以 NAVITIME 評估／SOP §2 B-1 至 B-6 為準。
-- 本決策核准產品行為及驗收條件，不授權程式／測試修改、DB／資料契約變更、Secrets、部署、發布或 Git 操作。實作須另行明確授權。
+- 本決策原始內容核准產品行為及驗收條件，不含程式／測試修改、DB／資料契約變更、Secrets、部署、發布或 Git 操作授權；後續程式實作、TDD、Git 與 V3.11.24 部署／發布已依 Product Owner 另行明確授權完成。
 - Estimate 缺省、相鄰路段清除、保存失敗隔離、既有規劃失敗畫面外連保護，以及失敗後返回卡片畫面仍保留 Transit 設定與正確連外路徑的完整規範與驗收案例，統一以 NAVITIME 評估／SOP §2 B-1 至 B-6 為準。
 
 **方案 A 歷史供應商限制（僅供追溯）**
@@ -287,4 +287,4 @@
 - 已驗證既有 Google Maps 入口仍沿用原 UI，Drive／Walk／Transit 的外連模式、起訖點及 Place ID 均有自動化測試。
 - `fake-indexeddb` 原已列於 package manifest／lock，僅本機 node_modules 缺少安裝；依既有 Lockfile 執行 `npm ci --include=dev --ignore-scripts` 後完成安裝，未變更依賴版本或宣告。完整 `npm run build`、`npm run postbuild`、`npm run lint`、Route diagnostics／route time **19 passed／0 failed**、ADR001 Cloud Save、行程交通／排序、Route verifier、reservation、Pending idempotency、workspace recovery、Deno check、docs-links（193 份 Markdown／504 個本地目標）及 `git diff --check` 均 PASS。
 - `test:adr001-cloud-save-service` 已移除要求保留舊版保存路徑的過時斷言，改驗證目前版本復原／CAS 與非行程欄位專用保存流程；測試 PASS。
-- V3.11.24 發布流程進行中；本機實作及自動化驗證已通過，正式 `travel-route` Edge 與 GitHub Pages 部署及公開 smoke 尚待完成。Android standalone PWA 實際操作及跨裝置雲端同步驗收仍未完成。故 M-02 維持 IN PROGRESS，不宣告 B-5／B-6 全部完成。
+- V3.11.24 已正式發布：程式 source commit `84f7c12`、annotated tag `v3.11.24` 已推送；GitHub Pages workflow #133 SUCCESS，公開 metadata 3.11.24、dist 66 個檔案全部 HTTP 200；正式 `travel-route` ACTIVE v28，CORS OPTIONS 200、合法 routeEstimate 未登入 POST 403。自動化及建置驗證通過，細節見 NAVITIME 評估／SOP §2「V3.11.24 發布後確認」。Android standalone PWA 實際操作及跨裝置雲端同步驗收仍未完成。故 M-02 維持 IN PROGRESS，不宣告 B-5／B-6 全部完成。

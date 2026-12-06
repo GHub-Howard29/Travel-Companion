@@ -148,7 +148,13 @@
 - 任何行程本體保存失敗、舊 estimate 復活、模式偏好被意外清除、Google Maps 外部入口因 estimate 缺失而失效，均為阻斷性 FAIL。
 - B-5 第 11 項既有正常功能回歸、第 12 項資料與操作隔離、第 14 項規劃失敗當下畫面保護或第 15 項失敗後儲存及卡片連結，任一未通過，均為阻斷性 FAIL；不得宣告 B 方案完成。
 - 自動化測試 PASS 不取代必要的 PWA 實際操作驗收；未驗的項目必須明確標記未驗證。
-- 本 Accepted decision 不含程式變更授權；實作、測試、部署、發布及 Git 操作均依使用者後續指令辦理。
+- 本 Accepted decision 原始紀錄不含程式變更授權；本次程式實作、測試、部署與 V3.11.24 發布均依 Product Owner 後續明確授權完成。
+
+**V3.11.24 發布後確認（2026-12-06）**
+- `travel-route` 已正式部署為 ACTIVE v28；CORS OPTIONS HTTP 200，合法 `routeEstimate` 未登入 POST 回 403。`weather-forecast` 維持 ACTIVE v23，未重部署。
+- GitHub Pages workflow #133 SUCCESS；公開 metadata 3.11.24，首頁、metadata、Service Worker 及 dist 66 個檔案全部 HTTP 200。
+- 程式 source commit `84f7c12`、annotated tag `v3.11.24` 已推送；Pages artifact commit `a00ce3c34158b0ce598a0b10ed84802181e6ab8e`。
+- Android standalone PWA 實際操作及跨裝置雲端同步驗收仍未完成；M-02 維持 IN PROGRESS，未宣告 B-5／B-6 Exit PASS。
 
 ### 方案 B 實作與 TDD 記錄（2026-12-06）
 
