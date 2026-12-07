@@ -36,6 +36,13 @@ const merged = mergeItineraryDaysData(base, localDifferentCard, cloudDifferentCa
 assert.equal(merged.status, "merged");
 assert.equal(merged.daysData["1"].find((item) => item.id === "a")?.title, "local A");
 assert.equal(merged.daysData["1"].find((item) => item.id === "b")?.title, "cloud B");
+const legacyModeMerged = mergeItineraryDaysData(
+  { ...base, mode: ["guided", "legacy"] },
+  { ...localDifferentCard, mode: ["guided", "legacy"] },
+  { ...cloudDifferentCard, mode: ["guided", "legacy"] },
+);
+assert.equal(legacyModeMerged.status, "merged", "legacy mode metadata must not be interpreted as a card day");
+assert.deepEqual(legacyModeMerged.daysData.mode, ["guided", "legacy"], "legacy metadata must survive three-way merge");
 
 // 同一卡片的不同欄位修改可自動合併。
 const sameCardDifferentFields = mergeItineraryDaysData(
@@ -509,6 +516,17 @@ try {
   delete legacyPending.editorOwned;
   storage.set("travel_companion_itinerary_sync_trip-legacy", JSON.stringify({ ...legacyPending, tripId: "trip-legacy" }));
   assert.equal(readItinerarySyncState("trip-legacy")?.editorOwned, undefined, "legacy Pending without ownership metadata remains readable");
+  const legacyModePending = {
+    ...legacyPending,
+    tripId: "trip-legacy-mode",
+    baseDaysData: { ...legacyPending.baseDaysData, mode: ["guided", "selfGuided"] },
+    pendingDaysData: { ...legacyPending.pendingDaysData, mode: ["guided", "selfGuided"] },
+  };
+  storage.set("travel_companion_itinerary_sync_trip-legacy-mode", JSON.stringify(legacyModePending));
+  assert.equal(readItinerarySyncState("trip-legacy-mode")?.recoveryError, undefined, "legacy mode metadata alongside numeric day arrays must remain readable");
+  const invalidDayShape = { ...legacyPending, tripId: "trip-invalid-day-shape", pendingDaysData: { "1": "not-an-array" } };
+  storage.set("travel_companion_itinerary_sync_trip-invalid-day-shape", JSON.stringify(invalidDayShape));
+  assert.equal(readItinerarySyncState("trip-invalid-day-shape")?.recoveryError, true, "numeric day keys must still contain card arrays");
   assert.deepEqual(restoredSessionPending.pendingDaysData, localDifferentCard, "local desired data remains separate from the Cloud baseline");
   const crossSessionCloud = { "1": [card("a", "base A"), card("b", "cloud B")] };
   const crossSessionRecovery = reconcilePendingItinerarySyncState(

@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.24",
+    date: "2026-12-06",
+    isMandatoryRelease: false,
+    notes: [
+      "改善大眾運輸估算失敗時的偏好保存，並補強 Google Routes provider 錯誤分類與 fallback 判斷。",
+      "同步修正雲端保存測試，使其符合目前的版本保護／CAS 與專用保存流程。",
+    ],
+  },
+  {
     version: "3.11.23",
     date: "2026-12-05",
     isMandatoryRelease: false,

@@ -1608,10 +1608,19 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
           });
         }
       };
-      recordRouteEstimateSaveEvent("route_estimate_save_started", { saveStage: "started", resultPresent: true });
       const existingSave = itinerarySavePromisesRef.current.get(nextTrip.id);
+      recordRouteEstimateSaveEvent("route_estimate_save_started", {
+        saveStage: "started",
+        resultPresent: true,
+        rpcMayBeInFlight: Boolean(existingSave),
+      });
       const save = tryRunWithItineraryTripWriteCoordinator(nextTrip.id, async (): Promise<{ localSaved: boolean; cloudSynced: boolean }> => {
         if (existingSave) {
+          recordRouteEstimateSaveEvent("route_estimate_save_wait_existing", {
+            saveStage: "preflight",
+            rpcMayBeInFlight: true,
+            resultPresent: true,
+          });
           await existingSave;
           const latestState = readItinerarySyncState(nextTrip.id);
           if (saveOptions?.sourcePendingRevision && isStalePendingAutosyncRevision(latestState, saveOptions.sourcePendingRevision)) {
@@ -1622,13 +1631,16 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
           }
         }
         if (!selectedTripMeta || selectedTripMeta.id !== nextTrip.id) {
-          return { localSaved: false, cloudSynced: false };
+          recordRouteEstimateSaveEvent("route_estimate_save_rejected", { saveStage: "preflight", result: "not_found", reason: "selected_trip_mismatch" });
+          throw new Error("目前選取的行程尚未完成載入，請重新載入行程後再保存交通方式。");
         }
         if (!canWriteSelectedTripNow()) {
-          return { localSaved: false, cloudSynced: false };
+          recordRouteEstimateSaveEvent("route_estimate_save_rejected", { saveStage: "preflight", result: "failed", reason: "permission_denied" });
+          throw new Error("目前帳號沒有這趟行程的寫入權限，請重新確認行程管理權限。");
         }
         if (!currentTrip || currentTrip.id !== nextTrip.id) {
-          return { localSaved: false, cloudSynced: false };
+          recordRouteEstimateSaveEvent("route_estimate_save_rejected", { saveStage: "preflight", result: "not_found", reason: "current_trip_mismatch" });
+          throw new Error("目前行程資料尚未同步完成，請重新載入行程後再保存交通方式。");
         }
 
         const tripId = nextTrip.id;
@@ -1687,7 +1699,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
           resultPresent: true,
         }, saveDaysData);
         if (shouldSkipDuplicateItinerarySave(currentState, saveDaysData, Boolean(existingSave))) {
-          return { localSaved: currentState?.status === "pending", cloudSynced: currentState?.status === "synced" };
+          return { localSaved: true, cloudSynced: currentState?.status === "synced" };
         }
         const baseDaysData = currentState?.status === "pending"
           ? currentState.baseDaysData
@@ -1969,7 +1981,9 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
       });
 
       const saveWithContext = save.then((outcome) => {
-        if (!outcome.acquired) return { localSaved: true, cloudSynced: false };
+        if (!outcome.acquired) {
+          throw new Error("另一筆行程保存作業仍在進行中；本次交通方式尚未保存，請稍後再試。");
+        }
         if (outcome.result.localSaved) rememberRouteEstimateReadbackContexts();
         return outcome.result;
       }, (error) => {

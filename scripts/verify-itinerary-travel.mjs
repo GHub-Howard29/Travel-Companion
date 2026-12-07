@@ -30,6 +30,14 @@ const itineraryPage = readFileSync(
   resolve(import.meta.dirname, "../src/components/ItineraryPage.tsx"),
   "utf8",
 );
+const tripWorkspace = readFileSync(
+  resolve(import.meta.dirname, "../src/hooks/useTripWorkspace.ts"),
+  "utf8",
+);
+const tripWorkspaceSaveBlock = tripWorkspace.slice(
+  tripWorkspace.indexOf("const saveItineraryTripDetail = useCallback("),
+  tripWorkspace.indexOf("const recordItineraryResolutionChoice = useCallback("),
+);
 const deleteItemBlock = itineraryPage.slice(
   itineraryPage.indexOf("const deleteItem = async"),
   itineraryPage.indexOf("const renderItemForm ="),
@@ -59,7 +67,7 @@ const travelPanelBlock = itineraryPage.slice(
   itineraryPage.indexOf("</section>", itineraryPage.indexOf('<h3 id="travel-mode-title"')),
 );
 assert.ok(
-  queryTravelModeBlock.includes('mode === "transit"') && queryTravelModeBlock.includes("目前無法取得大眾運輸時間"),
+  queryTravelModeBlock.includes('mode === "transit"') && itineraryPage.includes("getTransitEstimateFailureMessage"),
   "Transit estimate 失敗應提供非阻斷提示，不應顯示原始系統錯誤",
 );
 assert.match(
@@ -86,6 +94,61 @@ assert.ok(
 assert.ok(
   travelPanelBlock.includes("handleRouteBrowse(") && travelPanelBlock.includes("selectedTravelMode"),
   "Transit estimate unavailable 時仍須保留現有 Google Maps 外連入口",
+);
+assert.match(
+  travelPanelBlock,
+  /\{routeError && <p className="mt-2 text-center text-xs text-rose-700" role="alert">\{routeError\}<\/p>\}/,
+  "Transit 查詢失敗時應只顯示一份置中的錯誤訊息並提供 alert",
+);
+assert.doesNotMatch(
+  travelPanelBlock,
+  /sr-only.*routeError|routeError.*sr-only/,
+  "交通方式視窗不得重複輸出隱藏的錯誤文案",
+);
+assert.match(
+  tripWorkspaceSaveBlock,
+  /if \(!selectedTripMeta \|\| selectedTripMeta\.id !== nextTrip\.id\) \{\s*recordRouteEstimateSaveEvent\("route_estimate_save_rejected"[\s\S]*?throw new Error\("目前選取的行程尚未完成載入/,
+  "本機保存前應明確回報選取行程未完成載入，不應只回傳無原因 localSaved=false",
+);
+assert.match(
+  tripWorkspaceSaveBlock,
+  /if \(!canWriteSelectedTripNow\(\)\) \{\s*recordRouteEstimateSaveEvent\("route_estimate_save_rejected"[\s\S]*?throw new Error\("目前帳號沒有這趟行程的寫入權限/,
+  "本機保存前應明確回報實際角色寫入權限不足",
+);
+assert.match(
+  tripWorkspaceSaveBlock,
+  /if \(!currentTrip \|\| currentTrip\.id !== nextTrip\.id\) \{\s*recordRouteEstimateSaveEvent\("route_estimate_save_rejected"[\s\S]*?throw new Error\("目前行程資料尚未同步完成/,
+  "本機保存前應明確回報 currentTrip 尚未同步",
+);
+assert.match(
+  tripWorkspaceSaveBlock,
+  /if \(!outcome\.acquired\) \{\s*throw new Error\("另一筆行程保存作業仍在進行中/,
+  "同一行程已有保存進行時，不得把未執行的本次保存誤報為 localSaved=true",
+);
+assert.match(
+  tripWorkspaceSaveBlock,
+  /route_estimate_save_wait_existing/,
+  "等待既有保存 Promise 時應留下可關聯診斷階段",
+);
+assert.match(
+  tripWorkspaceSaveBlock,
+  /route_estimate_save_rejected/,
+  "本機保存前的選取行程、權限及 workspace guard 應留下有界拒絕原因",
+);
+assert.match(
+  itineraryPage,
+  /preferredMode === "transit" && hasSavedTravelPreference[\s\S]*?規劃結果無法順利取得，請連接 Google Maps 確認/,
+  "卡片中已保存的 Transit 偏好但無有效估算時應顯示 M-02 非阻斷提示",
+);
+assert.match(
+  saveTravelEstimateBlock,
+  /setActiveTravelSegment\(null\);\s*await closeManageMode\(\);/,
+  "交通方式保存成功後應關閉選擇視窗並退出管理模式",
+);
+assert.match(
+  saveTravelEstimateBlock,
+  /if \(!saveResult\.localSaved\)[\s\S]*?throw new Error\([\s\S]*?setActiveTravelSegment\(null\);/,
+  "交通方式未成功保存時不得退出管理模式",
 );
 assert.ok(itineraryPage.includes("nextTravelEvent.location,") && itineraryPage.includes("preferredMode,"), "卡片間既有外連必須使用已保存的交通方式偏好");
 assert.ok(itineraryPage.includes("hasSavedTravelPreference || canManageItinerary"), "估算失敗後仍須保留既有卡片間外連入口");

@@ -61,6 +61,9 @@ const localDateTimeToUtc = (
   return result;
 };
 
+export const isGoogleRoutesTransitUnsupportedTimeZone = (timeZone: string): boolean =>
+  timeZone === "Asia/Tokyo";
+
 export const getReferenceDeparture = (
   tripDepartureDate: string,
   activeDay: number,

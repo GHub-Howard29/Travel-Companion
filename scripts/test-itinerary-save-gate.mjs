@@ -28,18 +28,20 @@ assert.equal(saveCalls, 1, "revision notification must not block valid save");
 assert.equal(conflictNotices, 0);
 
 let forbiddenSaveCalls = 0;
-const forbiddenResult = await saveItineraryWithRevisionNotice(trip, {
-  canEdit: false,
-  checkForRemoteTripChange: async () => {
-    throw new Error("must not check revision when edit permission is absent");
-  },
-  save: async () => {
-    forbiddenSaveCalls += 1;
-  },
-  showVersionConflict: () => undefined,
-  isVersionConflict: () => false,
-});
-assert.deepEqual(forbiddenResult, { localSaved: false, cloudSynced: false });
+await assert.rejects(
+  saveItineraryWithRevisionNotice(trip, {
+    canEdit: false,
+    checkForRemoteTripChange: async () => {
+      throw new Error("must not check revision when edit permission is absent");
+    },
+    save: async () => {
+      forbiddenSaveCalls += 1;
+    },
+    showVersionConflict: () => undefined,
+    isVersionConflict: () => false,
+  }),
+  /目前行程因版本衝突或唯讀權限限制而禁止編輯/,
+);
 assert.equal(forbiddenSaveCalls, 0, "missing edit permission must still block save");
 
 const versionConflict = new Error("TripVersionConflictError");

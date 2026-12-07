@@ -62,7 +62,11 @@ const isDaysData = (value: unknown): value is Record<string, ItineraryItem[]> =>
   Boolean(value) &&
   typeof value === "object" &&
   !Array.isArray(value) &&
-  Object.values(value as Record<string, unknown>).every(Array.isArray);
+  // Legacy daysData may contain auxiliary metadata such as "mode".
+  // Only numeric day keys represent itinerary card arrays.
+  Object.entries(value as Record<string, unknown>).every(([key, items]) =>
+    !/^[0-9]+$/.test(key) || Array.isArray(items),
+  );
 
 const isConflictArray = (value: unknown): value is ItineraryConflict[] =>
   Array.isArray(value) &&

@@ -48,6 +48,7 @@ export const recordRouteRequestReceived = (
 };
 
 export type RouteProviderResultKind =
+  | "service_region_restricted"
   | "route_found"
   | "no_route"
   | "no_transit_segment"

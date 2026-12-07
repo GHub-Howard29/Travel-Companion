@@ -26,6 +26,7 @@ import {
   Image as ImageIcon,
   Loader2,
   MapPin,
+  Plus,
   Search,
   Settings2,
   TriangleAlert,
@@ -91,6 +92,7 @@ import {
 import {
   getConfirmedPlace,
   getRouteEstimate,
+  RouteFunctionInvokeError,
   searchPlaceCandidates,
   getPlaceCandidatePhotos,
   getCommonsEligibleCategoryPhotoBatch,
@@ -124,6 +126,7 @@ import {
   recordRouteDiagnosticEvent,
 } from "../utils/temporaryRouteDiagnostics";
 import { getItineraryCoverPaths } from "../utils/itineraryCoverPhoto";
+import { getTransitEstimateFailureMessage } from "../utils/routeEstimateFailure";
 import { RichTextColorEditor } from "./RichTextColorEditor";
 import { RichTextDisplay } from "./RichTextDisplay";
 import { MaterialTravelModeIcon } from "./MaterialTravelModeIcon";
@@ -780,6 +783,7 @@ export const ItineraryPage = ({
   const [isCommonsSearching, setIsCommonsSearching] = useState(false);
   const [isCoverSaving, setIsCoverSaving] = useState(false);
   const [coverPhotoError, setCoverPhotoError] = useState<string | null>(null);
+  const [isCoverPhotoDragActive, setIsCoverPhotoDragActive] = useState(false);
   const [commonsPageStatus, setCommonsPageStatus] = useState<CommonsPageStatus | null>(null);
   const [failedCoverPaths, setFailedCoverPaths] = useState<Set<string>>(() => new Set());
   const [coverUrls, setCoverUrls] = useState<Record<string, string>>({});
@@ -2659,6 +2663,28 @@ export const ItineraryPage = ({
     setRouteError(null);
   };
 
+  const openTravelPanelFromCard = (
+    origin: ItineraryItem,
+    destination: ItineraryItem,
+    originIndex: number,
+    destinationIndex: number,
+  ) => {
+    if (!canManageItinerary || isOrderMode || isClaimingManagedLease) return;
+    const openPanel = () => openTravelPanel(origin, destination, originIndex, destinationIndex);
+    if (
+      isManageMode &&
+      hasManagedTripLease &&
+      managedLeaseTripIdRef.current === trip.id &&
+      editLeaseStatus === "ready"
+    ) {
+      openPanel();
+      return;
+    }
+    void claimManagedTripLease().then((claimed) => {
+      if (claimed) openPanel();
+    });
+  };
+
   const requestTravelEstimate = async (
     origin: ItineraryItem,
     destination: ItineraryItem,
@@ -2853,7 +2879,7 @@ export const ItineraryPage = ({
         return;
       }
       setRouteError(mode === "transit"
-        ? "目前無法取得大眾運輸時間；仍可儲存交通方式，或使用 Google Maps 查看路線。"
+        ? getTransitEstimateFailureMessage(error instanceof RouteFunctionInvokeError ? error.resultKind : null)
         : error instanceof Error ? error.message : "路線查詢暫時無法使用。");
       recordRouteDiagnosticEvent("route_query_failed", {
         source: "travel-panel",
@@ -2911,18 +2937,7 @@ export const ItineraryPage = ({
         },
       }, stableDaysData, routeEstimateDiagnostic ? { routeEstimateDiagnostic } : undefined);
       if (!saveResult.localSaved) {
-        recordRouteDiagnosticEvent("travel_estimate_persist_failed", {
-          source: "manual-save",
-          originCardRef: getRouteDiagnosticCardRef(origin.id),
-          destinationCardRef: getRouteDiagnosticCardRef(destination.id),
-          mode: selectedTravelMode,
-          requestStatus: "failed",
-          resultPresent: Boolean(estimate),
-          localSaved: false,
-          cloudSynced: false,
-        }, { traceId });
-        setRouteError("交通方式未能儲存，請確認行程編輯權限後再試一次。");
-        return;
+        throw new Error("行程保存流程未完成本機保存；未退出管理模式，以保護尚未保存的修改。");
       }
       if (estimateRef && estimate && isRouteDiagnosticsActive()) {
         recordRouteEstimateDisposition(estimate, "adopted", "manual-save", traceId);
@@ -2940,6 +2955,7 @@ export const ItineraryPage = ({
         cloudSynced: saveResult.cloudSynced,
       }, { traceId });
       setActiveTravelSegment(null);
+      await closeManageMode();
     } catch (error) {
       recordRouteDiagnosticEvent("travel_estimate_persist_failed", {
         source: "manual-save",
@@ -3113,7 +3129,7 @@ export const ItineraryPage = ({
           } catch (error) {
             finalItems[originIndex] = withTravelModePreference(origin, mode);
             setAutoRouteError(mode === "transit"
-              ? "活動已儲存，但目前無法取得大眾運輸時間；仍可使用 Google Maps 查看路線。"
+              ? `活動已儲存。${getTransitEstimateFailureMessage(error instanceof RouteFunctionInvokeError ? error.resultKind : null)}`
               : error instanceof Error
                 ? `活動已儲存，但自動路線規劃失敗：${error.message}`
                 : "活動已儲存，但自動路線規劃暫時無法使用。");
@@ -3234,7 +3250,7 @@ export const ItineraryPage = ({
             ? withTravelModePreference(event, mode)
             : event);
           setAutoRouteError(mode === "transit"
-            ? "卡片已刪除，但目前無法取得新路段的大眾運輸時間；仍可使用 Google Maps 查看路線。"
+            ? `卡片已刪除。${getTransitEstimateFailureMessage(error instanceof RouteFunctionInvokeError ? error.resultKind : null)}`
             : error instanceof Error
               ? `卡片已刪除，但新路段自動規劃失敗：${error.message}`
               : "卡片已刪除，但新路段自動規劃暫時無法使用。");
@@ -4453,55 +4469,46 @@ export const ItineraryPage = ({
                   <div className="mr-auto inline-flex min-h-10 items-stretch overflow-hidden rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-bold text-slate-700 shadow-sm">
                     <button
                       type="button"
-                      onClick={() =>
-                       handleRouteBrowse(
-                         event.place!,
-                         event.location,
-                         nextTravelEvent.place!,
-                         nextTravelEvent.location,
-                         preferredMode,
-                        )
-                      }
+                      onClick={() => openTravelPanelFromCard(
+                        event,
+                        nextTravelEvent,
+                        originalIndex,
+                        nextTravelEntry.originalIndex,
+                      )}
+                      disabled={!canManageItinerary || isOrderMode || isClaimingManagedLease}
+                      className="inline-flex min-h-10 items-center justify-center border-r border-emerald-200 px-3 text-emerald-700 transition-colors hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+                      aria-label="選擇交通工具"
+                      title={canManageItinerary && !isOrderMode ? "更換交通工具" : "目前沒有更換交通工具的管理權限"}
+                    >
+                      <MaterialTravelModeIcon mode={estimate?.mode ?? preferredMode ?? "drive"} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRouteBrowse(
+                        event.place!,
+                        event.location,
+                        nextTravelEvent.place!,
+                        nextTravelEvent.location,
+                        preferredMode,
+                      )}
                       className="flex min-h-10 items-center justify-start gap-2 px-3 transition-colors hover:bg-emerald-100"
-                      aria-label="使用 Google Maps 開啟路線"
+                      aria-label="在 Google Maps 查看路線及導航"
                     >
                       {estimate ? (
-                        <>
-                          <MaterialTravelModeIcon mode={estimate.mode} />
-                          <span>
-                            約 {formatTravelDuration(estimate.durationSeconds)} · {formatTravelDistance(estimate.distanceMeters)}
-                          </span>
-                        </>
+                        <span>
+                          約 {formatTravelDuration(estimate.durationSeconds)} · {formatTravelDistance(estimate.distanceMeters)}
+                        </span>
+                      ) : preferredMode === "transit" && hasSavedTravelPreference ? (
+                        <span>規劃結果無法順利取得，請連接 Google Maps 確認</span>
                       ) : hasSavedTravelPreference ? (
-                        <>
-                          <MaterialTravelModeIcon mode={preferredMode} />
-                          <span>路線資訊待更新</span>
-                        </>
+                        <span>路線資訊待更新</span>
                       ) : (
-                        <>
-                          <MaterialTravelModeIcon mode="drive" />
-                          <span>查看預設路線</span>
-                        </>
+                        <span>查看預設路線</span>
                       )}
-                      <span className="inline-flex items-center gap-1 font-normal text-slate-500" translate="no">
-                        Google Maps <ExternalLink size={11} />
+                      <span className="inline-flex items-center gap-1 font-normal text-slate-500">
+                        Google Maps 查看路線／導航 <ExternalLink size={11} />
                       </span>
                     </button>
-                    {canManageItinerary && isManageMode && !isOrderMode && (
-                      <button
-                        type="button"
-                        onClick={() => openTravelPanel(
-                          event,
-                          nextTravelEvent,
-                          originalIndex,
-                          nextTravelEntry.originalIndex,
-                        )}
-                        className="inline-flex min-h-10 items-center gap-1 border-l border-emerald-200 px-3 text-emerald-700 transition-colors hover:bg-emerald-100"
-                        aria-label="修改交通方式"
-                      >
-                        <Settings2 size={13} /> 修改交通方式
-                      </button>
-                    )}
                   </div>
                 )}
                 {warning?.type === "conflict" && (
@@ -4642,12 +4649,36 @@ export const ItineraryPage = ({
                   </div>
                 </div>
                 </> : (
-                  <section className="mt-4" aria-labelledby="user-cover-upload-title">
-                    <h4 id="user-cover-upload-title" className="text-sm font-bold text-slate-800">選擇自行上傳照片</h4>
-                    <p className="mt-2 text-sm font-bold leading-relaxed text-rose-700" role="note">
+                  <section
+                    className={`mt-4 rounded-xl border-2 border-dashed p-4 transition-colors ${isCoverPhotoDragActive ? "border-emerald-500 bg-emerald-50" : "border-slate-300 bg-slate-50/70 hover:border-emerald-300"}`}
+                    aria-labelledby="user-cover-upload-title"
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      if (!isCoverSaving) setIsCoverPhotoDragActive(true);
+                    }}
+                    onDragLeave={(event) => {
+                      const relatedTarget = event.relatedTarget;
+                      if (!(relatedTarget instanceof Node) || !event.currentTarget.contains(relatedTarget)) {
+                        setIsCoverPhotoDragActive(false);
+                      }
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      setIsCoverPhotoDragActive(false);
+                      if (!isCoverSaving) handleUserCoverFile(event.dataTransfer.files?.[0]);
+                    }}
+                  >
+                    <div className="flex min-h-36 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-4 py-5 text-center">
+                      <div className="flex size-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
+                        <Plus size={28} strokeWidth={1.8} aria-hidden="true" />
+                      </div>
+                      <h4 id="user-cover-upload-title" className="mt-3 text-sm font-bold text-slate-800">將照片拖放到這裡</h4>
+                      <p className="mt-1 text-xs text-slate-500">或使用下方按鈕選擇照片</p>
+                    </div>
+                    <p className="mt-3 text-sm font-bold leading-relaxed text-rose-700" role="note">
                       請勿上傳侵權圖片，亦不得任意下載、複製或重製他人照片。
                     </p>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-500">可接受裝置能讀取的圖片，單檔須小於 20 MiB。雲端硬碟可透過裝置的系統選檔介面使用。</p>
+                    <p className="mt-2 text-xs leading-relaxed text-slate-500">可接受裝置能讀取的圖片，單檔須小於 20 MiB。可直接將圖片拖曳至此區域，或使用下方按鈕選擇。</p>
                     <input
                       ref={cameraInputRef}
                       type="file"
@@ -4898,6 +4929,7 @@ export const ItineraryPage = ({
                   }, { traceId: activeRouteTraceRef.current });
                   setIsRouteLoading(false);
                   setActiveTravelSegment(null);
+                  void closeManageMode();
                 }}
                 className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
                 aria-label="關閉交通方式"
@@ -4946,7 +4978,7 @@ export const ItineraryPage = ({
             {previewEstimate?.transitDaytimeFallback && previewEstimate.mode === selectedTravelMode && (
               <p className="mt-2 text-xs text-amber-700">此結果為日間班次估算</p>
             )}
-            {routeError && <p className="mt-2 text-xs text-rose-700" role="alert">{routeError}</p>}
+            {routeError && <p className="mt-2 text-center text-xs text-rose-700" role="alert">{routeError}</p>}
 
             <button
               type="button"
@@ -4968,7 +5000,7 @@ export const ItineraryPage = ({
                 )}
                 className="flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700"
               >
-                <MapPin size={14} className="text-emerald-600" /> 使用 Google Maps 查看路線 <ExternalLink size={10} />
+                <MapPin size={14} className="text-emerald-600" /> 開啟 Google Maps 查看完整路線、班次與轉乘，並可直接導航 <ExternalLink size={10} />
               </button>
             </div>
             <p className="mt-3 text-right text-xs font-normal text-slate-500" translate="no">Google Maps</p>

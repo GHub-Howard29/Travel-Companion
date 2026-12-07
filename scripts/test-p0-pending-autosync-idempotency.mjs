@@ -161,6 +161,8 @@ assert.ok(coverSaveStart >= 0 && coverSaveBase < storageUploadWait && storageUpl
 assert.match(itineraryPage, /disableWeatherForMatchingTargets\(/,
   "Weather ineligible writeback must use the card-level target guard rather than a stale full Trip snapshot");
 assert.match(hook, /shouldSkipDuplicateItinerarySave\(currentState, saveDaysData, Boolean\(existingSave\)\)/);
+assert.match(hook, /if \(shouldSkipDuplicateItinerarySave\(currentState, saveDaysData, Boolean\(existingSave\)\)\) \{\s*return \{ localSaved: true, cloudSynced: currentState\?\.status === "synced" \};\s*\}/,
+  "an identical already-synced save is a successful no-op and must allow the UI to exit management mode");
 assert.match(hook, /mergeItineraryDaysData\(editBaseDaysData, saveDaysData, latestLocalDaysData\)/,
   "delayed user intents must rebase their base-to-submitted delta over the latest local Pending snapshot");
 assert.match(hook, /daysData: saveDaysData/,

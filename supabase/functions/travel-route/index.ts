@@ -23,7 +23,7 @@ import {
   shouldUseTransitDaytimeFallback,
   type RouteProviderResultKind,
 } from "./diagnostics.ts";
-import { getReferenceDeparture } from "./routeTime.ts";
+import { getReferenceDeparture, isGoogleRoutesTransitUnsupportedTimeZone } from "./routeTime.ts";
 
 type TravelRouteSupabaseClient = SupabaseClient;
 
@@ -1078,14 +1078,14 @@ Deno.serve(async (request) => {
         resultPresent: false,
         resultKind: "route_request_invalid",
       });
-      return json({ error: "路線查詢資料格式不正確。" }, 400);
+      return json({ error: "路線查詢資料格式不正確。", resultKind: "route_request_invalid" }, 400);
     }
     if (getPlaceKey(body.origin) === getPlaceKey(body.destination)) {
       recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
         resultPresent: false,
         resultKind: "route_request_invalid",
       });
-      return json({ error: "起點與終點不可為同一地點。" }, 400);
+      return json({ error: "起點與終點不可為同一地點。", resultKind: "route_request_invalid" }, 400);
     }
 
     const mode = String(body.mode);
@@ -1108,7 +1108,7 @@ Deno.serve(async (request) => {
         resultPresent: false,
         resultKind: "provider_auth_or_quota",
       });
-      return json({ error: "地圖服務目前無法提供路線估算。" }, 503);
+      return json({ error: "地圖服務目前無法提供路線估算。", resultKind: "provider_auth_or_quota" }, 503);
     }
     if (body.departureTime !== undefined && body.departureTime !== "" &&
       !isValidTime(body.departureTime)) {
@@ -1116,7 +1116,7 @@ Deno.serve(async (request) => {
         resultPresent: false,
         resultKind: "route_request_invalid",
       });
-      return json({ error: "出發時間格式不正確。" }, 400);
+      return json({ error: "出發時間格式不正確。", resultKind: "route_request_invalid" }, 400);
     }
     const departureTime = isValidTime(body.departureTime) ? body.departureTime : "12:00";
     const tripDepartureDate = isValidIsoDate(body.tripDepartureDate) ? body.tripDepartureDate : "";
@@ -1127,7 +1127,7 @@ Deno.serve(async (request) => {
         resultPresent: false,
         resultKind: "route_request_invalid",
       });
-      return json({ error: "旅程日期格式不正確。" }, 400);
+      return json({ error: "旅程日期格式不正確。", resultKind: "route_request_invalid" }, 400);
     }
     const itineraryDate = new Date(`${tripDepartureDate}T00:00:00Z`);
     itineraryDate.setUTCDate(itineraryDate.getUTCDate() + activeDay - 1);
@@ -1242,7 +1242,18 @@ Deno.serve(async (request) => {
           resultPresent: false,
           resultKind: "timezone_unavailable",
         });
-        return json({ error: "無法確認路線所在地時區，暫時無法估算大眾運輸時間。" }, 502);
+        return json({ error: "無法確認路線所在地時區，暫時無法估算大眾運輸時間。", resultKind: "timezone_unavailable" }, 502);
+      }
+      if (mode === "transit" && routeTimeZone && isGoogleRoutesTransitUnsupportedTimeZone(routeTimeZone)) {
+        recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
+          cacheHit: false,
+          resultPresent: false,
+          resultKind: "service_region_restricted",
+        });
+        return json({
+          error: "Google Routes API 目前不支援日本的大眾運輸路線資料；仍可儲存交通方式，並使用 Google Maps 查看完整路線。",
+          resultKind: "service_region_restricted",
+        }, 422);
       }
 
       const { data: claimed, error: claimError } = await clients.admin.rpc(
@@ -1259,7 +1270,7 @@ Deno.serve(async (request) => {
           resultPresent: false,
           resultKind: "provider_auth_or_quota",
         });
-        return json({ error: "今日路線查詢已達 100 次上限，請明日再試。" }, 429);
+        return json({ error: "今日路線查詢已達 100 次上限，請明日再試。", resultKind: "provider_auth_or_quota" }, 429);
       }
 
       let daytimeFallback = false;
@@ -1334,7 +1345,7 @@ Deno.serve(async (request) => {
           resultPresent: false,
           resultKind: "parse_error",
         });
-        return json({ error: "路線服務回傳資料不完整。" }, 502);
+        return json({ error: "路線服務回傳資料不完整。", resultKind: "parse_error" }, 502);
       }
       if (!route) {
         const resultKind = lastProviderResultKind ?? "provider_unavailable";
@@ -1347,7 +1358,7 @@ Deno.serve(async (request) => {
           resultPresent: false,
           resultKind,
         });
-        return json({ error: "目前查不到可用的路線結果。" }, 502);
+        return json({ error: "目前查不到可用的路線結果。", resultKind }, 502);
       }
 
       if (mode === "transit" && !hasTransitSegment(route)) {
@@ -1360,7 +1371,7 @@ Deno.serve(async (request) => {
           resultPresent: false,
           resultKind: "no_transit_segment",
         });
-        return json({ error: "目前沒有可用的大眾運輸路線。" }, 502);
+        return json({ error: "目前沒有可用的大眾運輸路線。", resultKind: "no_transit_segment" }, 502);
       }
 
       const durationSeconds = parseDurationSeconds(route.duration);
@@ -1375,7 +1386,7 @@ Deno.serve(async (request) => {
           resultPresent: false,
           resultKind: "malformed",
         });
-        return json({ error: "路線服務回傳資料不完整。" }, 502);
+        return json({ error: "路線服務回傳資料不完整。", resultKind: "malformed" }, 502);
       }
       recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "provider_result", {
         resultPresent: true,
@@ -1410,7 +1421,7 @@ Deno.serve(async (request) => {
           resultPresent: false,
           resultKind: "unknown",
         });
-        return json({ error: "路線查詢處理時間過長，請重新查詢。", state: "reservation-expired" }, 409);
+        return json({ error: "路線查詢處理時間過長，請重新查詢。", state: "reservation-expired", resultKind: "unknown" }, 409);
       }
 
       recordRouteDiagnosticStage(diagnosticCorrelationId, diagnosticEdgeRequestId, "response_emitted", {
@@ -1437,6 +1448,6 @@ Deno.serve(async (request) => {
     }
   } catch (error) {
     console.error("travel-route failed", error);
-    return json({ error: "地圖服務暫時無法使用。" }, 500);
+    return json({ error: "地圖服務暫時無法使用。", resultKind: "unknown" }, 500);
   }
 });

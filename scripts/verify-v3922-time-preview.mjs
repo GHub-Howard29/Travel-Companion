@@ -77,7 +77,9 @@ assert.ok(
 );
 assert.match(saveFunctionBlock, /saveTripRecord\(storedRecord\)/);
 assert.match(saveFunctionBlock, /return \{ localSaved: true, cloudSynced: false \}/);
-assert.match(saveFunctionBlock, /return \{ localSaved: false, cloudSynced: false \}/);
+assert.match(saveFunctionBlock, /throw new Error\("目前選取的行程尚未完成載入/);
+assert.match(saveFunctionBlock, /throw new Error\("目前帳號沒有這趟行程的寫入權限/);
+assert.match(saveFunctionBlock, /throw new Error\("目前行程資料尚未同步完成/);
 assert.match(saveFunctionBlock, /return \{ localSaved: true, cloudSynced: true \}/);
 
 console.log("V3.11.4 T01–T08 核心資料生命週期與保存契約自動驗證通過。");

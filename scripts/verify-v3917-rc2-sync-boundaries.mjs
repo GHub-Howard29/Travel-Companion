@@ -51,6 +51,14 @@ assert.match(
   sharedHook,
   /canSyncToCloud && pendingProgress[\s\S]*cloudChecklist\.items\.map/,
 );
+assert.match(sharedHook, /const seedItemsRef = useRef\(seedItems\)/);
+assert.match(sharedHook, /useEffect\(\(\) => \{\s*seedItemsRef\.current = seedItems;\s*\}, \[seedItems\]\)/);
+assert.match(sharedHook, /\[\s*canReadCloud,[\s\S]*canSyncToCloud,[\s\S]*supabase,[\s\S]*tripId,[\s\S]*userEmail,[\s\]]/);
+assert.match(sharedHook, /getCloudSharedChecklist\([\s\S]*seedItemsRef\.current/);
+assert.match(sharedHook, /initializeCloudSharedChecklist\([\s\S]*seedItemsRef\.current/);
+assert.match(sharedHook, /reloadSharedChecklistFromCloud = useCallback\([\s\S]*seedItemsRef\.current/);
+assert.match(sharedPage, /\(isUserSyncing \|\| syncStatus === "syncing"\) && "同步中"/);
+assert.doesNotMatch(sharedHook, /\}, \[\s*canReadCloud,\s*seedItems,\s*supabase,\s*tripId,/);
 assert.doesNotMatch(
   sharedHook,
   /canSyncToCloud\s*\?\s*await syncCloudSharedChecklistSeedItems\([\s\S]*seedItems/,

@@ -42,7 +42,7 @@ export const disableWeatherForMatchingTargets = (
   let changed = false;
   const nextDaysData = Object.fromEntries(Object.entries(latestTrip.content.daysData).map(([dayKey, cards]) => [
     dayKey,
-    cards.map((card) => {
+    Array.isArray(cards) ? cards.map((card) => {
       const target = card.id ? targetsByCardId.get(card.id) : undefined;
       if (!target || card.showWeather !== true || card.place?.placeId !== target.placeId ||
         getForecastDate(latestTrip.departureDate, dayKey) !== target.forecastDate ||
@@ -52,7 +52,7 @@ export const disableWeatherForMatchingTargets = (
       }
       changed = true;
       return { ...card, showWeather: false };
-    }),
+    }) : cards,
   ]));
   return changed ? nextDaysData : null;
 };
@@ -95,6 +95,18 @@ const toLocatedCards = (
   const occurrences = new Map<string, string[]>();
 
   for (const [dayKey, items] of Object.entries(daysData)) {
+    // Legacy daysData may carry auxiliary metadata such as "mode".
+    // Only numeric day keys participate in card-level merge.
+    if (!/^[0-9]+$/.test(dayKey)) continue;
+    if (!Array.isArray(items)) {
+      conflicts.push({
+        id: `invalid-day:${source}:${dayKey}`,
+        kind: "legacy-id",
+        dayKey,
+        fields: ["daysData"],
+      });
+      continue;
+    }
     items.forEach((card, index) => {
       if (!card.id) {
         conflicts.push({
@@ -410,6 +422,10 @@ export const mergeItineraryDaysData = (
   );
 
   for (const dayKey of dayKeys) {
+    if (!/^[0-9]+$/.test(dayKey)) {
+      daysData[dayKey] = (localDaysData[dayKey] ?? baseDaysData[dayKey] ?? cloudDaysData[dayKey]) as ItineraryItem[];
+      continue;
+    }
     const baseIds = (baseDaysData[dayKey] ?? []).flatMap((card) => card.id ? [card.id] : []);
     const localIds = (localDaysData[dayKey] ?? []).flatMap((card) => card.id ? [card.id] : []);
     const cloudIds = (cloudDaysData[dayKey] ?? []).flatMap((card) => card.id ? [card.id] : []);
@@ -465,6 +481,7 @@ export const mergeItineraryDaysData = (
   // Route estimate 必須依最終相鄰交通節點驗證；若 rebase 衝突，保留兩方快照及其 estimate 供衝突流程處理。
   if (conflicts.length === 0) {
     for (const items of Object.values(daysData)) {
+      if (!Array.isArray(items)) continue;
       const nodeIndexes = items
         .map((item, index) => ({ item, index }))
         .filter(({ item }) => isIncludedInTravelCalculation(item))

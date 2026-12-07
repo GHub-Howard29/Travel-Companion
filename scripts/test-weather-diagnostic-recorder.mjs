@@ -289,9 +289,8 @@ try {
   assert.equal(exportedEndpointByRole.destination.generation, 3);
   assert.equal(exportedEndpointByRole.origin.cardRef, routeCardRef);
   assert.equal(exportedEndpointByRole.origin.placeRef, routePlaceRef);
-  const exportedInvalidEndpoint = exported.events.at(-2);
-  assert.equal(exportedInvalidEndpoint.data.endpointRole, undefined);
-  assert.equal(exportedInvalidEndpoint.generation, undefined);
+  const exportedInvalidEndpoint = exported.events.find((event) => event.operationRef === endpointOperationRef && event.generation === undefined && event.data.endpointRole === undefined);
+  assert.ok(exportedInvalidEndpoint, "invalid endpoint enum and fractional generation must remain rejected in JSON export");
   const exportedTripEditorEvents = exported.events.filter((record) => record.domain === "trip_editor");
   assert.equal(exportedTripEditorEvents.length, 4);
   assert.ok(exportedTripEditorEvents.every((record) => record.operationRef === operationRef));

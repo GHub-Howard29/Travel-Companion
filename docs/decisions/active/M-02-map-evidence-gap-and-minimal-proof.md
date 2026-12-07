@@ -28,6 +28,7 @@
 整理 M-01 的未知項，區分仍影響產品的問題、歷史證據限制及已不具影響的未知；將新發現問題納入同一 Map 主線，不為相同問題另立重複工作線。
 
 ### M-02-B — 大眾運輸無結果與 Google Maps 差異調查（首項）
+
 以使用者提供的「松山大和魯內酒店 → JR 松山站」案例為基準，核對 PWA 請求條件、Route Edge／Provider 每次嘗試及結果分類，並與 Google Maps 外連的路線可用性比較。必須區分 Provider 無路線、HTTP／網路錯誤、timeout、資料格式不完整及前端採用／顯示失敗；不可只以 Google Maps 有路線便推定 Routes API 必定應回傳。
 
 ### M-02-C — 根因確認與最小修正方案
@@ -36,11 +37,26 @@
 ### M-02-D — 修正與驗收
 程式／測試修改須依使用者授權範圍執行。完成相關 regression、lint／typecheck／build（依變更範圍）及對應操作驗收；未取得正式部署授權時，只能標示本機完成，不得宣稱正式環境已修復。
 
+### 2026-12-06 — 日本大眾運輸供應商最終決策（Accepted）
+- **最終決定：** 日本大眾運輸繼續使用現行 Google Maps Platform API，不引進任何其他第三方路線 API。不得再以替換供應商為目的重新評估本次淘汰清單；只有使用者日後明確主動重開此決策，才可重新立案。
+- **已評估／排除的服務廠商：** NAVITIME（官方 Route API 有座標及步行路段功能，但既有方案 A 已被取代，且使用者明確要求不再評估）；日本 Transit API（非官方服務，公開資料不足以確認步行接駁完整支援）；mixway（公開多模式資料不足以確認本專案所需座標直通及步行接駁）。以上廠商及排除理由均保留於此，避免未來重複研究。
+- **既有 Google 服務分工與官方限制（2026-12-06 查證）：** Google Routes API 保留為 APP 內唯一既有路線估算服務，不引進其他供應商；但 Google 官方 Maps Platform FAQ 明確指出 Routes API 支援 Google Transit 合作夥伴，**日本的合作夥伴不在支援範圍**（[Google Maps Platform FAQ](https://developers.google.com/maps/faq)，問題「In which countries are transit directions available?」）。Routes API Transit 指南說明其路線取決於各地區可用的大眾運輸選項（[Get a transit route](https://developers.google.com/maps/documentation/routes/transit-route)）。因此日本 Transit 不應繼續呼叫 Routes Provider；依起點時區辨識 `Asia/Tokyo`，在 Provider 呼叫前回傳 `service_region_restricted`。此限制只針對 Routes API Transit 資料，不代表 Google Maps Platform 整體在日本不可用，也不代表 Google Maps 網站／App 無法規劃日本大眾運輸。Google Maps 官方網站／App 仍作為使用者查看完整路線、班次、轉乘及導航的外部入口。
+- **使用者介面文案方向：** 清楚提示「可在 Google Maps 查看完整路線、班次與轉乘資訊，並使用 Google Maps 導航」；外連應保留目前正確起點、終點及所選交通方式。若目前 URL 未傳日期／時間，文案不得暗示一定沿用行程指定出發時間，需提示使用者於 Google Maps 核對或調整出發時間。
+- **本次授權範圍：** 使用者已決定供應商及外連文案方向，並要求修改使用者可見文案；本次可依下列不改變既有行為的文案修訂完成必要 UI 文字。不得修改既有路線 URL 參數、路由搜尋、交通方式判斷、導航動作或版面配置，不得移除既有外連，不得部署／發布；如須改變任何上述行為，須另行核准。
+
+### 2026-12-06 — 後續供應商評估的硬性淘汰門檻
+- 候選服務必須直接接收本專案既有起點及終點座標，完成地點到地點的大眾運輸規劃，且路線結果本身包含必要步行接駁。
+- 不接受先用座標查最近車站，再把起訖轉成站名／站 ID 後進行車站到車站查詢；不接受為配合服務而修改或轉換本專案既有地點資料。
+- 無法從官方規格確認上述能力者，直接淘汰，不進一步評估其餘功能。
+- NAVITIME 已由使用者明確決定不再評估。既有方案 A 歷史資料保留，不得重新開啟；只有使用者日後主動要求才可重啟。
+- 本輪其他服務篩選（更正）：Google Routes API 的一般產品規格支援座標起訖、Transit 及往返車站的步行指示，但 Google 官方 FAQ 明確排除日本 Transit 合作夥伴資料；不得將一般產品能力描述成日本可用。日本 Transit API（api.transit.ls8h.com）公開文件有 `geo:` 座標起訖範例，但目前未確認其完整 Transit 回應是否明確包含起終點步行接駁，而且服務標示為非官方，故不列為合格候選；mixway API 的公開資料可確認多模式公共交通規劃，但未確認座標起訖及同一路線步行接駁，故不列為合格候選。以上未達門檻者不繼續評估其他功能。
+- 本輪只確認官方／公開規格，不代表已申請、簽約、取得 API 憑證、實測或授權導入。
+
 ## 3. 完成條件（PASS）
 
 ### 3.1 方案 B 決策（Accepted，2026-12-06；取代方案 A）
 
-- 日本大眾運輸維持既有 Google Routes API，不新增 NAVITIME 或其他路線服務商。
+- 日本大眾運輸維持既有 Google Maps Platform，不新增 NAVITIME 或其他路線服務商；Google 官方已確認 Routes API Transit 不支援日本合作夥伴資料，因此日本 Transit 由 Edge 依 `Asia/Tokyo` 起點時區提前分類為 `service_region_restricted`，不呼叫 Routes Provider。Google Maps 網站／App 外連仍保留。
 - 有效 Transit 路線正常顯示估算時間；無有效估算時以非阻斷提示呈現，使用者仍可編輯、保存行程。
 - Transit estimate 是可缺省的衍生資料；卡片／Trip 保存、Pending、Lease／CAS、local persistence、cloud sync 均維持既有交易規則。估算失敗不得阻止行程保存；保存失敗不得偽裝成估算失敗或保存成功。
 - 估算失敗只清除受影響路段失效的 estimate，保留 `travelModeToNext=transit` 及其他非路線欄位；不得讓錯誤起訖點／錯誤 mode 的舊 estimate 經 merge、rebase、reload 或跨裝置讀取復活。
@@ -72,6 +88,15 @@
 - 保持 Git 工作樹及其他工作線變更，不混入無關修改。
 
 ## 5. 執行紀錄
+
+### 2026-12-06 — Google Routes API 日本 Transit 官方限制補查與程式更正
+- **官方查證：** Google Maps Platform FAQ「In which countries are transit directions available?」明確記載 Routes API 支援 Google Transit 合作夥伴，但日本的合作夥伴不在支援範圍（https://developers.google.com/maps/faq）。Routes API Transit 指南亦明確說明 Transit 選項依各地區可用的大眾運輸資料提供（https://developers.google.com/maps/documentation/routes/transit-route）。
+- **範圍釐清：** 此為 Routes API Transit 的日本資料支援限制；不可推論 Google Maps Platform 所有 API 在日本不可用，也不可推論 Google Maps 網站／App 無法規劃日本 Transit。
+- **更正先前調查缺口：** 先前只確認 API 錯誤回應沒有專用地區限制分類，卻未先查閱 Google 官方國家／Transit 支援 FAQ，錯把「沒有專用錯誤碼」當成「沒有可確認的地區限制」。這項調查流程錯誤已更正並記錄，後續遇到 API 可用性問題，必須先查產品官方支援範圍及條款，再解讀執行期錯誤。
+- **本機實作：** Edge 已使用既有 Places／Time Zone 查詢取得起點時區；當 mode 為 Transit 且時區為 `Asia/Tokyo`，在 Routes Provider 呼叫前回傳 `service_region_restricted`，不執行 Provider request／不消耗每日 Provider query slot。其他時區仍走既有流程，`no_route` 不會被推定為地區限制。沿用既有 Google Maps 外連、交通方式保存及估算失敗非阻斷行為；不引進其他 API。
+- **測試：** 新增時區分類測試，確認 `Asia/Tokyo` 受限制而 `Asia/Taipei`、`America/Los_Angeles` 不受此分類。完整測試結果以本次 UI-01 階段紀錄及驗證命令結果為準。
+- **尚未完成：** 本機驗證完成前不標示 PASS；瀏覽器／Android 實機驗收、commit、push、deploy 均未執行。本次授權不包含正式環境部署。
+
 
 ### M-02-A — M-01 遺留項收斂結果（COMPLETE）
 

@@ -62,6 +62,20 @@ const normalized = ensureItineraryDaysDataIds(
 const normalizedIds = Object.values(normalized).flat().map((entry) => entry.id);
 assert.equal(new Set(normalizedIds).size, 4, "舊卡片及重複 ID 應補成全旅程唯一 ID");
 
+const legacyMetadataDaysData = ensureItineraryDaysDataIds(
+  {
+    "1": [item(undefined, "09:00", "Legacy A")],
+    mode: "guided",
+  },
+  idFactory("metadata"),
+);
+assert.equal(legacyMetadataDaysData.mode, "guided", "legacy daysData metadata must be preserved");
+assert.equal(
+  legacyMetadataDaysData["1"][0].id,
+  "metadata-1",
+  "only declared day arrays should receive stable itinerary IDs",
+);
+
 const original = [
   item("a", "09:00", "A", {
     typeColor: "bg-purple-50 text-purple-700",

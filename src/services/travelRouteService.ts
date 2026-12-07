@@ -5,20 +5,24 @@ import type {
   TravelMode,
 } from "../types";
 import { createRouteDiagnosticTraceId, isRouteDiagnosticsActive, recordRouteDiagnosticEvent } from "../utils/temporaryRouteDiagnostics.ts";
+import { isRouteEstimateFailureKind, type RouteEstimateFailureKind } from "../utils/routeEstimateFailure.ts";
 
 interface FunctionErrorBody {
   error?: string;
+  resultKind?: unknown;
 }
 
 export class RouteFunctionInvokeError extends Error {
   readonly context: Response | null;
   readonly httpStatus: number | null;
+  readonly resultKind: RouteEstimateFailureKind | null;
 
-  constructor(message: string, context: Response | null) {
+  constructor(message: string, context: Response | null, resultKind: RouteEstimateFailureKind | null = null) {
     super(message);
     this.name = "RouteFunctionInvokeError";
     this.context = context;
     this.httpStatus = context?.status ?? null;
+    this.resultKind = resultKind;
   }
 }
 
@@ -111,15 +115,17 @@ const invokeTravelRoute = async <T>(
   if (error) {
     const context = error.context instanceof Response ? error.context : null;
     let message = error.message || "地圖服務暫時無法使用。";
+    let resultKind: RouteEstimateFailureKind | null = null;
     if (context) {
       try {
         const payload = (await context.clone().json()) as FunctionErrorBody;
         if (typeof payload.error === "string" && payload.error) message = payload.error;
+        if (isRouteEstimateFailureKind(payload.resultKind)) resultKind = payload.resultKind;
       } catch {
         // Preserve the original invocation context even when the error body is not valid JSON.
       }
     }
-    throw new RouteFunctionInvokeError(message, context);
+    throw new RouteFunctionInvokeError(message, context, resultKind);
   }
 
   return data as T;

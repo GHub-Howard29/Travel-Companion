@@ -1,5 +1,11 @@
 import { assertEquals, assertThrows } from "jsr:@std/assert@1.0.14";
-import { getReferenceDeparture } from "./routeTime.ts";
+import { getReferenceDeparture, isGoogleRoutesTransitUnsupportedTimeZone } from "./routeTime.ts";
+
+Deno.test("Google Routes Transit marks Japan timezone as unsupported without classifying other regions", () => {
+  assertEquals(isGoogleRoutesTransitUnsupportedTimeZone("Asia/Tokyo"), true);
+  assertEquals(isGoogleRoutesTransitUnsupportedTimeZone("Asia/Taipei"), false);
+  assertEquals(isGoogleRoutesTransitUnsupportedTimeZone("America/Los_Angeles"), false);
+});
 
 Deno.test("Transit departure converts Japan wall-clock time to the correct RFC3339 instant", () => {
   const result = getReferenceDeparture(

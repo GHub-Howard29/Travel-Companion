@@ -75,6 +75,10 @@ export const useChecklistState = (
       : null;
   const canSyncToCloud = canSyncSharedChecklist && isOnline;
   const canReadCloud = canReadCloudSharedChecklist && isOnline;
+  const seedItemsRef = useRef(seedItems);
+  useEffect(() => {
+    seedItemsRef.current = seedItems;
+  }, [seedItems]);
 
   const checkedItemIds = useMemo(
     () =>
@@ -119,7 +123,7 @@ export const useChecklistState = (
         const cloudChecklist = await getCloudSharedChecklist(
           supabase,
           tripId,
-          seedItems,
+          seedItemsRef.current,
         );
 
         if (!isActive) {
@@ -192,7 +196,7 @@ export const useChecklistState = (
           const initializedChecklist = await initializeCloudSharedChecklist(
             supabase,
             tripId,
-            seedItems,
+            seedItemsRef.current,
             localProgress.checkedItemIds,
           );
 
@@ -238,7 +242,6 @@ export const useChecklistState = (
     canReadCloud,
     canSyncSharedChecklist,
     canSyncToCloud,
-    seedItems,
     supabase,
     tripId,
     userEmail,
@@ -248,7 +251,7 @@ export const useChecklistState = (
     if (!canReadCloud || isCloudWritePendingRef.current) return;
 
     const mutationRevision = localMutationRevisionRef.current;
-    const cloudChecklist = await getCloudSharedChecklist(supabase, tripId, seedItems);
+    const cloudChecklist = await getCloudSharedChecklist(supabase, tripId, seedItemsRef.current);
     if (
       !cloudChecklist ||
       isCloudWritePendingRef.current ||
@@ -276,7 +279,6 @@ export const useChecklistState = (
     setSyncStatus("synced");
   }, [
     canReadCloud,
-    seedItems,
     supabase,
     tripId,
   ]);

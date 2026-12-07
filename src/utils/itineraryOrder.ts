@@ -20,21 +20,27 @@ export const ensureItineraryDaysDataIds = (
   const usedIds = new Set<string>();
 
   return Object.fromEntries(
-    Object.entries(daysData).map(([day, items]) => [
-      day,
-      items.map((item) => {
-        const candidate = item.id?.trim();
-        if (candidate && !usedIds.has(candidate)) {
-          usedIds.add(candidate);
-          return candidate === item.id ? item : { ...item, id: candidate };
-        }
+    Object.entries(daysData).map(([day, items]) => {
+      // Legacy daysData may contain metadata such as "mode"; only day arrays
+      // contain itinerary items and should receive stable card IDs.
+      if (!Array.isArray(items)) return [day, items];
 
-        let id = createId();
-        while (!id || usedIds.has(id)) id = createId();
-        usedIds.add(id);
-        return { ...item, id };
-      }),
-    ]),
+      return [
+        day,
+        items.map((item) => {
+          const candidate = item.id?.trim();
+          if (candidate && !usedIds.has(candidate)) {
+            usedIds.add(candidate);
+            return candidate === item.id ? item : { ...item, id: candidate };
+          }
+
+          let id = createId();
+          while (!id || usedIds.has(id)) id = createId();
+          usedIds.add(id);
+          return { ...item, id };
+        }),
+      ];
+    }),
   );
 };
 

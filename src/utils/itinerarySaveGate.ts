@@ -17,7 +17,7 @@ export const saveItineraryWithRevisionNotice = async <T>(
   dependencies: ItinerarySaveGateDependencies<T>,
 ): Promise<ItinerarySaveResult> => {
   if (!dependencies.canEdit) {
-    return { localSaved: false, cloudSynced: false };
+    throw new Error("目前行程因版本衝突或唯讀權限限制而禁止編輯；請先重新確認行程狀態。");
   }
 
   // Refresh revision state so the UI can notify the user, but do not gate save.

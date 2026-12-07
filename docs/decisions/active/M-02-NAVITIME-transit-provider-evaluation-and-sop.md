@@ -1,6 +1,8 @@
 # M-02 附屬文件 — NAVITIME 日本大眾運輸供應商評估與作業標準書
 
-> **方案 A（Superseded，2026-12-06）：NAVITIME 日本大眾運輸時間規劃。** 原始核准內容與供應商評估證據完整保留於本文件歷史紀錄；Product Owner 已於 2026-12-06 明確核准由方案 B 取代。現行有效決策以 [M-02-B：Google Routes API＋非阻斷式 Transit 規劃](M-02-map-evidence-gap-and-minimal-proof.md) 為準。NAVITIME 原方案不得作為後續實作依據；如未來重新評估，須另行提出新決策。
+> **NAVITIME 淘汰決策（2026-12-06）：** 使用者明確決定，若無法直接以 Travel-Companion 現有起點／終點座標完成地點到地點的大眾運輸規劃，且路線包含步行接駁，便放棄該服務；不得要求先將座標轉成車站名稱，也不得以額外座標轉換／地點轉站流程繞過此門檻。依此標準，NAVITIME 官方 `/route_transit` 規格原本具備座標起訖及步行路段能力，但本專案既有 NAVITIME 方案 A 已於 2026-12-06 被方案 B 取代，且使用者現已明確要求不再評估，因此將 NAVITIME 標記為 **Rejected for future evaluation（不再評估）**。既有歷史證據保留，不得重新啟動 NAVITIME 評估或整合；除非使用者日後主動重新開案。現行日本 Transit 決策仍以 [M-02-B：Google Routes API＋非阻斷式 Transit 規劃](M-02-map-evidence-gap-and-minimal-proof.md) 為準。
+
+> **座標直通評估門檻（2026-12-06）：** 候選服務必須能以既有起點及終點座標直接規劃，並將步行接駁納入同一段大眾運輸路線；不接受以先找最近車站、轉換成車站 ID／站名，再執行車站到車站轉乘查詢的方案。未符合者直接淘汰，不再投入後續比較。
 
 - **所屬主線：** M（Map）／M-02-B、M-02-C
 - **文件狀態：** 方案 A（NAVITIME）Superseded 歷史評估紀錄與測試 SOP。既有 RapidAPI／直接合約能力、授權與巴士涵蓋證據完整保留，僅供歷史追溯；現行日本 Transit 實作依據改為方案 B。不得據本文件啟動 NAVITIME 簽約、付費、Secrets 或程式整合。
@@ -68,7 +70,7 @@
 
 - **狀態：** Accepted（2026-12-06），正式取代方案 A（NAVITIME）；方案 A 的原始決策與供應商證據保留並標記 Superseded。
 - **適用範圍：** Travel-Companion 日本大眾運輸估算及其卡片保存、同步與外部規劃入口。
-- **資料來源：** 沿用既有 Google Routes API，不新增路線服務商。
+- **資料來源：** 沿用既有 Google Maps Platform，不新增路線服務商；但日本 Transit 資料不在 Google Routes API 支援範圍，須依官方限制提前分類，不得對日本重複發送無效 Transit 請求。
 - **產品行為：** 有有效 Transit 結果時沿用開車／步行的時間呈現；無有效結果時顯示非阻斷提示，使用者仍可編輯及保存行程；既有 Google Maps Transit 外部規劃入口仍可用。
 - **授權邊界：** 本決策核准產品行為、保存失敗邊界及錯誤分類驗收條件；不授權程式／測試修改、DB schema／資料契約、Secrets、部署、發布或 Git 操作。這些操作須另行明確授權。
 
@@ -87,6 +89,7 @@
 
 | 分類 | 判定條件 | Estimate 狀態 | 使用者行為／保存結果 |
 |---|---|---|---|
+| `service_region_restricted` | Google 官方文件明確記載該地區 Transit 資料不在 Routes API 支援範圍；目前日本以起點 IANA 時區 `Asia/Tokyo` 辨識 | unavailable；不呼叫 Routes Provider，不消耗 Provider query slot；清除該路段舊 estimate | 顯示日本服務限制的明確提示；保留 Transit 模式偏好、行程保存及既有 Google Maps 外部入口 |
 | `success` | HTTP 成功且 schema 完整；至少一條可採用 route，含有效 Transit leg／必要 transit details，duration 可解析且大於 0 | 保存有效 estimate 及其既有來源／有效期限欄位 | 正常顯示時間；行程依既有流程保存 |
 | `no_route` | 合法 Provider 回應明確沒有路線；包含 `routes` 省略、null、空陣列或沒有符合條件的 Transit route | unavailable；清除該路段舊 estimate | 非阻斷提示；可繼續編輯／保存 |
 | `no_transit_segment` | 有 route 物件但只有步行或其他非公共運輸路段，沒有可採用 Transit leg | unavailable；不得把純步行時間當 Transit 時間 | 非阻斷提示；可繼續編輯／保存 |
@@ -105,7 +108,14 @@
 
 ### B-3. 不可降級與可降級的明確界線
 
-- **可降級為 unavailable，且不阻止行程保存：** `no_route`、`no_transit_segment`、`invalid_route`、`provider_unavailable`、`timeout`、`network_error`、`provider_auth_or_quota`、`timezone_unavailable`、`route_request_invalid`、`provider_request_error`。降級只作用於 Transit estimate，不作用於整筆行程保存；路線查詢欄位錯誤不等於行程卡片本身不合法。
+**Google 官方日本 Transit 支援限制（2026-12-06 補查）**
+- 官方 FAQ 明確說明 Routes API 支援 Google Transit 合作夥伴，但日本合作夥伴不在支援範圍：[Google Maps Platform FAQ](https://developers.google.com/maps/faq)（「In which countries are transit directions available?」）。
+- Routes API Transit 指南說明，Transit 路線使用各地區可用的大眾運輸選項：[Get a transit route](https://developers.google.com/maps/documentation/routes/transit-route)。
+- 這是 Routes API Transit 的資料支援限制，不代表 Google Maps Platform 整體在日本不可用，也不代表 Google Maps 網站／App 無法提供日本 Transit 規劃。
+- 日本以起點 IANA timezone `Asia/Tokyo` 作為本專案目前可取得的地理識別，於 Edge 呼叫 Routes Provider 前分類為 `service_region_restricted`；其他時區不得套用日本限制，仍依實際 Provider 回應分類。
+
+
+- **可降級為 unavailable，且不阻止行程保存：** `service_region_restricted`、`no_route`、`no_transit_segment`、`invalid_route`、`provider_unavailable`、`timeout`、`network_error`、`provider_auth_or_quota`、`timezone_unavailable`、`route_request_invalid`、`provider_request_error`。降級只作用於 Transit estimate，不作用於整筆行程保存；路線查詢欄位錯誤不等於行程卡片本身不合法。
 - **不可降級為保存成功：** `itinerary_validation_error`、`persistence_error`、`lease_or_cas_conflict`、`auth_or_permission_error`、`data_integrity_error`。這些是行程本體／保存權限／同步完整性失敗，必須保留原失敗語意。
 - `route_request_invalid` 與 `provider_request_error` 是估算 request 的問題，應明確回傳 estimate unavailable 並保留診斷；只有實際觸犯既有行程卡片／Trip 必填資料契約時，才使用 `itinerary_validation_error` 阻止保存。
 - 不得以單一 HTTP status 或 catch-all 判斷全部狀態。Edge/API response 必須有明確、可辨識的結果分類；不得以 HTTP 200 + 空／缺失必要欄位冒充估算成功。
@@ -140,6 +150,7 @@
 13. **診斷可追溯：** 每次 estimate 操作可辨識 outcome category、correlation、Provider 是否實際呼叫及保存交易是否成功；不得將 Estimate unavailable 記為 itinerary save success，也不得把 itinerary save failure 記為 provider failure。
 14. **規劃失敗當下畫面保護：** 在 Provider 無法回傳可用 Transit 結果時，確認目前規劃畫面既有的 Google Maps 外連入口仍存在、顯示方式及操作方式不變，並能以 Transit mode、正確起點及終點開啟正確規劃路徑。此項是既有功能保護，不得以新增入口或改版 UI 取代。
 15. **失敗後儲存及卡片連結：** 在 Transit estimate unavailable 的情境下執行儲存並返回行程卡片畫面；確認行程本體依既有保存流程成功，兩張相鄰卡片中間的既有交通連結仍保留使用者設定的 Transit 模式及正確起訖點，點擊後可正確開啟 Google Maps Transit 規劃路徑。另須確認 reload／重新進入後設定仍一致；保存或同步本身若失敗，仍依原有錯誤處理，不得顯示成功。
+16. **日本服務限制分類：** 以 `Asia/Tokyo` 起點執行 Transit estimate，確認 Edge 回傳 `service_region_restricted`、不呼叫 Routes Provider、不消耗 Provider query slot，且交通模式偏好、行程保存及 Google Maps 外連維持正常；以 `Asia/Taipei` 起點確認不套用日本限制，仍執行既有 Provider 流程。
 
 ### B-6. 完成判定
 
