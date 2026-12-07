@@ -3245,15 +3245,11 @@ export const ItineraryPage = ({
           recordRouteEstimateDisposition(estimate, "adopted", "card-delete-auto-route");
           const diagnostic = createRouteEstimateSaveDiagnostic(estimate, origin, destination, "card-delete-auto-route", routeEstimateSaveOperationRef);
           if (diagnostic) routeEstimateDiagnostics.push(diagnostic);
-        } catch (error) {
+        } catch {
           savedEvents = savedEvents.map((event, eventIndex) => eventIndex === originIndex
             ? withTravelModePreference(event, mode)
             : event);
-          setAutoRouteError(mode === "transit"
-            ? `卡片已刪除。${getTransitEstimateFailureMessage(error instanceof RouteFunctionInvokeError ? error.resultKind : null)}`
-            : error instanceof Error
-              ? `卡片已刪除，但新路段自動規劃失敗：${error.message}`
-              : "卡片已刪除，但新路段自動規劃暫時無法使用。");
+          // 刪除卡片仍須保留交通方式偏好；路段估算失敗不另外顯示刪除完成提醒。
         }
       }
 

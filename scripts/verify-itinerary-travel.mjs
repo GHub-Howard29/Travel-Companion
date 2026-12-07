@@ -157,6 +157,11 @@ assert.match(
   /getTravelSegmentsAfterDeletion/,
   "刪除卡片後必須找出新相鄰路段並觸發自動估算",
 );
+assert.doesNotMatch(
+  deleteItemBlock,
+  /卡片已刪除[。；，]|卡片已刪除，但新路段自動規劃/,
+  "刪除卡片後的新路段估算失敗不得額外顯示刪除完成提醒",
+);
 
 const placeA = { placeId: "ChIJ-place-a" };
 const placeB = { placeId: "ChIJ-place-b" };
