@@ -14,6 +14,16 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.25",
+    date: "2026-12-07",
+    isMandatoryRelease: false,
+    notes: [
+      "行程管理取消交通方式選擇時退出管理模式，並改善照片拖放區提示。",
+      "修正公共檢查清單同步提示閃爍，補強 Transit 地區限制分類與偏好保存。",
+      "Android／手機實機回歸列正式部署後待驗。",
+    ],
+  },
+  {
     version: "3.11.24",
     date: "2026-12-06",
     isMandatoryRelease: false,
