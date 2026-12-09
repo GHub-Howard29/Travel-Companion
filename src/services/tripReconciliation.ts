@@ -14,6 +14,22 @@ export interface TripReconciliationDecision {
   nextState: TripCacheState;
 }
 
+/** RecoveryError 只以 Cloud daysData 還原每日卡片；其他 local Trip content 保持原樣。 */
+export const restoreDailyItineraryFromCloud = (
+  localRecord: StoredTripRecord,
+  cloudRecord: StoredTripRecord,
+): StoredTripRecord => ({
+  ...localRecord,
+  detail: {
+    ...localRecord.detail,
+    content: {
+      ...localRecord.detail.content,
+      daysData: cloudRecord.detail.content.daysData,
+    },
+  },
+  cloudUpdatedAt: cloudRecord.updatedAt,
+});
+
 export const decideTripReconciliation = (
   storedRecords: StoredTripRecord[],
   cloudRecords: StoredTripRecord[],
@@ -56,6 +72,11 @@ export const decideTripReconciliation = (
     if (!cloudRecord) return [record];
 
     const itineraryState = readItinerarySyncState(record.meta.id);
+    if (itineraryState?.recoveryError) {
+      // A malformed daily-itinerary Pending is restored separately from its authoritative Cloud row.
+      // Never pass its synthetic empty snapshot through normal conflict reconciliation.
+      return [record];
+    }
     if (!itineraryState || (itineraryState.status !== "pending" && itineraryState.status !== "conflict")) {
       return [cloudRecord];
     }

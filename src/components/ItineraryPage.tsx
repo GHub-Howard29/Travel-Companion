@@ -739,6 +739,9 @@ export const ItineraryPage = ({
   const activeRouteTraceRef = useRef<string | null>(null);
   const routeEstimateDiagnosticRefsRef = useRef(new WeakMap<object, { estimateRef: string; correlationId: string }>());
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [routeFailureKind, setRouteFailureKind] = useState<RouteFunctionInvokeError["resultKind"]>(null);
+  const [manualTravelDurationInput, setManualTravelDurationInput] = useState("");
+  const [manualTravelDurationCleared, setManualTravelDurationCleared] = useState(false);
 
   useEffect(() => {
     recordRouteDiagnosticEvent("route_panel_state_changed", {
@@ -1381,10 +1384,16 @@ export const ItineraryPage = ({
   };
 
   const updateDraft = (patch: Partial<ItineraryItem>) => {
-    setDraft((currentDraft) => ({
-      ...currentDraft,
-      ...patch,
-    }));
+    setDraft((currentDraft) => {
+      const nextDraft = { ...currentDraft, ...patch };
+      if (
+        isIncludedInTravelCalculation(currentDraft) &&
+        !isIncludedInTravelCalculation(nextDraft)
+      ) {
+        delete nextDraft.manualTravelDurationMinutes;
+      }
+      return nextDraft;
+    });
   };
 
   const formatTimeInput = (value: string, previousValue: string, isComposing: boolean) => {
@@ -2103,8 +2112,15 @@ export const ItineraryPage = ({
       const destinationIndex = nodeIndexes[nodePosition + 1];
       const origin = remainingEvents[originIndex];
       const destination = remainingEvents[destinationIndex];
+      const validRoute = hasDistinctConfirmedPlaces(origin, destination) &&
+        !isFlightConnection(origin, destination);
+      const validManualMinutes = getPreferredTravelMode(origin) === "transit" &&
+        Number.isSafeInteger(origin.manualTravelDurationMinutes) &&
+        (origin.manualTravelDurationMinutes ?? 0) > 0;
       return (
+        validRoute &&
         getPreferredTravelMode(origin) === "transit" &&
+        !validManualMinutes &&
         !getSavedTravelEstimate(origin, destination, "time-adjustment-precheck")
       );
     });
@@ -2135,10 +2151,14 @@ export const ItineraryPage = ({
         },
       );
       if (requestId !== timeAdjustmentRequestIdRef.current) {
-        for (const segment of result.segments) recordRouteEstimateDisposition(segment.estimate, "ignored", "time-adjustment");
+        for (const segment of result.segments) {
+          if (segment.kind === "estimate") recordRouteEstimateDisposition(segment.estimate, "ignored", "time-adjustment");
+        }
         return;
       }
-      for (const segment of result.segments) recordRouteEstimateDisposition(segment.estimate, "adopted", "time-adjustment");
+      for (const segment of result.segments) {
+        if (segment.kind === "estimate") recordRouteEstimateDisposition(segment.estimate, "adopted", "time-adjustment");
+      }
       setTimeAdjustmentResult(result);
       const blocker = result.blocker;
       if (blocker) {
@@ -2661,6 +2681,13 @@ export const ItineraryPage = ({
     setSelectedTravelMode(getPreferredTravelMode(origin));
     setPreviewEstimate(savedEstimate);
     setRouteError(null);
+    setRouteFailureKind(null);
+    setManualTravelDurationInput(
+      Number.isSafeInteger(origin.manualTravelDurationMinutes) && (origin.manualTravelDurationMinutes ?? 0) > 0
+        ? String(origin.manualTravelDurationMinutes)
+        : "",
+    );
+    setManualTravelDurationCleared(false);
   };
 
   const openTravelPanelFromCard = (
@@ -2819,6 +2846,7 @@ export const ItineraryPage = ({
     activeRouteTraceRef.current = traceId;
     setSelectedTravelMode(mode);
     setRouteError(null);
+    setRouteFailureKind(null);
     if (!activeTravelSegment ||
       !isConfirmedPlace(activeTravelSegment.origin.place) ||
       !isConfirmedPlace(activeTravelSegment.destination.place)) {
@@ -2878,8 +2906,10 @@ export const ItineraryPage = ({
         }, { traceId });
         return;
       }
+      const resultKind = error instanceof RouteFunctionInvokeError ? error.resultKind : null;
+      setRouteFailureKind(resultKind);
       setRouteError(mode === "transit"
-        ? getTransitEstimateFailureMessage(error instanceof RouteFunctionInvokeError ? error.resultKind : null)
+        ? getTransitEstimateFailureMessage(resultKind)
         : error instanceof Error ? error.message : "路線查詢暫時無法使用。");
       recordRouteDiagnosticEvent("route_query_failed", {
         source: "travel-panel",
@@ -2904,12 +2934,36 @@ export const ItineraryPage = ({
   const saveTravelEstimate = async () => {
     if (!activeTravelSegment || isRouteLoading) return;
     const estimate = previewEstimate?.mode === selectedTravelMode ? previewEstimate : undefined;
-    if (!estimate && selectedTravelMode !== "transit") return;
     const dayKey = String(activeDay);
     const stableDaysData = ensureItineraryDaysDataIds(trip.content.daysData);
     const currentEvents = stableDaysData[dayKey] ?? [];
     const origin = activeTravelSegment.origin;
     const destination = activeTravelSegment.destination;
+    const existingManualMinutes = origin.manualTravelDurationMinutes;
+    const hasExistingManualMinutes = Number.isSafeInteger(existingManualMinutes) &&
+      (existingManualMinutes ?? 0) > 0;
+    const manualInputText = manualTravelDurationInput.trim();
+    const parsedManualMinutes = /^\d+$/.test(manualInputText) ? Number(manualInputText) : null;
+    const hasManualInput = parsedManualMinutes !== null &&
+      Number.isSafeInteger(parsedManualMinutes) &&
+      parsedManualMinutes > 0;
+    const canCreateManualValue = selectedTravelMode === "transit" &&
+      routeFailureKind === "service_region_restricted";
+    if (!estimate && selectedTravelMode !== "transit" && !hasExistingManualMinutes && !manualTravelDurationCleared) return;
+    if (selectedTravelMode === "transit" &&
+      !manualTravelDurationCleared &&
+      manualInputText.length > 0 &&
+      !hasManualInput) {
+      setRouteError("人工交通時間必須是大於 0 的安全整數分鐘。");
+      return;
+    }
+    if (selectedTravelMode === "transit" &&
+      hasManualInput &&
+      !hasExistingManualMinutes &&
+      !canCreateManualValue) {
+      setRouteError("只有日本 Google Transit 明確回報地區限制時，才能新增人工交通時間。");
+      return;
+    }
     const traceId = activeRouteTraceRef.current;
     const saveOperationRef = createRouteDiagnosticOperationRef();
     const routeEstimateDiagnostic = estimate
@@ -2923,11 +2977,20 @@ export const ItineraryPage = ({
       mode: selectedTravelMode,
       resultPresent: Boolean(estimate),
     }, { traceId });
-    const nextEvents = currentEvents.map((event, index) =>
-      index === activeTravelSegment.originIndex
-        ? withTravelModePreference(event, selectedTravelMode, estimate)
-        : event,
-    );
+    const nextEvents = currentEvents.map((event, index) => {
+      if (index !== activeTravelSegment.originIndex) return event;
+      const updated = withTravelModePreference(event, selectedTravelMode, estimate);
+      if (selectedTravelMode === "drive") {
+        delete updated.manualTravelDurationMinutes;
+      } else if (selectedTravelMode === "transit") {
+        if (manualTravelDurationCleared) {
+          delete updated.manualTravelDurationMinutes;
+        } else if (hasManualInput) {
+          updated.manualTravelDurationMinutes = parsedManualMinutes;
+        }
+      }
+      return updated;
+    });
     try {
       const saveResult = await onSaveTripDetail({
         ...trip,
@@ -3057,6 +3120,7 @@ export const ItineraryPage = ({
     if (nextEvent.travelKind === "flight") {
       delete nextEvent.travelToNext;
       delete nextEvent.travelModeToNext;
+      delete nextEvent.manualTravelDurationMinutes;
     }
     const nextEvents =
       editingIndex === null
@@ -3973,7 +4037,11 @@ export const ItineraryPage = ({
                               (event.departureTime || event.time)),
                         );
                         return <Fragment key={event.id ?? `legacy-${activeDay}-${absoluteIndex}`}>
-                          {segment && <div className="border-y border-slate-100 py-2 text-xs text-slate-600"><span className="inline-flex items-center gap-1 font-bold"><MaterialTravelModeIcon mode={segment.estimate.mode} />{getTravelModeLabel(segment.estimate.mode)}</span>｜約 {formatTravelDuration(segment.estimate.durationSeconds)}｜{formatTravelDistance(segment.estimate.distanceMeters)}</div>}
+                          {segment?.kind === "manual" ? (
+                            <div className="border-y border-slate-100 py-2 text-xs text-slate-600">人工估算｜{segment.durationMinutes} 分鐘</div>
+                          ) : segment?.kind === "estimate" ? (
+                            <div className="border-y border-slate-100 py-2 text-xs text-slate-600"><span className="inline-flex items-center gap-1 font-bold"><MaterialTravelModeIcon mode={segment.estimate.mode} />{getTravelModeLabel(segment.estimate.mode)}</span>｜約 {formatTravelDuration(segment.estimate.durationSeconds)}｜{formatTravelDistance(segment.estimate.distanceMeters)}</div>
+                          ) : null}
                           <div className="rounded-lg border border-slate-100 p-3">
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <div>
@@ -4975,11 +5043,52 @@ export const ItineraryPage = ({
               <p className="mt-2 text-xs text-amber-700">此結果為日間班次估算</p>
             )}
             {routeError && <p className="mt-2 text-center text-xs text-rose-700" role="alert">{routeError}</p>}
+            {(Boolean(activeTravelSegment.origin.manualTravelDurationMinutes) ||
+              (selectedTravelMode === "transit" && routeFailureKind === "service_region_restricted" &&
+                hasDistinctConfirmedPlaces(activeTravelSegment.origin, activeTravelSegment.destination) &&
+                !isFlightConnection(activeTravelSegment.origin, activeTravelSegment.destination))) && (
+              <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50 p-3">
+                <label htmlFor="manual-transit-duration" className="block text-sm font-bold text-sky-900">
+                  日本大眾運輸人工時間（分鐘）
+                </label>
+                <p className="mt-1 text-xs text-sky-800">
+                  僅供日本 Google Transit 無法取得路線時使用。請輸入正整數分鐘；時間不會套用 Google 半小時進位。
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <input
+                    id="manual-transit-duration"
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputMode="numeric"
+                    value={manualTravelDurationInput}
+                    onChange={(event) => {
+                      setManualTravelDurationInput(event.target.value);
+                      setManualTravelDurationCleared(false);
+                    }}
+                    className="min-w-0 flex-1 rounded-lg border border-sky-300 bg-white px-3 py-2 text-sm text-slate-800"
+                    placeholder="例如 23"
+                  />
+                  {Boolean(activeTravelSegment.origin.manualTravelDurationMinutes) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualTravelDurationInput("");
+                        setManualTravelDurationCleared(true);
+                      }}
+                      className="rounded-lg border border-sky-300 bg-white px-3 py-2 text-xs font-bold text-sky-800 hover:bg-sky-100"
+                    >
+                      清除人工時間
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             <button
               type="button"
               onClick={() => void saveTravelEstimate()}
-              disabled={isRouteLoading || (selectedTravelMode !== "transit" && (!previewEstimate || previewEstimate.mode !== selectedTravelMode))}
+              disabled={isRouteLoading || (selectedTravelMode !== "transit" && (!previewEstimate || previewEstimate.mode !== selectedTravelMode) && !activeTravelSegment.origin.manualTravelDurationMinutes)}
               className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
             >
               <Check size={16} /> 儲存這個交通方式

@@ -20,6 +20,12 @@ const item = (title, time, departureTime) => ({ time, departureTime, title, type
 const withPlace = (entry, id) => ({ ...entry, place: { placeId: `place-${id.padEnd(10, "0")}` } });
 const route = async () => estimate(21);
 
+const japanTransitItem = (entry, id, manualTravelDurationMinutes) => ({
+  ...withPlace(entry, id),
+  travelModeToNext: "transit",
+  ...(manualTravelDurationMinutes === undefined ? {} : { manualTravelDurationMinutes }),
+});
+
 const adjusted = await calculateTimeAdjustment([
   withPlace(item("A", "09:00", "10:15"), "a"),
   withPlace(item("B", "11:00", "12:30"), "b"),
@@ -74,6 +80,124 @@ assert.deepEqual(
 );
 assert.deepEqual(estimateCallsWithMissingPlace, []);
 assert.equal(inferredMissingPlace.segments.length, 0);
+
+const japanManualSource = [
+  japanTransitItem(item("日本起點", "09:00", "09:00"), "manual-japan-a", 23),
+  withPlace(item("日本目的地", "09:20", "10:00"), "manual-japan-b"),
+];
+let japanManualResolverCalls = 0;
+const japanManualPreview = await calculateTimeAdjustment(
+  japanManualSource,
+  0,
+  "09:00",
+  "09:00",
+  async () => {
+    japanManualResolverCalls += 1;
+    return estimate(45);
+  },
+);
+assert.equal(japanManualPreview.blocker, null);
+assert.equal(japanManualResolverCalls, 0, "日本人工分鐘可用時不應呼叫 Google Routes resolver");
+assert.deepEqual(
+  japanManualPreview.items.map(({ time, departureTime }) => [time, departureTime]),
+  [["09:00", "09:00"], ["09:23", "10:03"]],
+);
+assert.deepEqual(japanManualPreview.segments, [
+  { originIndex: 0, destinationIndex: 1, kind: "manual", durationMinutes: 23 },
+  { originIndex: 1, destinationIndex: 2, kind: "estimate", estimate: null },
+].filter((segment) => segment.kind === "manual"));
+const japanManualMaterialized = materializeTimeAdjustmentEstimates(japanManualPreview);
+assert.equal(japanManualMaterialized[0].manualTravelDurationMinutes, 23);
+assert.equal(japanManualMaterialized[0].travelToNext, undefined, "人工分鐘不得 materialize 成 Google estimate");
+
+const japanManualArrivalAdjustment = adjustTimePreviewArrival(
+  japanManualSource,
+  japanManualPreview,
+  1,
+  "09:30",
+);
+assert.equal(japanManualArrivalAdjustment.blocker, null);
+assert.equal(japanManualArrivalAdjustment.items[1].time, "09:30");
+
+const japanManualPropagationSource = [
+  japanTransitItem(item("日本起點", "09:00", "09:00"), "manual-propagate-a", 23),
+  withPlace(item("日本目的地", "09:20", "10:00"), "manual-propagate-b"),
+  withPlace(item("後續站", "11:00", "11:30"), "manual-propagate-c"),
+];
+const japanManualPropagationPreview = await calculateTimeAdjustment(
+  japanManualPropagationSource,
+  0,
+  "09:00",
+  "09:00",
+  async () => estimate(10),
+);
+assert.equal(japanManualPropagationPreview.blocker, null);
+assert.equal(japanManualPropagationPreview.segments[0]?.kind, "manual");
+assert.equal(japanManualPropagationPreview.segments[1]?.kind, "estimate");
+const japanManualPropagationAdjusted = adjustTimePreviewArrival(
+  japanManualPropagationSource,
+  japanManualPropagationPreview,
+  1,
+  "09:30",
+);
+assert.equal(japanManualPropagationAdjusted.blocker, null);
+assert.deepEqual(
+  japanManualPropagationAdjusted.items.map(({ time }) => time),
+  ["09:00", "09:30", "10:30"],
+);
+
+const japanManualMidnight = await calculateTimeAdjustment(
+  [
+    japanTransitItem(item("日本起點", "23:30", "23:45"), "manual-midnight-a", 20),
+    withPlace(item("日本目的地", "23:55", "23:55"), "manual-midnight-b"),
+  ],
+  0,
+  "23:30",
+  "23:45",
+  async () => {
+    throw new Error("人工路段不可呼叫 Google resolver");
+  },
+);
+assert.match(japanManualMidnight.blocker?.message ?? "", /跨越午夜/);
+
+const invalidManualFallback = await calculateTimeAdjustment(
+  [
+    japanTransitItem(item("日本起點", "09:00", "09:00"), "manual-invalid-a", 0),
+    withPlace(item("日本目的地", "09:30", "10:00"), "manual-invalid-b"),
+  ],
+  0,
+  "09:00",
+  "09:00",
+  async () => estimate(17),
+);
+assert.equal(invalidManualFallback.blocker, null);
+assert.equal(invalidManualFallback.segments[0]?.kind, "estimate");
+assert.equal(invalidManualFallback.items[1].time, "09:30");
+
+let samePlaceManualResolverCalls = 0;
+const samePlaceManual = await calculateTimeAdjustment(
+  [
+    {
+      ...japanTransitItem(item("同一地點起點", "09:00", "09:00"), "same-place-manual-a", 23),
+      place: { placeId: "same-place-confirmed-1234" },
+    },
+    {
+      ...withPlace(item("同一地點目的地", "09:20", "10:00"), "same-place-manual-b"),
+      place: { placeId: "same-place-confirmed-1234" },
+    },
+  ],
+  0,
+  "09:00",
+  "09:00",
+  async () => {
+    samePlaceManualResolverCalls += 1;
+    return estimate(19);
+  },
+);
+assert.equal(samePlaceManual.blocker, null);
+assert.equal(samePlaceManualResolverCalls, 0);
+assert.equal(samePlaceManual.segments.length, 0, "相同 Place 不得建立人工交通 segment");
+assert.equal(samePlaceManual.items[1].time, "09:20", "相同 Place 沿用目的卡片原始 reserved gap");
 
 const skipped = await calculateTimeAdjustment([
   withPlace(item("A", "09:00", "10:00"), "skip-a"),

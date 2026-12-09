@@ -15,6 +15,7 @@ import {
   readItinerarySyncState,
   writeItinerarySyncState,
 } from "../src/storage/itinerarySyncStorage.ts";
+import { restoreDailyItineraryFromCloud, decideTripReconciliation } from "../src/services/tripReconciliation.ts";
 
 const card = (id, title, extra = {}) => ({
   id,
@@ -199,6 +200,45 @@ const eligibilityChange = mergeItineraryDaysData(
 );
 assert.equal(eligibilityChange.status, "merged");
 assert.equal(eligibilityChange.daysData["1"][0].travelToNext, undefined);
+
+// #5/#6：人工分鐘沿用既有 travelMode 群組；單方變更可合併，雙方不同變更必須衝突。
+const manualTransitBase = card("manual-transit", "日本來源", {
+  type: "景點",
+  place: { placeId: "place-japan-origin-123" },
+  travelModeToNext: "transit",
+  manualTravelDurationMinutes: 23,
+});
+const manualTransitDestination = card("manual-transit-dest", "日本目的地", {
+  place: { placeId: "place-japan-dest-1234" },
+});
+const manualTransitLocalEdit = mergeItineraryDaysData(
+  { "1": [manualTransitBase, manualTransitDestination] },
+  { "1": [{ ...manualTransitBase, manualTravelDurationMinutes: 29 }, manualTransitDestination] },
+  { "1": [manualTransitBase, manualTransitDestination] },
+);
+assert.equal(manualTransitLocalEdit.status, "merged");
+assert.equal(manualTransitLocalEdit.daysData["1"][0].manualTravelDurationMinutes, 29);
+assert.equal(manualTransitLocalEdit.daysData["1"][0].travelModeToNext, "transit");
+
+const manualTransitConflict = mergeItineraryDaysData(
+  { "1": [manualTransitBase, manualTransitDestination] },
+  { "1": [{ ...manualTransitBase, manualTravelDurationMinutes: 29 }, manualTransitDestination] },
+  { "1": [{ ...manualTransitBase, manualTravelDurationMinutes: 35 }, manualTransitDestination] },
+);
+assert.equal(manualTransitConflict.status, "conflict");
+assert.ok(manualTransitConflict.conflicts.some((entry) =>
+  entry.cardId === "manual-transit" && entry.fields.includes("travelMode"),
+));
+
+const manualTransitModeConflict = mergeItineraryDaysData(
+  { "1": [manualTransitBase, manualTransitDestination] },
+  { "1": [{ ...manualTransitBase, travelModeToNext: "walk", manualTravelDurationMinutes: undefined }, manualTransitDestination] },
+  { "1": [{ ...manualTransitBase, manualTravelDurationMinutes: 31 }, manualTransitDestination] },
+);
+assert.equal(manualTransitModeConflict.status, "conflict");
+assert.ok(manualTransitModeConflict.conflicts.some((entry) =>
+  entry.cardId === "manual-transit" && entry.fields.includes("travelMode"),
+));
 
 // 同一張卡片的地點欄位若兩端同時改成不同值，仍保留三方 conflict，不做自動估算保留判斷。
 const routePlaceConflict = mergeItineraryDaysData(
@@ -528,6 +568,67 @@ try {
   storage.set("travel_companion_itinerary_sync_trip-invalid-day-shape", JSON.stringify(invalidDayShape));
   assert.equal(readItinerarySyncState("trip-invalid-day-shape")?.recoveryError, true, "numeric day keys must still contain card arrays");
   assert.deepEqual(restoredSessionPending.pendingDaysData, localDifferentCard, "local desired data remains separate from the Cloud baseline");
+
+  const malformedRecoveryTripId = "trip-malformed-recovery";
+  const localRecoveryRecord = {
+    meta: { id: malformedRecoveryTripId, title: "local trip" },
+    detail: {
+      id: malformedRecoveryTripId,
+      content: {
+        days: [1],
+        daysData: { "1": [card("local-card", "local card")] },
+        otherInfoItems: [{ id: "local-other", title: "local only" }],
+      },
+    },
+    editorEmails: [],
+    updatedAt: "2026-12-08T00:00:00.000Z",
+  };
+  const cloudRecoveryRecord = {
+    ...localRecoveryRecord,
+    detail: {
+      ...localRecoveryRecord.detail,
+      content: {
+        ...localRecoveryRecord.detail.content,
+        daysData: { "1": [card("cloud-card", "cloud authoritative card")] },
+        otherInfoItems: [{ id: "cloud-other", title: "must not replace local Other Info" }],
+      },
+    },
+    updatedAt: "2026-12-09T00:00:00.000Z",
+  };
+  const restoredRecoveryRecord = restoreDailyItineraryFromCloud(localRecoveryRecord, cloudRecoveryRecord);
+  assert.deepEqual(restoredRecoveryRecord.detail.content.daysData, cloudRecoveryRecord.detail.content.daysData);
+  assert.deepEqual(restoredRecoveryRecord.detail.content.otherInfoItems, localRecoveryRecord.detail.content.otherInfoItems,
+    "Recovery must only replace daily itinerary cards, not other local Trip content");
+
+  storage.set("travel_companion_itinerary_sync_trip-malformed-recovery", "{");
+  assert.equal(readItinerarySyncState(malformedRecoveryTripId)?.recoveryError, true);
+  const anotherNormalTripId = "trip-normal-during-recovery";
+  const anotherNormalLocalRecord = {
+    ...localRecoveryRecord,
+    meta: { ...localRecoveryRecord.meta, id: anotherNormalTripId },
+    detail: { ...localRecoveryRecord.detail, id: anotherNormalTripId, content: { ...localRecoveryRecord.detail.content, daysData: localDifferentCard } },
+  };
+  const anotherNormalCloudRecord = {
+    ...cloudRecoveryRecord,
+    meta: { ...cloudRecoveryRecord.meta, id: anotherNormalTripId },
+    detail: { ...cloudRecoveryRecord.detail, id: anotherNormalTripId, content: { ...cloudRecoveryRecord.detail.content, daysData: base } },
+  };
+  const anotherNormalPending = createPendingItinerarySyncState(anotherNormalTripId, "cloud-v1", base, localDifferentCard);
+  writeItinerarySyncState(anotherNormalPending);
+  const recoveryIsolationDecision = decideTripReconciliation(
+    [localRecoveryRecord, anotherNormalLocalRecord],
+    [cloudRecoveryRecord, anotherNormalCloudRecord],
+    [],
+    { schemaVersion: 1, lastDeletionRevision: 0, legacyRepairCompleted: true, pendingCleanupTripIds: [] },
+    new Map([[anotherNormalTripId, 1]]),
+  );
+  assert.equal(recoveryIsolationDecision.storedRecords.find((record) => record.meta.id === malformedRecoveryTripId)?.detail.content.daysData["1"][0].id, "local-card",
+    "A malformed Pending stays local until the separate Cloud-authoritative restore succeeds");
+  assert.equal(recoveryIsolationDecision.storedRecords.find((record) => record.meta.id === anotherNormalTripId)?.detail.content.daysData["1"][0].title, "local A",
+    "A normal Trip must still reconcile while a different Trip has malformed Pending");
+  assert.equal(storage.get("travel_companion_itinerary_sync_trip-malformed-recovery"), "{",
+    "Normal Workspace reconciliation must not overwrite a malformed Pending");
+  assert.equal(readItinerarySyncState(malformedRecoveryTripId)?.recoveryError, true);
   const crossSessionCloud = { "1": [card("a", "base A"), card("b", "cloud B")] };
   const crossSessionRecovery = reconcilePendingItinerarySyncState(
     restoredSessionPending,

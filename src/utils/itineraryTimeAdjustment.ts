@@ -15,11 +15,9 @@ import {
   isIncludedInTravelCalculation,
 } from "./itineraryTravel.ts";
 
-export interface TimeAdjustmentSegment {
-  originIndex: number;
-  destinationIndex: number;
-  estimate: SavedTravelEstimate;
-}
+export type TimeAdjustmentSegment =
+  | { originIndex: number; destinationIndex: number; kind: "estimate"; estimate: SavedTravelEstimate }
+  | { originIndex: number; destinationIndex: number; kind: "manual"; durationMinutes: number };
 
 export interface TimeAdjustmentBlocker {
   index: number;
@@ -45,6 +43,7 @@ export const materializeTimeAdjustmentEstimates = (
   const items = result.items.map((item) => ({ ...item }));
 
   for (const segment of result.segments) {
+    if (segment.kind === "manual") continue;
     const origin = items[segment.originIndex];
     const destination = items[segment.destinationIndex];
     if (
@@ -122,7 +121,9 @@ export const adjustTimePreviewArrival = (
     : null;
   const earliestFeasibleArrival = incomingDeparture !== null
     ? incomingSegment
-      ? incomingDeparture + incomingSegment.estimate.durationSeconds / 60
+      ? incomingSegment.kind === "manual"
+        ? incomingDeparture + incomingSegment.durationMinutes
+        : incomingDeparture + incomingSegment.estimate.durationSeconds / 60
       : originalReservedGap !== null && originalReservedGap >= 0
         ? incomingDeparture + originalReservedGap
         : null
@@ -205,10 +206,10 @@ export const adjustTimePreviewArrival = (
     const segment = result.segments.find(
       (entry) => entry.originIndex === originIndex && entry.destinationIndex === destinationIndex,
     );
-    if (segment) {
-      arrivalMinutes = roundUpToHalfHour(
-        originDeparture + segment.estimate.durationSeconds / 60,
-      );
+    if (segment?.kind === "manual") {
+      arrivalMinutes = originDeparture + segment.durationMinutes;
+    } else if (segment?.kind === "estimate") {
+      arrivalMinutes = roundUpToHalfHour(originDeparture + segment.estimate.durationSeconds / 60);
     } else {
       const reservedGapMinutes = destinationOriginalArrival - originalOriginDeparture;
       if (reservedGapMinutes < 0) {
@@ -355,6 +356,13 @@ export const calculateTimeAdjustment = async (
       };
     }
 
+    const manualDurationMinutes = origin.travelModeToNext === "transit" &&
+      typeof origin.manualTravelDurationMinutes === "number" &&
+      Number.isSafeInteger(origin.manualTravelDurationMinutes) &&
+      origin.manualTravelDurationMinutes > 0
+      ? origin.manualTravelDurationMinutes
+      : null;
+
     let arrivalMinutes: number;
     if (!hasRoutePlaces) {
       // 無有效地點時不查路線，沿用批次開始快照的站間預留時間推斷。
@@ -371,6 +379,9 @@ export const calculateTimeAdjustment = async (
         };
       }
       arrivalMinutes = originDeparture + reservedGapMinutes;
+    } else if (manualDurationMinutes !== null) {
+      arrivalMinutes = originDeparture + manualDurationMinutes;
+      segments.push({ originIndex, destinationIndex, kind: "manual", durationMinutes: manualDurationMinutes });
     } else {
       const estimate = await resolveEstimate(originIndex, origin, destination);
       if (!estimate || !Number.isFinite(estimate.durationSeconds) || estimate.durationSeconds < 0) {
@@ -385,7 +396,7 @@ export const calculateTimeAdjustment = async (
         };
       }
       arrivalMinutes = roundUpToHalfHour(originDeparture + estimate.durationSeconds / 60);
-      segments.push({ originIndex, destinationIndex, estimate });
+      segments.push({ originIndex, destinationIndex, kind: "estimate", estimate });
     }
 
     const nextDepartureMinutes = arrivalMinutes + (originalDeparture - originalArrival);

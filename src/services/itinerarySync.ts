@@ -147,7 +147,7 @@ const CARD_FIELD_GROUPS: Array<{ key: string; fields: string[] }> = [
   { key: "place", fields: ["place"] },
   { key: "weather", fields: ["showWeather"] },
   { key: "travelKind", fields: ["travelKind"] },
-  { key: "travelMode", fields: ["travelModeToNext", "includeInTravelCalculation"] },
+  { key: "travelMode", fields: ["travelModeToNext", "includeInTravelCalculation", "manualTravelDurationMinutes"] },
   { key: "otherInfoFolder", fields: ["otherInfoFolderId"] },
   { key: "coverPhoto", fields: ["coverPhoto"] },
   { key: "travelEstimate", fields: ["travelToNext"] },

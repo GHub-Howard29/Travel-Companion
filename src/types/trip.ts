@@ -123,6 +123,8 @@ export interface ItineraryItem {
   includeInTravelCalculation?: boolean;
   /** 永久保留的交通方式偏好；Google 預估資料過期後仍用於維持區段。 */
   travelModeToNext?: TravelMode;
+  /** 日本 Google Routes Transit 受地區限制時，由使用者輸入的來源卡片人工交通分鐘數。 */
+  manualTravelDurationMinutes?: number;
   /** 由本卡片前往下一張相鄰卡片的最後儲存交通結果。 */
   travelToNext?: SavedTravelEstimate;
   /** 管理者自 Wikimedia Commons 選定或自行上傳並保存至專案 Storage 的卡片照片。 */

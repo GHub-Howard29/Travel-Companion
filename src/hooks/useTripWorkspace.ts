@@ -56,6 +56,7 @@ import {
   readTripCacheState,
   removeRestrictedOtherInfoFromStoredTrip,
   replaceStoredTripRecords,
+  upsertStoredTripRecord,
   writeTripCacheState,
 } from "../storage/tripStorage";
 import { removeRestrictedStoredOtherInfoItems } from "../storage/otherInfoStorage";
@@ -66,7 +67,7 @@ import {
   getTripDeletionTombstones,
   TripVersionConflictError,
 } from "../services/tripCloudService";
-import { decideTripReconciliation } from "../services/tripReconciliation";
+import { decideTripReconciliation, restoreDailyItineraryFromCloud } from "../services/tripReconciliation";
 import { readItineraryCloudVersion, saveItineraryDaysDataCloud, ItineraryCasConflictError, ItineraryCloudVersionConflictError } from "../services/itineraryCloudSaveService";
 import { ITINERARY_EDIT_CLIENT_ID, claimItineraryCardEditLease, releaseItineraryCardEditLease, isManagedItineraryTripLeaseActive, isLocallyHeldTripEditorLease } from "../services/itineraryCardEditLeaseService";
 import {
@@ -91,6 +92,7 @@ import {
   isStalePendingAutosyncRevision,
 } from "../services/itinerarySync";
 import {
+  clearItinerarySyncState,
   readItinerarySyncState,
   writeItinerarySyncState,
 } from "../storage/itinerarySyncStorage";
@@ -388,9 +390,12 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
         return { completed: false, selectedTripWasRemoved: false };
       }
       const storedRecords = readStoredTripRecords();
+      const recoveryErrorTripIds = storedRecords.flatMap((record) =>
+        readItinerarySyncState(record.meta.id)?.recoveryError ? [record.meta.id] : [],
+      );
       const pendingTripIds = storedRecords.flatMap((record) => {
         const pending = readItinerarySyncState(record.meta.id);
-        return pending?.status === "pending" ? [record.meta.id] : [];
+        return pending?.status === "pending" && !pending.recoveryError ? [record.meta.id] : [];
       });
       const itineraryVersions = new Map<string, number>();
       await Promise.all(pendingTripIds.map(async (tripId) => {
@@ -407,8 +412,38 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
       if (workspaceEpochRef.current !== expectedEpoch) {
         return { completed: false, selectedTripWasRemoved: false };
       }
+      const tombstoneIdsBeforeRestore = new Set(tombstones.map((tombstone) => tombstone.tripId));
+      const recoveredTripIds = new Set<string>();
+      for (const tripId of recoveryErrorTripIds) {
+        if (workspaceEpochRef.current !== expectedEpoch) {
+          return { completed: false, selectedTripWasRemoved: false };
+        }
+        if (tombstoneIdsBeforeRestore.has(tripId)) continue;
+        try {
+          const cloudRecord = await getCloudTripRecord(supabase, tripId);
+          if (!cloudRecord) {
+            console.warn("Daily itinerary RecoveryError kept local because the Cloud Trip row is missing or invalid", { tripId });
+            continue;
+          }
+          const localRecord = storedRecords.find((record) => record.meta.id === tripId);
+          if (!localRecord) continue;
+          const restoredRecord = restoreDailyItineraryFromCloud(localRecord, cloudRecord);
+          upsertStoredTripRecord(restoredRecord);
+          const recoveryState = readItinerarySyncState(tripId);
+          if (!recoveryState?.recoveryError || !clearItinerarySyncState(tripId, recoveryState.revision)) {
+            throw new Error("Recovery Pending changed before it could be cleared.");
+          }
+          recoveredTripIds.add(tripId);
+        } catch (error) {
+          console.warn("Daily itinerary RecoveryError restore failed; local Trip and original Pending were retained", {
+            tripId,
+            error,
+          });
+        }
+      }
+      const recordsAfterRecovery = readStoredTripRecords();
       const decision = decideTripReconciliation(
-        storedRecords,
+        recordsAfterRecovery,
         cloudRecords,
         tombstones,
         readTripCacheState(),
@@ -418,7 +453,32 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
       if (workspaceEpochRef.current !== expectedEpoch) {
         return { completed: false, selectedTripWasRemoved: false };
       }
-      replaceStoredTripRecords(decision.storedRecords);
+      const recoveredRecords = new Map(
+        recordsAfterRecovery
+          .filter((record) => recoveredTripIds.has(record.meta.id))
+          .map((record) => [record.meta.id, record]),
+      );
+      const recordsWithLocalNonItineraryContent = decision.storedRecords.map((record) => {
+        const localRecord = recoveredRecords.get(record.meta.id);
+        if (!localRecord) return record;
+        return {
+          ...record,
+          meta: localRecord.meta,
+          editorEmails: localRecord.editorEmails,
+          detail: {
+            ...record.detail,
+            ...localRecord.detail,
+            content: {
+              ...record.detail.content,
+              ...localRecord.detail.content,
+              daysData: localRecord.detail.content.daysData,
+            },
+          },
+          updatedAt: localRecord.updatedAt,
+          cloudUpdatedAt: record.cloudUpdatedAt,
+        };
+      });
+      replaceStoredTripRecords(recordsWithLocalNonItineraryContent);
       writeTripCacheState(decision.nextState);
       for (const tripId of decision.cleanupTripIds) {
         if (workspaceEpochRef.current !== expectedEpoch) {
@@ -587,7 +647,8 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
         );
         if (tripData && tripLoadRevisionRef.current === loadRevision && workspaceEpochRef.current === expectedEpoch) {
           const itineraryState = readItinerarySyncState(tripData.id);
-          const protectedDaysData = itineraryState?.status === "pending" || itineraryState?.status === "conflict"
+          const protectedDaysData = !itineraryState?.recoveryError &&
+            (itineraryState?.status === "pending" || itineraryState?.status === "conflict")
             ? itineraryState.pendingDaysData
             : tripData.content.daysData;
           const resolvedTrip = {
