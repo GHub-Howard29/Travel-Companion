@@ -322,3 +322,473 @@
 - **目前驗收判定：** B-5 #14 規劃失敗當下既有外連入口與正確起訖點操作，依使用者回報 PASS；B-5 #15 的失敗後保存、返回及卡片間 Transit 連結主要流程依回報 PASS。台灣有效 Transit 時間顯示依回報 PASS；Android standalone PWA reload／完整關閉重開後設定及資料保留 PASS；第二裝置雲端讀回一致 PASS。
 - **最終驗收結果（2026-12-06）：** 使用者確認 Android standalone PWA 重新載入及完整關閉後重新開啟，日本行程的 Transit 選擇、卡片資料及正確起訖點連結均保留，PASS；第二台裝置開啟同一行程後，雲端讀回結果一致，PASS。兩項結果均為 Product Owner 實際操作回報。
 - **M-02 Exit 判定：** M-02-A／B／C／D 均 COMPLETE；方案 B B-5／B-6 的必要驗收已依自動化驗證、V3.11.24 正式部署及使用者實機回報完成。M-02 整體 ACCEPTED／COMPLETE（2026-12-06）。
+
+**下一步**
+- Android standalone PWA 完整關閉再開啟，重做松山 D5 Transit 手動估算；以同一 correlation ID 對照參考時間、實際送出時間及 Provider 結果。
+- M-02 仍 IN PROGRESS；尚未取得部署後 Android standalone 實機證據，不宣稱問題已解決或 M-02 Exit PASS。
+
+### 2026-12-08 — 日本 Transit 地區封鎖與人工預估功能評估（ASSESSMENT ONLY）
+
+**使用者指示與決策邊界**
+- 使用者重申既有決策：日本 Transit 屬地區封鎖範圍，不得呼叫 Google Routes Transit API；其理由依既有 Google Maps Platform 服務限制處理，不得把封鎖結果誤判為一般 `no_route`、Provider failure 或可重試 API 異常。
+- **2026-12-08 封鎖邊界再次明確確認：封鎖只作用於 Travel-Companion 向 Google Routes API 索取 Transit 路線資料的 API 管道；不封鎖使用者直接開啟 Google Maps 網頁預覽／規劃 Transit 路線。`handleRouteBrowse()`／`navigationUtils.ts` 的外部 Maps URL 路徑必須維持可用；Drive／Walk API 亦不受影響。不得把 API 封鎖擴大成停用整體 Transit 規劃功能。封鎖結果須與 `no_route`、Provider failure 區分。
+- 使用者確認既有「時區＋地區判定」足夠，不另建國家比對系統；不得以單一 `Asia/Tokyo` 作為國家唯一依據，亦不得新增國家對照資料庫、country lookup service 或另一套地理識別架構。
+- 本次只授權歷史紀錄定位、唯讀程式調查、補記評估進度及完成六項缺口分析；**未授權程式／測試實作、正式資料庫變更、Edge／Secrets 修改、部署或 Git commit／push**。
+
+**歷史決策與外部依據**
+- 已搜尋 repository 的決策索引、active／history 決策、M-01／M-02 及相關程式碼；尚未定位一份包含「日本 Transit 條款理由、地區判定輸入、封鎖時點及全 Route caller 適用範圍」的原始權威紀錄。故本次把使用者在 2026-12-08 重申的內容記為既有決策邊界，原始歷史紀錄位置維持 UNKNOWN；不自行補寫過往討論內容或把 Proposed 設計升格 Accepted。
+- Google 官方日文 Transit FAQ 的公開說明指出，Routes API 的 Google Transit partner 支援國家範圍排除日本（外部佐證：Google Maps Platform FAQ，見本次研究來源）。這支持日本 Transit 資料合作夥伴覆蓋限制；該 FAQ 本身不是服務條款全文，也不能單獨證明法律上禁止發送所有日本請求。產品封鎖仍依使用者既定決策，不擴大到日本 Drive／Walk。
+- 本次檢查到的 M-02 V3.11.22／V3.11.23 既有機制，是 Transit cache miss 後依起點 Place Details 座標取得 IANA timezone，再將卡片當地 wall-clock 時間轉 UTC，並記錄 Provider 實際送出的時間；它解決時間語意及診斷，不等於日本地區封鎖器。
+
+**既有地理／時區判定入口調查（本機 repository 快照；不代表正式部署）**
+- 前端 `ConfirmedPlace` 目前只有 `placeId`；`ItineraryItem.place` 沒有持久化 destination timezone、country／region 或 region decision 欄位。前端搜尋地點結果的 `PlaceCandidate` 有 placeId、displayName、address，但 `getConfirmedPlace()` 只保存 placeId。
+- 前端未找到可供 Route caller 共用的既有地區判定 helper。Weather result 雖有 `timezone`，但它是個別天氣回應資料，並非 ConfirmedPlace 的穩定地區欄位；天氣未啟用、尚無快取或尚未回應時，不能假定它存在。
+- **本機 repository 快照**中的 Edge `resolvePlaceTimeZone()` 只向 Places Details 請求 `location`，再依座標呼叫 Google Time Zone API，回傳 IANA `timeZoneId`；該本機快照未見行政區／國家元件或 region/country classification。此結論已由下方正式 ACTIVE v30 部署原始碼讀取結果修正：正式 v30 在 timezone resolution 後另有 `Asia/Tokyo` region guard。
+- 本機快照的 timezone lookup 位於 route cache miss 且 reservation 取得之後；cache 初查命中及 reservation 等待期間二次命中都會直接回傳快取。正式 ACTIVE v30 亦確認保留這兩個 cache-hit direct-return 分支。**後續使用者已明確澄清封鎖目標為不發送 Google Routes Transit API request，故這兩個 cache-hit 分支不執行 region guard 是符合目標的行為，不是封鎖缺口；本段舊判斷已 CORRECTED，現行定義見下方 2026-12-08 修正紀錄。**
+- 結論：本機資料模型仍未保存 country／region 欄位；但不能因此推論正式 Edge 沒有既有判定。正式 ACTIVE v30 的實際判定輸入為 origin 的 Google Time Zone API IANA `timeZoneId`，helper 對 `Asia/Tokyo` 回傳 unsupported。這是已存在的 timezone-derived guard，不是 Weather cache 或 Places address component，也不應由本機快照否定。
+
+**Route caller 與封鎖覆蓋盤點（caller 列表可沿用；Edge 行為以 production v30 為準）**
+- 正式前端 Route estimate API 的唯一直接 caller 是 `ItineraryPage.tsx` 的共用 `requestTravelEstimate()` → `getRouteEstimate()` → Supabase `travel-route` Edge。repository 其他 `getRouteEstimate()` 命中是診斷測試／測試腳本，不是第二個產品 UI caller。另有 `handleRouteBrowse()` 外部 Maps URL 路徑，並不呼叫 `travel-route` Edge。
+- 已定位五種產品觸發情境，均匯入同一 helper：① 交通方式視窗手動查詢（`travel-panel`）；② 時間調整預覽缺少有效 estimate 時查詢（`time-adjustment`）；③ 複製卡片後自動估算相鄰段（`copy-cards-auto-route`）；④ 新增／修改卡片保存後重估（`card-save-auto-route`）；⑤ 刪除卡片後重估新相鄰段（`card-delete-auto-route`）。
+- 本機舊快照曾記載 Edge 沒有 Japan Transit guard；此說法已由正式 ACTIVE v30 bundle 修正。現行正式行為：Transit cache miss、reservation success 後，以 origin Google Time Zone API IANA timezone 判斷；`Asia/Tokyo` 在 query-slot／Provider 前回 422 `service_region_restricted`。初次 cache hit 與 reservation 期間二次 cache hit 則都早於 guard，會直接回 cache。**依使用者其後澄清，兩種 cache hit 均不發送 Google Routes API request，故直接回傳符合封鎖目標；舊稱「cache-hit bypass 缺口」的判斷已 CORRECTED，不再作為現行缺口。**
+- 封鎖適用範圍維持 Transit-only：不能阻擋 Drive、Walk、Places autocomplete、照片服務或使用者主動開啟 Google Maps 外連。production v30 對兩種 cache-hit 直接回傳符合「不發送 Transit Provider request」的封鎖目標；cache-miss `Asia/Tokyo` guard 則確保在準備發送 Provider 前回 422、Provider attempt=0。
+
+**2026-12-08 唯讀資料來源追查與完整覆蓋矩陣（ASSESSMENT ONLY；本機舊快照與正式部署證據須分開解讀）**
+
+**歷史紀錄搜尋結果**
+- 已再次檢查 `docs/decisions/README.md`、M-02／M-01 權威文件與歷史紀錄、Weather 時區專責文件、現有程式及可用 Chrome 瀏覽紀錄。未找到先前所指「時區＋地區判定」原始定案的可引用紀錄，也未找到國家／行政區判定 helper 或已保存的 region decision 欄位。原始對話／決策位置仍為 UNKNOWN；不得把此次程式推論回填成過去已定案內容。
+
+**現有資料來源逐項辨識（本機舊快照；不代表 production v30）**
+1. **Weather 時區來源（已確認存在，但非地區／國家判定）：** `supabase/functions/weather-forecast/index.ts` 的 `fetchDestinationTimezone()` 以既有 Place 座標呼叫 Open-Meteo Forecast API，指定 `timezone=auto` 並讀取回應 `timezone`；成功結果保存於 `weather_daily_forecasts.timezone`／`weather_interval_forecasts.timezone`。Daily 使用成功 forecast cache 的 timezone，沒有可用成功 cache 時才重新取座標及 Open-Meteo timezone；Interval 先核對 cached coordinates，再使用 cache timezone 或重新呼叫 Open-Meteo。資料只對已啟用天氣且曾成功取得資料的 Place／日期存在，並非所有 itinerary Place 都有；`timezone` 僅為 IANA 時區，不是 country code。
+2. **Route 時區來源（已確認存在，但非地區／國家判定）：** `supabase/functions/travel-route/index.ts` 的 `resolvePlaceTimeZone()` 使用 origin Place ID 呼叫 Places Details，FieldMask 目前只有 `location`，取回座標後呼叫 Google Time Zone API，回傳 `timeZoneId`。它不要求 `addressComponents`、行政區或 country 欄位，不產生國家判定。
+3. **前端持久資料（已確認不含該來源）：** `src/types/trip.ts` 的 `ConfirmedPlace` 只有 `placeId`；`ItineraryItem` 沒有 timezone、country／region 或封鎖判定欄位。`getConfirmedPlace()` 亦只保存 Place ID。Places autocomplete 回傳 `placeId`、`displayName` 及次要地址文字，但次要文字不是結構化 country 欄位，且不持久化到 ConfirmedPlace。
+4. **來源可用性結論：** 目前唯一可確認的持續存在時區資料是 Weather cache 的 IANA timezone；但它不是所有 Route 請求的穩定來源，亦無法單憑 timezone 判定國家。Route 自己的 Time Zone API 查詢只在 cache miss／取得 reservation 後呼叫，無法覆蓋 cache hit。故截至本輪，未找到使用者所指、可供所有 Route caller 與 cache 狀態共用的既有「時區＋地區」資料來源；不得以 `Asia/Tokyo`、裝置時區、顯示地址文字或天氣 cache 是否存在來替代。
+
+**Route caller × cache × region block × Provider attempt 矩陣（本機舊快照；production 現況請見下方 ACTIVE v30 矩陣）**
+
+| 產品入口／操作 | API／外部 URL | Cache 狀態／Edge 分支 | 現有地區判定 | 現有 Provider attempt | 日本 Transit 封鎖覆蓋結果 |
+|---|---|---|---|---|---|
+| 交通方式視窗手動查詢（`travel-panel`） | `requestTravelEstimate()` → `getRouteEstimate()` → `travel-route` | 初次 cache hit | 無；直接回傳 cached estimate | 0 | **符合封鎖目標**；無 Provider request，直接回傳 cache |
+| 同上 | 同上 | cache miss，reservation 期間二次 cache hit | 無；直接回傳 currentCache | 0 | **符合封鎖目標**；無 Provider request，直接回傳 cache |
+| 同上 | 同上 | cache miss，成功取得 reservation | timezone-derived guard；若為日本則 query-slot／Provider 前 422 | 日本 0；非封鎖區主請求 1，若 null 再 fallback 1（最多 2） | **封鎖區受 guard 保護；非封鎖區照常呼叫** |
+| 時間調整預覽缺少有效 estimate（`time-adjustment`） | 同一共用 API helper | 同上三種 Edge 分支 | 同上 | 同上 | **共用 Edge 契約；無 caller-specific guard** |
+| 複製卡片後自動重估（`copy-cards-auto-route`） | 同一共用 API helper | 同上三種 Edge 分支 | 同上 | 同上 | **共用 Edge 契約；無 caller-specific guard** |
+| 卡片新增／修改保存後重估（`card-save-auto-route`） | 同一共用 API helper | 同上三種 Edge 分支 | 同上 | 同上 | **共用 Edge 契約；無 caller-specific guard** |
+| 卡片刪除後重估新相鄰段（`card-delete-auto-route`） | 同一共用 API helper | 同上三種 Edge 分支 | 同上 | 同上 | **共用 Edge 契約；無 caller-specific guard** |
+| 使用者直接開啟 Google Maps Transit 網頁規劃（`handleRouteBrowse()`） | `https://www.google.com/maps/dir/?...&travelmode=transit` | 不進入 `travel-route`；沒有此 API cache | 不適用 | Google Routes API attempt 0 | **按已確認邊界允許**；不可由 API guard 阻擋 |
+| 使用者直接開啟 Google Maps Drive／Walk 網頁規劃 | 同一 Maps URL，`travelmode=driving`／`walking` | 不進入 `travel-route` | 不適用 | Google Routes API attempt 0 | **允許**；不屬日本 Transit API 封鎖範圍 |
+| Route estimate Drive／Walk API | `getRouteEstimate()` → `travel-route` | cache hit／miss | 不應套用 Transit 封鎖 | hit 0；miss 1 | **允許**；不屬封鎖模式 |
+
+**Edge 狀態及 Provider 次數補充**
+- 第一層 route cache hit 及 reservation loop 中的第二層 cache hit 都在 `resolvePlaceTimeZone()` 之前回傳；依 production ACTIVE v30 bundle，這兩條路徑均未產生 `service_region_restricted` 或執行 region 判定。**此行為依使用者修正後的封鎖定義屬符合目標的 direct-return，不構成第 7／8 項缺口。**
+- Cache miss 取得 reservation 後：Transit 才會呼叫 `resolvePlaceTimeZone()`；若 timezone 解析失敗，回 `timezone_unavailable`／502，Provider attempt 0。若 query slot 未取得，回 429，Provider attempt 0；reservation 等待逾時回 409，Provider attempt 0。
+- Transit `requestRoute()` 主請求最多 1 次；若主請求回 null（包括 no route、network／HTTP／parse 類失敗），目前會再發 daytime fallback 1 次，因此單次 cache miss 最多 2 次 Provider attempt。Drive／Walk miss 各 1 次，不執行 Transit fallback。
+- 本機舊快照缺少 region block 結果／UI handling；正式 ACTIVE v30 已於 Transit cache miss、reservation acquired 後在 query-slot／Provider 前提供 HTTP 422 `service_region_restricted`。兩種 cache hit 不需該回應，直接回傳 cache。
+- 外部 Google Maps URL 是獨立路徑，沒有 `getRouteEstimate()`／`travel-route` 依賴；保留其 Transit 選項即可符合使用者確認的 API-only 範圍，不需要把網頁規劃關閉。
+
+**矩陣結論與未完成項**
+- 五種產品觸發情境全數共用單一 frontend caller；以上矩陣只描述本機 repository 舊快照，不可作為正式部署狀態結論。正式 ACTIVE v30 的現況及各 cache 分支，以下方部署原始碼矩陣為準。
+- 歷史原始決策紀錄位置仍 UNKNOWN；但這不妨礙依最新正式部署證據判讀現況。使用者已明確指示不再追查 v29，後續不把取得 v29 當作推進前置條件。
+- 正式 v30 的 timezone-derived 判定與兩層 cache-hit direct-return 行為已可完成靜態覆蓋分類。曾提出追查 cache-hit 日本歷史 cache 內容與觸發頻率，目的是驗證 cache return 可能影響；使用者其後澄清封鎖目標只要求不發出 Provider request，因此這項歷史快取內容／觸發頻率調查不再影響封鎖結果，標記為 SUPERSEDED／非阻塞，不作為目前工作或驗收前置。
+
+
+**六項既有缺口與兩項新增缺口：目前判定及文件規劃（2026-12-08；僅計畫，不是實作授權）**
+1. **歷史權威決策來源：原始紀錄未定位，正式降為非阻塞歷史未知。** 已檢查 repository 決策索引、active／history、M-01／M-02 與可用瀏覽紀錄，仍無法找回最初核准原文。現行執行邊界已由使用者再次明確確認，且 production ACTIVE v30 已提供可核對的實際機制證據，因此原始來源不再影響本次八項缺口補齊與規劃正確性。依使用者指示停止追查，不再列為 M-02 blocker；保留 UNKNOWN 與本文件中的歷史查找結果，不刪除、不推測、不重建原決策。若未來發生具體決策衝突，再依當時證據處理。
+2. **正式時區／地區判定來源已定位；前端持久欄位不是必要前置。** production ACTIVE v30 由 origin Place ID → Places Details location → Google Time Zone API → IANA `timeZoneId`，再呼叫既有 `isGoogleRoutesTransitUnsupportedTimeZone()`，`Asia/Tokyo` 判定為 unsupported。此來源是 timezone-derived guard，不是 country code／行政區辨識、Weather cache 或 ConfirmedPlace 持久欄位。它僅在 Transit cache miss、reservation success 且流程將進入 Provider request 時執行；cache hit 不發送 Google Routes API request，照 v30 直接回傳既有 cache，無需執行地區判定。禁止另建 country matcher／資料庫；也不再以找回另一份歷史 helper 作為前置。
+3. **Route caller 封鎖覆蓋：共用 Edge 是統一控制點；cache hit 直接回傳符合封鎖目標。** 五種產品情境共用 `requestTravelEstimate()`，最終都進入同一 `travel-route` Edge。封鎖目標僅是不向日本發出 Google Routes API Transit route request；初次 cache hit 與 reservation 等待期間二次 cache hit 均不會發出 Provider request，因此照正式 v30 直接回傳既有 cache，且不得為此增加 Places／Time Zone 查詢。只有兩次 cache lookup 均 miss、reservation acquired 後，才沿用既有 timezone-derived guard；Drive／Walk 及外部 Google Maps Transit 網頁規劃保持可用。舊版將 cache hit 列為封鎖缺口的方案已由使用者澄清修正，保留於後續修正紀錄，不再作為現行設計依據。
+4. **人工估算資料契約：缺口已證實；資料 owner 已收斂，欄位 schema 仍 Proposed。** `ItineraryItem` 現有路段 owner 是來源卡片：`travelModeToNext` 保存交通方式偏好，`travelToNext: SavedTravelEstimate` 保存來源卡片前往下一個有效交通節點的 Google 結果。若加入人工估算，資料 owner 應沿用同一來源卡片／同一路段語意，不能存於目的地卡片、Trip 全域欄位或 Google Routes cache。Proposed：使用獨立人工欄位保存明確的整數分鐘數及人工來源語意，不假扮 `SavedTravelEstimate`、不把人工分鐘數寫入 `durationSeconds`；欄位名稱、型別版本及 null／delete 語意仍待定案。既有 time-adjustment resolver 僅接受 `SavedTravelEstimate | null`，因此人工估算不得直接塞入該 resolver；時間調整的人工值處理歸 #6 決定。每日行程 Proposed 文案為「時間依照人工輸入暫定，請連接 Google Maps 確認」。此人工資料只針對既定封鎖範圍的 Transit；Drive／Walk 與非封鎖區既有 API 行為不變。
+
+**2026-12-08 — Agent 提案／假設先記錄、使用者糾正後保留歷史並修訂現行界線（工作治理紀錄）**
+- 使用者要求：Agent 已提出並可能影響後續工作的界線、假設、方案或限制，必須先落入 repository 權威文件；不得採取「提出後若使用者未要求，就不記錄」的模式，避免過程隨聊天／記憶消失。
+- 執行規則：提出當下即記入本工作線唯一權威階段文件，標示提出日期、提出者、狀態（FACT／INFERENCE／PROPOSED／UNVERIFIED）、依據、適用範圍、排除項及影響。使用者後續糾正或調整時，不刪除原提案；將原內容標示 CORRECTED／SUPERSEDED，保留原始依據，並明確記錄使用者修正後內容、日期、原因與適用範圍，更新現行摘要及驗收條件。
+- 提案與決策狀態分離：尚未核准的內容仍是 Proposed，不因記錄而變成 Accepted，也不取得實作授權；使用者明確批准時，才依定案即落檔流程更新 ADR 主檔。每次續行先讀取權威文件中的現行邊界、已糾正／廢止提案及待確認項，不以聊天記憶為依據。
+- 已同步將此規則寫入根目錄 `AGENTS.md` 的「提出即記錄、糾正即修訂（跨工作線持續規則）」。本紀錄是工作治理要求，不改變 M-02 #4–8 的產品設計決策狀態。
+
+**2026-12-08 — #5 既有路段失效入口續查（唯讀；schema-independent）**
+- `src/utils/itineraryOrder.ts:40–94,97–151`：`invalidateChangedTravelDestinations(before, after)` 依來源卡片 ID 比對最終下一個有效交通節點 ID；目的地節點變更或卡片被排除交通計算時會透過 `withoutStaleTravelEstimate()` 清除 `travelToNext`。`reorderItineraryItems()`、上下移動及 `insertItineraryCopyByTime()` 都共用此 helper；但 helper 本身只檢查／刪除 `travelToNext`。若新增人工路段欄位，它不會自動清除。
+- `src/utils/itineraryOrder.ts:124–133,154–170`：複製卡片會建立新 ID，並明確刪除 `travelModeToNext`、`travelToNext`；以時間插入目標 Day 後會再檢查相鄰節點並清除受影響來源卡片的 `travelToNext`。人工欄位若代表來源卡片的下一段路線，同樣不可複製舊路段值，也需在因插入而改變前後相鄰關係時清除。
+- `src/components/ItineraryPage.tsx:2998–3025`：一般卡片儲存時若是航班，會刪除 Google `travelToNext` 與 `travelModeToNext`；編輯既有卡片時再呼叫 `invalidateChangedTravelDestinations()`。新增卡片則時間排序後也經過排序 helper。航班轉換、編輯地點／時間／交通節點納入資格，都可能改變路段含義；人工欄位目前沒有對應清除。
+- `src/components/ItineraryPage.tsx:3330–3358,3398–3405,2604–2620`：餐飲／其他卡片切換「納入交通計算」會設 `travelToNext: undefined`；地圖地點文字變更或確認 Place 時也會清除 draft 的 Google estimate。人工估算若共用路段 owner，以上入口均須列入同樣清除語意；是否因單純時間編輯就失效，需依人工 estimate 的產品定義決定，不能只從 Google 的 TTL／key 邏輯類推。
+- `src/services/itinerarySync.ts:351–388`：跨日 move merge 發現目的 Day 與 base 不同時，只 `delete mergedFields.card.travelToNext`；若人工欄位留在卡片，會隨卡片 ID 保留到新 Day，即使來源卡片的下一有效交通節點已改變。此處是明確的跨日 stale-value 風險。
+- `src/services/itinerarySync.ts:465–495`：rebase 無 conflict 時，以最終卡片陣列重建相鄰交通節點，並檢查 `travelToNext` 的 originKey／destinationKey／mode／distinct endpoints；無效時只刪 Google estimate。新增人工欄位時，必須增加與其 schema 相符的最終段落關係驗證；不能讓人工欄位因 Google estimate 不存在而略過檢查。
+- `src/services/itinerarySync.ts:694–750`：衝突處理會移除舊 card，再選 local／cloud／restore／fields 版本。`fields` 選擇按 `CARD_FIELD_GROUPS` 欄位群組套用；當地點／location／travelModeToNext 與 base 不同時，目前只刪 `travelToNext`。若人工欄位未列入 group，衝突選擇無法明確保留／清除該欄位；若它代表同一路段，也需與目的地變更一併失效。
+- `src/components/ItineraryPage.tsx:3150–3217`：刪除卡片會先呼叫 `invalidateChangedTravelDestinations()` 比對刪除前後有效相鄰節點，接著 `getTravelSegmentsAfterDeletion()` 找出新形成的路段並呼叫 Route API 重估，成功結果寫回新來源卡片 `travelToNext`。因此人工欄位如果代表人工確認的路段時間，卡片刪除後不應盲目沿用舊人工值；但新形成路段是否應清空、沿用或轉移人工輸入，須由 #5 定義，不能自動把 Google API 重估結果當成人工值。
+- `src/hooks/useTripWorkspace.ts:1612–1622,1778–1808,1793–1808,2203–2235`：同一 Trip 的保存透過 write coordinator 佇列化，後續 save 會 await existing save，並以 Pending revision／stale queued save 檢查避免舊輸入覆蓋較新狀態；離線時 Pending 保留，自動同步只讀取當前 Pending revision，rebase 前後再次比較 revision。初步證據顯示 queue／revision 提供競態防護，但尚不能證明人工欄位 clear 在所有 old pending／cloud rebase 時序都不復活；#5 必須增加 clear-vs-stale-snapshot 的專門測試，尤其「較舊 save 完成後較新 clear 已產生」及「rebase 讀雲端期間出現更新 revision」兩種順序。
+
+**2026-12-08 — #5 先行探索紀錄（SUPERSEDED AS NEXT STEP；保留證據，不構成 #5 啟動授權）**
+
+- 本段原本將 workspace recovery／CAS readback 競態 harness 列為唯一下一步。使用者於 2026-12-08 明確確認 #4 → #5 → #6 的依賴順序後，該 Next Move 已被取代：**#4 尚未完成，不得推進 #5 的契約定案、完整生命週期規則、競態 harness 或實作。** 本段以下程式觀察保留為既有探索證據，只供 #4 完成後的 #5 使用，不得作為繼續 #5 的理由。
+
+**原探索證據（保留；非目前工作項）**
+- **修正前述 coordinator 描述的適用範圍：** `src/services/itineraryTripWriteCoordinator.ts:6–22,28–47` 明確分成兩種 API。`runWithItineraryTripWriteCoordinator` 會依同一 Trip 排隊等待；`tryRunWithItineraryTripWriteCoordinator` 在已有寫入時立即回傳 `{ acquired: false }`，不排隊。`updateTrip()`（`src/hooks/useTripWorkspace.ts:847–850`）走 queued `runWith`；卡片／Route save 與背景 autosync 使用 `tryRun`，忙碌即略過本次保存。故「所有 Trip 寫入皆由 queue 序列化」不成立；原紀錄保留，現行描述依本項修正。
+- **已確認的正常保存防護：** `saveItineraryTripDetail()` 在 try-run 取得同 Trip coordinator 後才寫本機 Trip／Pending（`useTripWorkspace.ts:1612–1622,1731–1767`）；同分頁另一個 queued Editor write 會等待，第二個 try-run 會被拒絕。一般 reconcile 先驗證 Pending revision，再於寫回前二次讀取 revision（`1787–1808`）；CAS 成功 settle 另檢查 revision（`1918–1922`）。這些保護只涵蓋經該入口執行的寫入，不可推論涵蓋所有 workspace/cache writer。
+- **CAS conflict readback 候選缺口（尚未證實使用者可觸發舊值復活）：** `useTripWorkspace.ts:1906–1913` 的 `ItineraryCasConflictError` 分支以先前捕捉的 `reconciledState` 作為 reconcile source，直接 `writeItinerarySyncState(freshReconciliation.state)`，沒有像一般 reconcile 一樣在兩個 readback await 後先確認目前 Pending revision。這是明確缺少 defensive revision check；但 `saveItineraryTripDetail` 同分頁持有 try-run lock，普通卡片保存無法同時進入；一般 save 若 reconcile 成 conflict 亦在 CAS RPC 前停止（`1810–1814`）。`applyItineraryResolution()` 雖不走 coordinator，但只接受既存 `status=conflict`（`2017–2023`），現有程式流程未證實它能與同一正常 Pending CAS save 重疊。因此目前列為 **DEFENSIVE-GUARD GAP / reachable race unproven**，不可寫成已重現資料復活。
+- **Workspace recovery 的可競態窗口（cache snapshot replacement 候選）：** `reconcileTripWorkspaceWithResult()` 先在 `useTripWorkspace.ts:390` 擷取 `storedRecords`，再對 Pending trip 執行非同步 Cloud version reads（`396–405`），之後無重新讀取 Trip records 即呼叫 `decideTripReconciliation(storedRecords, ...)` 並 `replaceStoredTripRecords(decision.storedRecords)`（`410–422`）；整段不使用 Trip write coordinator。`decideTripReconciliation`（`src/services/tripReconciliation.ts:49–93`）會重新讀取當前 Pending revision 並在寫 Pending 前比對 revision，但產出的 Trip records 仍以較早傳入的 `storedRecords` 為基礎。故存在舊 Trip cache snapshot 經 Cloud await 後整批替換的時間窗口；其是否會覆蓋較新的卡片 clear，需專項 harness 證實，不可由 Pending revision guard 單獨排除。
+- **其他非 coordinator 寫入路徑及已確認隔離：** `updateTrip` 於 Cloud metadata write 後先 `saveTripRecord(finalRecord)`，再檢查 Pending revision（`useTripWorkspace.ts:1117–1135`）；`applyItineraryResolution` 及 workspace recovery 亦不經 coordinator。Other Info 的 `syncPendingOtherInfo` 特別使用獨立資料表，並明確禁止以舊 Trip 快取整筆 upsert `trips`，以免覆蓋 `daysData`（`src/App.tsx:1273–1287`）；但其他資訊 UI 對 Trip cache 的本機更新仍有使用 `currentTrip` 快照的入口（`App.tsx:1226–1244,1393–1411`），是否與 Pending clear 交錯需要測試，不能假設由 coordinator 保護。
+- **既有測試覆蓋邊界：** `scripts/test-itinerary-pending-revision-guards.mjs` 僅驗證 stale revision／queued payload 純函式；`scripts/test-itinerary-trip-write-coordinator.mjs` 驗證 run queue、try-run skip；`scripts/test-trip-workspace-recovery-lifecycle.mjs` 僅驗證 lifecycle event／去重／重試；`scripts/test-updateTrip-daysDataChanged-race.mjs` 是 Editor day-count race harness；`scripts/save-storm-pending-autosync-test.tsx` 驗證 autosync 與多 caller save storm。這些均未直接驗證 recovery 擷取 `storedRecords` → Cloud version await → `replaceStoredTripRecords` 期間發生較新 clear 的結果；亦未涵蓋 CAS readback 分支與跨 Tab Trip cache snapshot。
+- **可執行的最小專項驗證（PROPOSED；本輪未建立／執行）：** 在 local-only synthetic harness 中，先寫入包含 route value 的 Trip cache／Pending；觸發 workspace recovery 並暫停 `readItineraryCloudVersion`，確認 `storedRecords` 已擷取；期間經正常保存入口寫入較新 revision 並清除該 route field；放行 version read 及 recovery；斷言 Pending 與 `readStoredTripRecords()` 兩者都不能出現舊人工路段值。第二案例則對 `saveItineraryTripDetail` 的 CAS readback 注入 deferred readback，並用可達的非 coordinator writer 變更 revision，斷言舊 `reconciledState` 不可被寫回。保留目前程式狀態，先由驗證決定是否存在 bug，再決定最小修正範圍。
+- **本輪結論：** 人工 estimate 的路段失效入口缺口仍已證實；舊 Pending clear 復活風險有具體 cache/revision 寫入窗口，但未完成可達 interleaving 的動態重現。#5 維持 `PLANNED`，本輪未修改程式／測試，未執行測試或正式資料操作，未部署、未 commit／push。唯一下一步：建立並執行上述 local-only workspace-recovery clear-vs-stale-cache harness（另視結果再驗 CAS readback 分支）。
+- **#5 已確認的最小待辦集合（FACT／PROPOSED，尚未定案）：** 必須覆蓋 (a) 欄位 merge group／三方 local-cloud 衝突及 delete clear；(b) 最終相鄰交通節點檢查；(c) 排序、上下移動、時間插入與複製；(d) 新增／編輯、Place 變更／確認、卡片納入／排除交通、航班切換、刪除後新路段處理；(e) 跨日 move merge；(f) conflict fields resolution；(g) Pending revision／CAS／write coordinator queue 期間 clear 不復活；(h) Cloud／不同裝置 readback。這些屬既有程式缺少新欄位的映射清單，不代表人工欄位已獲核准或需一律照抄 Google estimate 行為；具體失效規則仍由 #5 決定。
+
+**2026-12-08 — #4 人工估算資料契約續查：Pending／有效性／舊規格證據**
+- `src/storage/itinerarySyncStorage.ts:12–55,86–126`：Pending 結構以完整 `ItineraryItem[]` 保存 `baseDaysData`、`pendingDaysData`，以及 Cloud conflict snapshot；卡片型別本身決定每張卡的欄位形狀。Storage 只驗證外層 day data 是 object-of-arrays，未逐欄驗證 ItineraryItem 的人工分鐘值。因此新欄位會落在 Pending snapshot，但需要另定該欄位的數值驗證；單靠 JSON parse 不保證資料合法。
+- `src/services/itinerarySync.ts:503–560,562–612`：每次 reconcile 使用 base/local/cloud 三方 snapshots，產生新的 Pending revision，保存新的 baseCloudVersion 與 baseDaysData；queued save/autosync 另外檢查 snapshot／revision 是否 stale。這些機制能支援欄位的 rebase 與 revision 防舊工作回寫，但不會自行判斷新欄位是否有效或清除過時路段值。#5 必須把人工欄位加入正確 merge group，並以測試確認刪除不被舊 Pending 復活。
+- `src/services/itinerarySync.ts:465–495` 與 `src/utils/itineraryOrder.ts:40–94,124–133`：目前最終相鄰交通節點／有效性檢查只看 `travelToNext`；排序／插入及排除交通節點只清除該 Google 欄位。跨日 move merge 路徑亦於 dayKey 改變時只 `delete travelToNext`。因此人工欄位如果代表同一來源卡片到下一個節點的路段時間，#5 必須決定並實作同樣的路段相鄰關係失效處理；不能因卡片 ID 沒變就保留舊的人工估算。
+- `docs/115_V3.11.4_批次調整時間修正規格與實作驗收基準.md:88–98,120–149`：既有 time-adjustment 的使用者操作是 preview／Apply，取消不改正式行程，本機保存成功即依既有離線同步流程結束批次；T02 的分鐘輸入邊界是「交通可行性」判斷，不是人工 route duration 的合法上下限。這份規格沒有訂出人工交通估算的分鐘範圍，不能拿 14:10／14:31 等手動時間例子推定人工路段時間上限。
+- 舊版 `docs/archive/v3.6/15_V3.6.0_地點間預估移動資訊規格.md:269` 曾明確寫「不提供手動交通時間」；這是當時歷史範圍，不能當作目前新需求的禁止依據，也沒有提供新人工估算欄位之範圍。
+- **目前可收斂的 #4 schema 候選（PROPOSED，未核准）：** 在來源 `ItineraryItem` 新增一個 optional 的整數分鐘欄位，欄位自身即代表「此數值是人工輸入」，不另存重複的 `source="manual"`／provider enum；不使用 `null` 或 `0` 代表未設定，欄位缺席／`undefined` 表示未設定或清除。此候選符合現有 optional-field、JSON omission、merge 的 undefined-delete 語意；但數值允許範圍仍無既有規格或程式依據，必須保留待決，不猜上限。是否採用該命名／方案由 #4 核准，不在本輪擅自定案。
+
+**2026-12-08 — #4 人工估算資料 owner 唯讀收斂紀錄**
+- `src/types/trip.ts:104–127`：`ItineraryItem` 是每日卡片資料 owner；現有 `travelModeToNext` 是來源卡片的交通方式偏好，`travelToNext` 是該來源卡片到下一個有效交通節點的 Google estimate。故若要保存人工分鐘，歸屬來源卡片的獨立路段欄位最符合既有 owner，不應放在目的地卡片或 Trip 全域欄位。
+- `src/services/itinerarySync.ts:129–142,144–183`：目前 `CARD_FIELD_GROUPS` 將 mode 與 Google estimate 分組。`mergeCardFields()` 以 base/local/cloud 三方值比較欄位群組；一方刪除欄位（值為 `undefined`）時，若該方相對 base 有變更且另一方未變更，會從合併結果刪除該欄位；若雙方對同欄位有不同變更，記錄 group conflict 並採 local 欄位值（`undefined` 仍代表刪除）。這證明新增的單欄位可沿用既有三方 merge 和明確刪除機制，但衝突政策是 local-wins，且需要在 `CARD_FIELD_GROUPS` 明列欄位；不是自動同步。欄位是否獨立 group、與模式欄位是否綁成同一 group，及 stale pending 防復活仍留 #5 定案。本輪不增欄位、不改 merge。
+- `src/services/tripCloudService.ts:39–55`：Cloud Trip serialization 會將 `record.detail.content` 清理後的內容欄位展開寫入 `content`，再排除特定敏感／獨立管理欄位；不是逐一白名單列出 `ItineraryItem` 的所有欄位。因此人工估算若加入卡片物件，結構上會隨 itinerary content 一併序列化到 Cloud；但這不取代同步 merge 欄位分組、有效性清理或跨裝置驗收。
+- `src/utils/itineraryOrder.ts:40–94,124–133`：有效交通目的地改變時清除舊 Google estimate；複製卡片不複製來源路段的 mode／estimate。人工欄位如獲核准，必須與相同路段失效及 copy 清理規則相容，具體規則留給 #5。
+- `src/utils/itineraryTimeAdjustment.ts:18–40,42–78`：TimeAdjustmentSegment 與 resolver 僅接受 `SavedTravelEstimate`，且 materialize 時寫回來源卡片的 `travelToNext`。人工分鐘不可直接送入或覆寫這條 Google estimate 流程；其在 time-adjustment 的使用方式留給 #6。
+- 本次核准前的唯讀證據支持資料 owner 與明確分離人工／Google 資料，但當時尚不能決定 schema 欄位名稱、整數分鐘合法範圍、nullable／刪除語意或時間調整流程；當時仍為 PLANNED，未修改程式碼或測試。其後已由使用者核准，現行決策以下方 ACCEPTED 紀錄為準。
+- **歷史探索備註（供 #5 使用）：** 先前 schema-independent 入口盤點觀察到，`undefined` 只表達欄位清除，不會自行觸發所有入口的清除。#4 已定案，該背景可供 #5 依既定範圍核對，但不能取代 #5 的實際驗證。嚴格依賴為 #4 → #5 → #6.
+
+**2026-12-08 — #4 合法分鐘範圍及型別命名續查（核准前唯讀證據）**
+
+**2026-12-08 — #4 人工估算資料契約定案（使用者核准）**
+- **決策狀態：ACCEPTED。** 使用者明確核准：人工估算分鐘數不設定固定產品上限，只限制為正整數及 JavaScript 安全整數。
+- **欄位：** `ItineraryItem.manualTravelDurationMinutes?: number`；欄位存在即代表人工輸入，不另設重複 provenance enum；欄位缺席／`undefined` 代表未設定或清除，不使用 `null` 或 `0` 表示清除。
+- **合法值：** 必須同時符合 `Number.isInteger(value)`、`value > 0` 及 `Number.isSafeInteger(value)`。不另設 720 分鐘或其他固定產品最大值。
+- **跨日邊界：** 資料欄位本身不以 12 小時限制；在 #6 實際套用人工交通時間時，依出發時間與人工分鐘數計算結果，若超出同一行程日／跨日，則不得套用。此為套用時的行程邊界檢查，不是欄位最大值。#6 的一般保存及 time-adjustment 完整操作契約仍須依既定順序於 #5 完成後定義。
+- **理由：** 固定 12 小時不能準確代表跨日邊界；是否跨日取決於實際出發時間。資料契約不應用固定時長代替行程日有效性判斷。
+- **依賴更新：** #4 已完成定案，解除 #5 的前置阻塞；唯一下一步轉為 #5 人工估算持久化／失效生命週期。#6 仍等待 #5 完成。
+- **授權界線：** 本次核准的是資料契約與跨日限制原則，不等於授權程式／測試修改、資料庫操作、部署或 Git commit／push。
+- 對 `docs/**/*.md` 搜尋「人工交通／移動時間、手動路段、人工預估、manualTravel、travelDurationMinutes、durationMinutes」後，除 M-02 本身、Route caller 歷史描述及舊版 v3.6 規格外，未找到目前人工路段分鐘數的產品需求、欄位命名或上下限定義。舊版 v3.6「不提供手動交通時間」屬歷史範圍，不能當作本次新增功能的限制。
+- `src/types/trip.ts:58–69` 的 `SavedTravelEstimate.durationSeconds` 是 Provider estimate 的秒數；`src/utils/itineraryTravel.ts:205–235` 只將其用於交通可行性警告及顯示格式，未定義可轉用於人工輸入的分鐘上下限。`itineraryTimeAdjustment.ts` 對 Google 秒數的檢查為 finite 且非負，這是另一個資料型別的既有處理，不足以決定人工分鐘欄位必須允許 0 或其最大值。
+- `ItineraryItem` 現有欄位命名以語意＋`ToNext`／`travelToNext` 表示來源卡片路段；若採獨立人工欄位，`manualTravelDurationMinutes` 能清楚表達人工來源、路段時長與分鐘單位，且不與 `travelToNext` 混淆。此為命名建議，不是既有命名慣例已強制的唯一答案。
+- **#4 已核准資料契約（2026-12-08）：** `ItineraryItem.manualTravelDurationMinutes?: number`；欄位存在即代表人工輸入，不另存重複 provenance enum；只接受正整數且必須符合 JavaScript `Number.isSafeInteger()`；不設定固定產品最大值。未設定／清除以欄位缺席（`undefined`）表達，不用 `null` 或 `0` 表示清除。此為資料欄位合法性，不代表任何長度的路段都能套用到當日行程；跨日限制由 #6 在實際套用時間時檢查。
+- 本輪原始查證只新增 #4 證據紀錄，未修改程式／測試；其後使用者於 2026-12-08 明確核准正整數＋`Number.isSafeInteger()`、不設固定產品上限，並將跨日檢查留給 #6 實際套用時間時處理。核准內容已於下方決策紀錄落檔；本次仍未修改程式／測試，未執行 DB／Edge／Secrets／部署或 Git commit／push。
+
+5. **人工估算持久化／失效生命週期：缺口已證實。** 既有同步 `CARD_FIELD_GROUPS` 只分組交通模式與 Google estimate；最終相鄰節點驗證只清除 `travelToNext`；`itineraryOrder` 重排／插入只清除 Google estimate，複製卡片只剝除現有 mode／estimate。Proposed：人工欄位須納入本機／Pending／Cloud 三方 merge、明確刪除、欄位衝突選擇、地點或模式改變、跨日搬移、排序／插入／刪除、交通節點排除及複製清理；依最終相鄰交通節點驗證，避免舊 Pending 將已刪人工估算復活。需另驗證 CAS／revision 語意及不同裝置讀回。
+6. **操作來源與保存／取消行為：待規劃確認。** 現有交通方式視窗的 `saveTravelEstimate()` 會直接保存正式 Trip 並關閉 Panel；時間調整則是獨立 preview／Apply 流程，`TimeAdjustmentEstimateResolver` 只接受 `SavedTravelEstimate | null`，並以 durationSeconds 計算。規劃須分開定義一般 itinerary 的持久化，以及 time-adjustment 的暫存、返回原 UI、取消還原與不得提前保存正式 Trip；兩者都不得退出管理模式。人工分鐘數與 Google 秒數須定義明確單位及轉換契約，不得混用。
+
+**Proposed 約束（不是實作核准）**
+- 只針對既定封鎖地區的 Transit 使用人工預估；Drive／Walk 及非封鎖地區既有 API 行為不變。
+- 地區判定沿用 production ACTIVE v30 已存在的 timezone-derived helper；不建立替代 country matcher／國家資料庫。`Asia/Tokyo` 是目前正式 guard 的判定值；任何擴大／縮小條件須另有決策，不在本次計畫中變更。
+- 人工估算以來源卡片的獨立路段欄位保存，不寫入 provider cache、不覆寫 `travelToNext`，也不假扮 `SavedTravelEstimate`。欄位 owner、名稱、型別、合法值、人工來源及 unset／clear 語意已由 #4 核准；同步 merge／失效語意仍由 #5 定義。尚未授權程式／測試修改。
+- `time-adjustment` 的 resolver 目前只接受 `SavedTravelEstimate | null`；人工估算若需參與時間調整，須由 #6 另行定義轉換與暫存／Apply／取消契約，不可把人工分鐘數塞入 Google estimate 或 `durationSeconds` 欄位。
+- 顯示文案及時間調整使用規則依上列缺口的 Proposed 描述；任何程式／測試變更仍須另行明確授權。
+
+**第七、八項既有 cache-hit return path 行為確認（production ACTIVE v30 source-confirmed；不構成缺口）**
+7. **Transit 初次 cache hit 不執行 guard（符合封鎖目標，不是缺口）。** `travel-route` 在初次 route cache lookup 命中後直接回傳 cached estimate。此路徑不會發出 Google Routes API Transit request，因此依使用者澄清及正式 v30 行為直接回傳 cache 即符合目標；不解析 origin timezone、不呼叫 Places／Time Zone API，也不新增 region decision。先前將此路徑列為封鎖缺口並提議 guard 優先於 cache 的方案，已由使用者糾正，保留為 CORRECTED 歷史提案，不得再作為現行實作或驗收依據。
+8. **Transit reservation 等待期間二次 cache hit 不執行 guard（符合封鎖目標，不是缺口）。** 初次 miss 後進入 reservation 等待 loop，若其他請求先完成並寫入 cache，現行 v30 在 `currentCache` 命中時直接回傳。此路徑不會發出 Google Routes API Transit request，因此照 v30 直接回傳 `currentCache`，保留原有 reservation cleanup／release；不解析 timezone、不新增 Places／Time Zone 查詢或 region decision。先前將此路徑列為封鎖缺口並提議在第二次 cache return 前執行 guard 的方案，已由使用者澄清修正，保留其歷史紀錄但不得作為現行實作或驗收依據。
+
+**八項缺口定案／規劃追蹤表（唯一逐項完成檢查表）**
+
+狀態定義：`DECIDED`＝範圍與方案已定案；`PLANNED`＝已有方向但仍缺關鍵設計決策；`EVIDENCE CONFIRMED`＝問題已由證據確認；`NOT IMPLEMENTED`＝尚未實作；`NOT VERIFIED`＝尚未驗收。不可把證據確認或計畫完成等同於設計定案／功能完成。
+
+| # | 缺口 | 問題／來源確認 | 方案定案狀態 | 尚須寫入／核准的內容 | 完成驗收條件 |
+|---:|---|---|---|---|---|
+| 1 | 原始歷史決策來源 | `UNKNOWN`；已依使用者指示停止追查 | `DECIDED`：非阻塞歷史未知，不再列為前置 | 無；保留 UNKNOWN，不推測或重建原文 | README 與本表一致標示不再追查；未來僅具體衝突才重開 |
+| 2 | 時區／地區判定來源 | production ACTIVE v30 已確認 origin Place ID → Places Details location → Google Time Zone API → IANA timezone → `Asia/Tokyo` helper | `DECIDED`：沿用現有 helper，不新增 country matcher；不自行改變封鎖時區集合 | 未授權擴大／修改 timezone 條件 | cache miss、cache hit 兩條路徑均用同一判定語意；Drive／Walk 不受影響；不新增國家系統 |
+| 3 | 五種 Route caller 覆蓋 | 五種入口共用 `requestTravelEstimate()`，均進同一 Edge | `DECIDED`：以共用 Edge 作主要封鎖控制點，不建五套 caller guard | 前端錯誤結果呈現及所有入口傳遞／顯示契約須核對 | 五種 caller 均能收到並正確呈現同一 `service_region_restricted`；不混成 no-route／provider failure |
+| 4 | 人工估算資料契約（CURRENT） | 已確認人工分鐘數不可冒充 Google `SavedTravelEstimate` 或寫入 provider cache；資料 owner 為來源卡片，依來源卡片既有 `travelModeToNext` 偏好跟隨，不以目的卡片 Place ID／相鄰路段變動作自動失效依據 | `DECIDED`（2026-12-08 欄位契約；2026-12-09 使用者確認跟隨來源卡片的生命週期） | `manualTravelDurationMinutes?: number`；正整數且 `Number.isSafeInteger()`；不設固定產品上限；欄位缺席／`undefined` 表示未設定或清除；欄位存在即代表人工來源。持續保留至使用者明確選擇不規劃／取消，或將交通方式改為駕駛 | 欄位／單位／來源／保留及清除條件已定案；非法值及舊資料相容驗證於 #5 完成；解除 #5 前置阻塞 |
+| 5 | 人工估算持久化／生命週期 | 人工欄位沿用來源卡片既有 `travelModeToNext` 的資料跟隨方式；Pending／Cloud 通用序列化可承載欄位，但缺逐卡合法值驗證；明確清除／改駕駛時仍須防跨裝置 stale Pending 復活 | `IN PROGRESS`；2026-12-09 使用者已確認人工時間跟隨來源卡片，不因目的地、Place ID、排序、插入、刪除或時間變更自動失效；只在使用者明確選擇不規劃／取消或改為駕駛時清除 | 人工分鐘欄位沿用既有 `travelMode` merge group／衝突流程，不新增獨立群組或 UI；沿用來源卡片 `travelModeToNext` 的持有與跟隨方式；明確清除／改駕駛時建立並保留 clear marker，避免舊 Pending 復活；複製卡片沿用既有 copy 規則，不複製來源卡片的交通偏好／人工分鐘；來源卡片刪除時資料隨來源卡片消失；完成逐卡合法值驗證及 Pending／Cloud 資料邊界保護 | 正常 merge／衝突選擇保留來源卡片人工欄位；目的地 Place／卡片／時間變更及排序／插入／刪除目的卡片時人工值仍跟隨來源卡片；不規劃／取消及改駕駛清除人工值且舊 Pending 不復活；copy 不複製；來源卡片刪除後不殘留；不同裝置 Cloud readback 一致；非法值保留原 Pending 並阻止該 Trip 同步，不寫入 Cloud |
+| 6 | 一般 itinerary／time-adjustment 操作生命週期 | 已確認兩者分屬正式保存與 preview／Apply 流程 | `PLANNED`；待 #5 完成後依序推進 | **已核准的跨日限制原則：** 不以固定 12 小時作為資料欄位上限；在實際套用人工交通時間時，檢查出發時間＋人工分鐘數是否仍在同一行程日，跨日不得套用。一般保存及 time-adjustment 的來源識別、暫存範圍、Apply、取消復原、UI 返回與單位轉換仍待 #6 完整定義 | 僅在 #5 完成後定義及驗收；一般保存與 Apply／取消各自通過；跨日結果不得套用；取消不寫正式 Trip；不退出管理模式 |
+| 7 | Transit 初次 cache hit bypass | production v30 source-confirmed：初次 cache hit 直接 return，不發送 Provider request | `DECIDED`：照 v30 直接回傳 cache；不加 timezone／region lookup | 無；使用者已明確糾正先前 guard 提案，保留更正歷史 | 日本與非日本初次 cache hit 均直接回傳；Provider attempt=0；不呼叫 Places／Time Zone API；Drive／Walk 不變 |
+| 8 | Transit reservation 期間二次 cache hit bypass | production v30 source-confirmed：`currentCache` hit 直接 return，不發送 Provider request | `DECIDED`：照 v30 直接回傳 `currentCache`，保留既有 cleanup／release | 無新增地區查詢；reservation 原有生命週期照 v30 | 二次 cache hit 直接回傳；Provider attempt=0；不呼叫 Places／Time Zone API；reservation 正確結束；Drive／Walk 不變 |
+
+**目前總結：** 八項均已納入本表，#1–4、#7–8 的行為邊界已定案；#5 正在進行資料驗證及跨裝置同步保護收斂。2026-12-09 使用者已明確更正人工時間生命週期：人工分鐘數跟隨來源卡片，沿用既有 `travelModeToNext` 的持有方式；不因目的卡片、Place ID、排序、插入、刪除目的卡片或時間變更而自動清除，直到使用者明確選擇不規劃／取消或改為駕駛才清除。先前提出的目的地／相鄰關係／Place ID 自動失效、無條件建立舊路段 marker 及路段識別 schema 均不適用於人工欄位，視為已被本次決策取代；Google `travelToNext` 原有自動估算失效規則不變。#5 剩餘工作為人工欄位逐卡合法值驗證、沿用既有 `travelMode` merge／衝突流程，以及只針對使用者明確清除／改駕駛的 clear marker 防 stale Pending 復活；#6 維持 BLOCKED BY #5。後續每次只要推進其中一項，必須同步更新本表狀態、證據及驗收結果；不得只在聊天中回報。
+
+**規劃結論摘要**
+- 五種 Route 產品 caller：交通方式視窗手動查詢 `travel-panel`；時間調整預覽缺少有效 estimate 時查詢 `time-adjustment`；複製卡片自動估算 `copy-cards-auto-route`；新增／修改卡片保存後重估 `card-save-auto-route`；刪除卡片後重估相鄰段 `card-delete-auto-route`。五者共用 `requestTravelEstimate()`，不需要五套不同封鎖設計；真正的覆蓋控制點是共用 Edge。
+- **人工估算工作順序（依使用者 2026-12-08 確認）：** ① #4 已核准：`manualTravelDurationMinutes?: number`，正整數且 `Number.isSafeInteger()`，不設固定產品上限，`undefined` 表示未設定／清除；② 現在進入 #5，依確定欄位契約定義 Pending／Cloud merge、失效、防復活及跨裝置同步；人工分鐘欄位沿用既有 `travelMode` merge group／衝突流程，不新增專屬群組或 UI；③ #5 完成後才進入 #6，定義一般交通方式保存及 time-adjustment Apply／取消。#6 必須在實際套用人工分鐘數時驗證不跨越行程日；此條件不是欄位數值上限，也不等同固定 12 小時限制。
+- **已糾正的第 7／8 項方案影響（僅保留歷史，不是待辦）：** 舊提案曾考慮將 timezone lookup／guard 前移至 cache read-return 前，會增加 Places Details／Time Zone API 查詢與延遲／配額消耗，且需要處理 reservation 競態。使用者澄清後此方案已廢止；不前移 guard、不為 cache hit 做 lookup、不變更 reservation 的既有 direct-return／cleanup 順序。`service_region_restricted` 仍須在真正 cache-miss 且準備發送 Transit Provider request 的共用 Edge 路徑維持獨立分類。
+- 人工估算規劃可能涉及卡片型別／Trip 持久化、Pending／Cloud merge、rebase、相鄰路段失效、複製／刪除／排序／跨日移動、UI 顯示與 time-adjustment resolver；影響範圍比兩個 cache guard 修正廣，應分開定案與驗收，避免一次變更把 Route API 封鎖與人工欄位 schema 綁成單一不可回復變更。
+- 歷史原始決策來源正式維持 UNKNOWN／不再追查；它不阻礙以上計畫。只有當未來遇到新證據與現行邊界直接衝突，才重新開啟定向查證。
+- 本次只有文件及計畫紀錄；上述所有實作、測試、DB、Edge、Secrets、部署、Git 操作均未獲授權。
+
+**2026-12-08 補充：直接讀取正式 Supabase travel-route 部署原始碼（唯讀）**
+- 直接讀取 Supabase project `omnnmpcbcicpltkkobae` 的 `travel-route` 部署 metadata 及完整部署 bundle。現行 ACTIVE 版本為 **v30**（不是 v29），Function ID `1da63c50-50cf-4815-827a-c867de1f193d`，`verify_jwt=false`，bundle SHA-256 `490aca696d2da59924acf172fab4780e15b1f4d0abc5ab900a989b8686acd99f`。本輪未修改或部署任何正式資源。
+- v30 的 `travel-route/routeTime.ts` 明確定義 `isGoogleRoutesTransitUnsupportedTimeZone(timeZone)`，條件為 `timeZone === "Asia/Tokyo"`；`index.ts` 在 Transit cache miss、reservation 取得後，透過 origin Place Details location → Google Time Zone API 取得 IANA timezone，再呼叫該 helper。
+- v30 若判定 unsupported，會在 query-slot RPC 及 `requestRoute()` 之前回 HTTP 422、`resultKind: "service_region_restricted"`；回應文案允許繼續使用 Google Maps 查看完整路線。這證明正式 v30 確實具備日本 Transit API 封鎖及專用結果分類。Drive／Walk 不進入此 guard，Google Maps 外部 URL 不呼叫此 Edge。
+- **正式 v30 的 cache-hit 行為（本段舊結論已 CORRECTED）：** 初次 route cache hit 及 reservation loop 的二次 cache hit 都在 timezone lookup 前直接回傳。依使用者澄清的封鎖目標（不向日本發送 Google Routes Transit API request），兩條 direct-return 路徑不發出 Provider request，故符合目標，不是正式部署覆蓋缺口；不得移動 guard 或增加 cache-hit 地區查詢。
+- v30 診斷型別已包含 `service_region_restricted`；daytime fallback 已收斂為只對 `no_route`／`no_transit_segment` 執行。前述封鎖分支不執行 Provider attempt，也不申請 query slot。
+- **歷史版本界線：** 本次以現行 ACTIVE v30 作為正式狀態依據。使用者已明確指示不再追回 v29；因此不對 v29 歷史內容作任何推定，也不將 v29 精確比對列為 M-02 下一步或阻塞。
+- **本機 repository 現況（以 develop source 為準）：** `supabase/functions/travel-route/routeTime.ts` 尚無 `isGoogleRoutesTransitUnsupportedTimeZone`；`index.ts` 尚無 `service_region_restricted` branch；`diagnostics.ts` result kind 也尚未包含此 enum。故 develop current source 與 production v30 在 cache-miss 日本 Transit guard 上不一致，不能把 repository 盤點當作部署內容。此 source parity 差異不得延伸解讀為 cache-hit guard 缺口；兩層 cache hit 直接回傳是正式 v30 及 develop source 共同的正確行為。
+- 本次修正前一節資料來源結論：正式 v30 已有 timezone-derived region guard，但它只存在於正式部署版本，未出現在目前本機 source；判定輸入為 origin 的 Google Time Zone API IANA timezone，並非 Places country/address component，也不是 Weather cache timezone。`Asia/Tokyo` 是既有單值條件，不新增國家對照系統。
+- 原始使用者決策紀錄尚未定位；部署原始碼能證明功能存在，不能替代該決策的核准歷史來源。
+
+**矩陣更新：正式 ACTIVE v30 現況（以已讀取的 production bundle 為準；已覆蓋五種產品 caller）**
+
+五種產品入口均透過 `ItineraryPage.tsx` 的 `requestTravelEstimate()` 進入同一 `getRouteEstimate()`／`travel-route` Edge，因此每列 cache／guard 行為均適用以下五種情境：`travel-panel`、`time-adjustment`、`copy-cards-auto-route`、`card-save-auto-route`、`card-delete-auto-route`。
+
+| 產品入口（共用同一 Edge 路徑） | Route mode | Cache／Edge 分支 | v30 region 判定／結果 | Google Routes Provider attempt | 封鎖覆蓋／其他結果 |
+|---|---|---|---|---:|---|
+| 五種 caller | Transit | 初次 route cache hit | guard 不執行；cached result 直接回傳 | 0 | **符合封鎖目標；無 Provider request，直接回傳 cache** |
+| 五種 caller | Transit | 初次 miss，reservation 等待期間二次 cache hit | guard 不執行；`currentCache` 直接回傳 | 0 | **符合封鎖目標；無 Provider request，直接回傳 cache** |
+| 五種 caller | Transit | cache miss，reservation success，timezone=`Asia/Tokyo` | guard 命中；HTTP 422、`service_region_restricted` | 0 | **已封鎖；發生於 query-slot claim／Provider dispatch 前** |
+| 五種 caller | Transit | cache miss，reservation success，timezone 非 `Asia/Tokyo` | guard 不封鎖；進入 query-slot／Provider 流程 | Primary 1；僅 `no_route`／`no_transit_segment` 可再 fallback 1（最多 2） | 正常處理；fallback 不因一般 provider／network error 啟動 |
+| 五種 caller | Transit | cache miss，timezone lookup 無法取得 | 沒有足夠 timezone 輸入，回 `timezone_unavailable`／HTTP 502 | 0 | **不是 region block，也不是 no-route** |
+| 五種 caller | Transit | cache miss，timezone 非封鎖區，query-slot denied | region guard 已執行且未封鎖；回 HTTP 429 | 0 | query quota／slot 阻擋，非 region block |
+| 五種 caller | Transit | cache miss，reservation 等待逾時 | reservation timeout 分支先結束 | 0 | HTTP 409；未到 timezone guard／Provider |
+| 五種 caller | Transit | cache miss，origin timezone=`Asia/Tokyo` | 先執行 region guard | 0 | 因順序在 query-slot 之前，不會 claim query slot |
+| 任一產品呼叫 | Drive／Walk | cache hit | Transit region guard 不套用 | 0 | **允許；回傳 cache** |
+| 任一產品呼叫 | Drive／Walk | cache miss + reservation success | Transit region guard不套用 | 1 | **允許；正常呼叫 Routes API** |
+| `handleRouteBrowse()` 外部 Google Maps URL | Transit | 不進 `travel-route` Edge | 不適用 | Google Routes API attempt 0 | **允許使用者直接開啟 Google Maps 網頁規劃／預覽** |
+| `handleRouteBrowse()` 外部 Google Maps URL | Driving／Walking | 不進 `travel-route` Edge | 不適用 | Google Routes API attempt 0 | **允許** |
+
+**2026-12-08 — 第 7／8 項封鎖目標與最小流程修正（DESIGN REVISED；未核准程式實作）**
+
+**使用者澄清的封鎖目標**
+- 封鎖目標是：**不向日本發出 Google Routes API 的 Transit route request**。不是禁止日本使用者取得任何既有快取路線，也不是停用 Transit UI／Google Maps 網頁規劃。
+- 因此，日本 Transit 舊快取命中仍可回傳；快取命中沒有發出 Google Routes API request，符合本次封鎖目標。不得再要求在快取回傳前執行地區判斷。
+- 初次 cache lookup 與 reservation wait loop 的第二次 cache lookup 均為既有快取讀取；這兩次讀取本身不是 Google Routes API request，也不為本次封鎖增加 Provider 成本。保留現行兩次快取查詢及命中直接回傳順序。
+- 只有快取未命中、流程確實準備進入 Transit Provider request 時，才使用既有 timezone-derived guard 判斷是否可發出 Google Routes API request。
+
+**EDGE v30 唯一參考基準（必要時才可提出差異，不得自行重寫）**
+- 正式 Supabase `travel-route` ACTIVE v30，Function ID `1da63c50-50cf-4815-827a-c867de1f193d`，bundle SHA-256 `490aca696d2da59924acf172fab4780e15b1f4d0abc5ab900a989b8686acd99f`，是本次快取讀取位置、兩層 cache lookup 順序及 Transit 封鎖方式的權威參考。
+- v30 的第一層 cache lookup：`route_estimate_cache` 讀取後，命中即直接回傳，不先做 timezone resolution。
+- v30 的第二層 cache lookup：reservation wait loop 內讀取 `currentCache`，命中即依現有 return／cleanup 路徑處理，不先做 timezone resolution。
+- v30 的日本 Transit 攔截方式：只有初次及等待期間再次 cache lookup 均 miss、reservation acquired 後，才執行 `resolvePlaceTimeZone(origin.placeId)`，接著呼叫 `isGoogleRoutesTransitUnsupportedTimeZone(routeTimeZone)`；若命中 `Asia/Tokyo`，在 `tc_claim_route_query_slot` 與 `requestRoute()` 前回 HTTP 422 `service_region_restricted`，Provider attempt=0。
+- v30 的 resolver 方式是 origin Place ID → Google Places Details `location` → Google Time Zone API `timeZoneId`。此既有兩段查詢僅發生在 cache miss 後、reservation acquired 的 Transit 路徑；不應移至 cache lookup 前，也不得在非日本 cache-miss 路徑另行重複查詢。
+- 本次後續檢視、設計、測試預期與必要文件說明都以 v30 的實際分支位置及方式為準。除非發現明確必要差異且取得使用者授權，禁止額外新增、移動、重構或變更程式碼；禁止為了覆蓋 cache hit 而增加地區查詢。
+
+**最小控制流程（對照 EDGE v30；不要求程式碼改動）**
+1. Drive／Walk：完全維持 v30 現有 cache hit／miss 及 Provider 流程，不執行日本 Transit guard。
+2. Transit 初次 cache hit：照 v30 直接回傳 cache；不呼叫 Places Details／Time Zone API，不執行 region decision。
+3. Transit 初次 miss、reservation wait 中二次 cache hit：照 v30 直接回傳 `currentCache`；不新增地區查詢，不改變既有 reservation owner／release 行為。
+4. Transit 兩次 cache lookup 均未命中，且已取得 reservation：照 v30 沿用 `resolvePlaceTimeZone()` → `isGoogleRoutesTransitUnsupportedTimeZone()` 判斷，不增加第二次 lookup。
+5. timezone 判定為 `Asia/Tokyo`：照 v30 在 query-slot claim 與 Google Routes Provider dispatch 前回既有 HTTP 422 `service_region_restricted`；Provider attempt=0，不發出 Transit Routes API request。
+6. timezone 非封鎖區：照 v30 沿用既有 query-slot、Provider、fallback 流程，正常發出 Transit Routes API request；不得因本次封鎖修正增加任何 Places／Time Zone API 查詢。
+7. timezone 無法取得：照 v30 沿用既有 `timezone_unavailable`／錯誤分類，不得改稱 `service_region_restricted` 或 `no_route`。
+8. Google Maps 網頁 Transit 規劃／預覽、Drive／Walk、Places autocomplete、照片服務皆維持可用。
+
+**API 成本及呼叫順序**
+- Transit cache miss 的正常非日本路徑，v30 已在 Provider 前呼叫 Places Details 與 Google Time Zone API；沿用既有一次判斷，不增加 API 次數。
+- Transit cache hit（包含初次 hit 與 reservation wait 中二次 hit）不呼叫 Places／Time Zone API；直接回傳既有快取。非日本 cache hit 不增加外部 API 費用或延遲。
+- 本次封鎖不新增 cache 層、不新增地點分類資料庫、不新增 country matcher、不新增前端 caller guard、不新增跨請求或持久化地區快取。
+- 未經明確核准，不新增、移動、重構或變更程式碼；如有發現 v30 以外的差異，先以證據說明必要性與影響，再等待授權。
+
+**最小回歸矩陣／驗收**
+| Case | 條件 | 預期結果 | Google Routes Provider |
+|---|---|---|---:|
+| A | Transit 初次 cache hit；日本來源 | 回傳既有 cached estimate；無 region lookup | 0 |
+| B | Transit 初次 cache hit；非日本來源 | 回傳既有 cached estimate；無 region lookup | 0 |
+| C | Transit 初次 miss；reservation wait 中二次 cache hit | 回傳既有 `currentCache`；保留既有 cleanup／release | 0 |
+| D | Transit 兩次 cache miss；timezone `Asia/Tokyo` | 422 `service_region_restricted`；query-slot 前攔截 | 0 |
+| E | Transit 兩次 cache miss；timezone 非封鎖區 | 沿用現有查詢流程；不得新增 Places／Time Zone lookup | 原規則（最多 2） |
+| F | Transit 兩次 cache miss；timezone lookup failure | 沿用既有 `timezone_unavailable` | 0 |
+| G | Drive／Walk cache hit／miss | 完全維持現有結果及呼叫次數 | 原行為 |
+| H | 使用者直接開啟 Google Maps Transit 網頁規劃 | 維持可用，不進入 `travel-route` Edge | 0 |
+
+五種產品 caller（`travel-panel`、`time-adjustment`、`copy-cards-auto-route`、`card-save-auto-route`、`card-delete-auto-route`）仍共用同一 Edge。需確認五種入口在 cache miss 且日本 Transit 時均收到既有 `service_region_restricted`，不混成 no-route／provider failure；不新增 caller-specific guard。
+
+**唯讀比對結果與技術範圍**
+- 本機 `supabase/functions/travel-route/index.ts` 與正式 ACTIVE v30 的兩次 cache lookup 順序一致：初次 cache hit 直接 return；初次 miss 後 reservation wait loop 再查 `currentCache`，命中也直接 return。兩條命中路徑均未執行時區查詢，也未呼叫 Google Routes Provider，符合本次封鎖目標。**本段前述的 cache-hit 不執行 region guard 並非缺陷；不得以缺少 cache-hit guard 作為 source parity 待辦。**
+- 本機 cache miss 後已存在 `resolvePlaceTimeZone()`（origin Place ID → Places Details `location` → Google Time Zone API `timeZoneId`），但本機 `routeTime.ts` 未包含正式 v30 的 `isGoogleRoutesTransitUnsupportedTimeZone()`；本機 `index.ts` 在 timezone lookup 後直接進入 `tc_claim_route_query_slot`，沒有 `service_region_restricted` 分支。正式 ACTIVE v30 則有該 helper 及 query-slot／Provider 前 HTTP 422 guard。
+- 因此，正式 v30 的行為已符合目標；repository `develop` source 並未完整帶有該正式 guard。這是目前唯一確認的本機／正式差異。依使用者指示，不自行補寫或改動程式碼；除非確認確有必要並取得明確授權，後續不得新增、移動、重構或變更任何程式碼。
+- 不變更既有封鎖條件（正式 v30 helper 僅判斷 `Asia/Tokyo`），不處理人工估算 #4–6、其他 Edge、歷史 v29 或全站 cache 設計。
+- **待補齊缺口（source parity；未授權實作）：** `develop` 本機 `travel-route` 尚缺正式 EDGE v30 已驗證的 `isGoogleRoutesTransitUnsupportedTimeZone()` helper，以及在 `resolvePlaceTimeZone()` 成功後、`tc_claim_route_query_slot` 前回 HTTP 422 `service_region_restricted` 的 guard 分支。此缺口必須持續追蹤，不得因正式 v30 已正常運作而結案或遺漏；但本階段只做文件評估，不修改程式碼。
+
+**決策／授權狀態**
+- 使用者已明確澄清封鎖目標及可接受的 cache 語意；本節依該目標修正先前 cache-hit guard 提案。
+- 使用者另明確要求：快取讀取位置／順序及 API 攔截位置／方式，均參照正式 EDGE v30；除非有必要且獲得明確授權，不得額外新增、移動、重構或變更程式碼。
+- 本次僅允許唯讀比對及既有 M-02 文件／索引維護；未授權程式／測試修改、正式 DB／Edge／Secrets 操作、部署或 Git commit／push。
+
+**下一步與目前結論**
+- 唯讀比對已完成：兩層 cache-hit 路徑與正式 v30 一致；正式 v30 的 cache-miss 日本 Transit guard 亦已核實。develop 本機 source 缺少正式 v30 的 helper／422 guard，已列為明確待補齊的 source parity 缺口，不可結案或漏追。
+- 正式 ACTIVE v30 已達成本次封鎖目標；無需為 cache hit 增加地區查詢，也無需改動正式 Edge。repository develop 與 production v30 的差異仍待解決，不能以「正式環境已符合」取代 repository 缺口收斂。
+- **目前唯一下一步：** #5 依已核准的 clear marker 保留及非法值處置原則，繼續收斂尚未核准的 merge group／conflict policy、路段失效條件及 marker metadata 形狀；來源時間單獨變更且路段身分不變時保留人工分鐘數亦已核准。不得重複開啟 #4 已定案內容，也不得提前進入 #6。
+- **#5 — IN PROGRESS（首輪唯讀調查完成；部分契約已核准）：** 已確認現有 merge、copy、destination invalidation 均不處理新欄位；一般 Pending revision／Trip CAS 不足以單獨表示跨裝置明確清除意圖。使用者已核准 clear marker 長期保留至同一路段明確新設定取代，以及非法欄位保留原始 Pending 並停止該 Trip 同步、不寫入 Cloud；merge／衝突／路段失效與 marker 精確表示方式仍待定案，尚未實作或驗證人工欄位。
+- **#6 — BLOCKED BY #5：** 等 #5 持久化／失效規則收斂後，再定義一般交通方式保存及 time-adjustment 暫存、Apply、取消與 UI 返回行為；跨日檢查須在實際套用人工分鐘數時阻止跨日結果。
+- **嚴格順序：** #4 已定案，依序推進 #5；#5 未完成不得進入 #6。任何會實質推進後續項目設計／驗證的獨立探索，不得繞過此依賴順序。develop 的 cache-miss 日本 Transit guard source parity 差異另列追蹤，不與人工估算 #4–6 混在一起。
+- 人工估算 #4 已 DECIDED；#5 IN PROGRESS（clear marker 保留及非法值處置已部分核准，其餘契約待定）；#6 BLOCKED BY #5，與日本 Transit source parity 工作分開處理。
+- 本輪僅唯讀檢查、既有測試及文件紀錄；沒有修改程式／測試、DB、Edge、Secrets，沒有部署、commit 或 push。M-02 維持 IN PROGRESS。
+
+**2026-12-08 — #5 Pending／Cloud merge、失效與競態首輪驗證（READ-ONLY；方案仍 Proposed）**
+
+**範圍與現況**
+- 依已核准 #4 欄位契約調查 `manualTravelDurationMinutes?: number` 在本機卡片、Pending、三方 merge、Cloud JSONB、衝突選擇、路段失效、CAS／revision 與跨裝置同步的實際行為。
+- `src` 目前尚無 `manualTravelDurationMinutes` 實作；本輪不新增程式／測試，不操作正式或本機 DB，不修改 Edge／Secrets，不部署，不 commit／push。
+
+**已確認事實**
+- `src/services/itinerarySync.ts:129–187` 的 `CARD_FIELD_GROUPS` 只分組 `travelModeToNext`／`includeInTravelCalculation` 及 Google `travelToNext`；`mergeCardFields()` 只複製這些已列欄位。未列入群組的人工欄位不會參與三方 merge，也不會進入欄位衝突集合。
+- 使用當前 repository 原始 merge function 執行唯讀 one-off probe：local 新增人工值 45、base／cloud 無值，merge 結果遺失該值；base／cloud 為 45、local 清除，merge 結果仍保留 45；cloud 單方面新增 45、base／local 無值，merge 結果亦不保留該值。輸出分別為 `localAdd merged undefined`、`localClear merged 45`、`cloudAdd merged undefined`。這是欄位未加入 merge group 的直接證據。
+- `src/services/itinerarySync.ts:465–495,694–742`：最終相鄰交通節點驗證只檢查／刪除 `travelToNext`；`applyItineraryResolutionChoices()` 只依 `CARD_FIELD_GROUPS` 套用欄位選擇。人工欄位未納入有效性清理或衝突欄位選擇。
+- `src/utils/itineraryOrder.ts:40–94,124–152`：目的地改變／排除交通節點時，`withoutStaleTravelEstimate()` 只刪除 `travelToNext`；`createItineraryCopy()` 以 spread 複製原卡片，只刪除 `travelModeToNext`／`travelToNext`。唯讀 probe 已確認：複製卡片會帶走人工分鐘 45；下一有效目的地改變後，原來源卡片的人工分鐘 45 仍保留。
+- `src/components/ItineraryPage.tsx:2604–2620,2998–3024,3330–3405`：確認 Place、編輯地點文字、航班切換／保存、排除交通計算等入口目前只清除 Google estimate／mode，未有人工欄位清除邏輯。刪除卡片後會重建新相鄰 Route segment 並呼叫 Google estimate；人工值不能自動轉移到新路段。
+- `src/storage/itinerarySyncStorage.ts:61–110`：Pending 的 `baseDaysData`／`pendingDaysData` 保存完整卡片陣列，但 `isDaysData()` 只檢查外層 object-of-arrays，未逐卡驗證人工分鐘數；`writeItinerarySyncState()` 以 JSON 序列化整份 Pending。
+- `src/services/tripCloudService.ts:39–55,190–229`：Cloud content serialization／deserialization 以通用 spread 保留 `daysData` 內欄位；`isTripContent()` 只檢查日資料陣列形狀。現有 RPC `tc_save_itinerary_days`（migration `20261120120000_adr001_stage1_trip_itinerary_edit_enforcement.sql:237–320`）以 JSONB 整份更新 `content.daysData`，所以人工欄位本身不需要新增資料表或欄位；但若需跨裝置保存刪除 tombstone，仍須選擇其 JSONB 表示方式。
+- `src/services/itinerarySync.ts:503–612` 與 `src/hooks/useTripWorkspace.ts:1612–1622,1692–1737,1787–1920`：既有三方 merge 以 base/local/cloud snapshots 判斷變更；Pending 使用 UUID revision，autosync／save 有 stale revision 檢查，Cloud save 使用 Trip-level numeric CAS version，成功後再核對 Pending revision。這些機制保護已表達於 snapshot 的變更，但沒有獨立記錄「base 原本沒有人工值、後來新增又清除」的欄位刪除意圖。
+- **跨裝置防復活風險（INFERENCE，尚未真實雙裝置重現）：** 若裝置 A 在 Cloud baseline 尚無人工值時先新增再清除，Pending 的 base 與 desired 最後都沒有該欄位；裝置 B 的舊 Pending 仍可能把該值寫入 Cloud。A 後續 merge 時，沒有 clear marker 可辨識這是使用者明確清除而非本機未修改；反向順序下，B 的舊 Pending 也可能在 Cloud 已清除後重新提出舊值。Trip-level CAS 只阻止舊版本直接覆寫，不會單獨表達欄位刪除語意。這是需以專項 regression 驗證的風險，不宣稱已在真實 Cloud race 重現。
+- **Workspace recovery／CAS readback 競態（DEFENSIVE RISK；未證實可達復現）：** workspace recovery 在 Cloud await 前擷取 `storedRecords`，之後才進行 Pending reconcile；CAS conflict readback 亦有以先前 `reconciledState` 進行後續 reconcile 的路徑。現有 Pending revision guard 與 write coordinator 測試通過，但尚無人工欄位 clear-vs-stale-cache／跨 Tab 的動態案例；不得把候選防禦缺口寫成已確認資料復活。
+
+**既有驗證（本輪實際執行；均 PASS）**
+- `npm run verify:v31012-itinerary-sync`。
+- `scripts/verify-itinerary-order.mjs`、`scripts/verify-itinerary-travel.mjs`。
+- `scripts/test-p0-pending-autosync-idempotency.mjs`。
+- `scripts/test-itinerary-pending-revision-guards.mjs`、`scripts/test-itinerary-trip-write-coordinator.mjs`、`scripts/test-trip-workspace-recovery-lifecycle.mjs`。
+- 以上是現有一般同步／排序／revision／coordinator regression；它們沒有人工欄位測試，不能視為 #5 驗收 PASS。執行主機為 `TPEPC-TM7503-01`，Node `22.23.2`、npm `10.9.8`。
+
+**#5 Proposed 契約（尚未核准，不構成實作授權）**
+1. 將人工分鐘欄位納入 `travelMode` merge group（與 `travelModeToNext`／`includeInTravelCalculation` 同組），但仍與 Google `travelToNext` 分離。理由：人工分鐘只適用於既定 Transit 封鎖範圍；模式或交通計算資格變更時，人工值不能獨立保留成不相容路段資料。
+2. 同欄位兩端修改不同值時進入既有 field conflict，交由使用者選 local／cloud；不得靜默覆蓋。使用者選定後仍須跑最終路段有效性檢查。
+3. 人工值只屬來源卡片到「同一行程日下一個有效交通節點」的路段。來源 Place／目的 Place 或 next-node 身分改變、模式離開 Transit、來源被排除交通計算、轉為航班、跨日移動，或排序／插入／刪除導致下一有效節點改變時，清除人工值；只在實際形成新路段時清除，不把舊值轉移到新路段。**單獨修改來源卡片的抵達／出發時間，若 Place、交通模式及下一有效交通節點均未改變，保留人工分鐘數，不觸發失效。** 複製卡片一律不複製人工值。
+4. 最終 rebase 後，人工值須獨立驗證：欄位存在時必須是正整數且 `Number.isSafeInteger()`；來源與目的地須為有效、不同的確認地點，來源仍納入交通計算、模式仍符合 Transit，且路段仍在同一行程日。無效欄位不得因 Google estimate 缺席而略過檢查。
+5. 為防止跨裝置舊 Pending 復活，需在 #4 欄位之外保存可跨裝置讀寫的 clear tombstone／等效刪除意圖（例如卡片路段層級的同步 metadata）；`manualTravelDurationMinutes` 本身仍以欄位缺席／`undefined` 表示清除，不使用 `null`。tombstone 必須保留到 Cloud 已確認清除，且舊裝置讀回時能辨識該清除；若 Cloud 與本機同時有不同意圖，走既有 conflict 流程。具體 metadata 形狀及清除時機待定。
+6. legacy 卡片沒有此欄位時視為合法；欄位存在但不符合 #4 數值契約時，實作階段需定義安全處置，不得因單一卡片欄位異常而靜默丟棄整份 Pending。
+
+**尚待確認**
+- **已核准（使用者 2026-12-08 確認）：** 來源卡片只修改抵達／出發時間，且 Place、交通模式及下一有效交通節點均未改變時，保留人工分鐘數；不因時間單獨變更而清除。
+- clear tombstone 的確切 JSONB metadata 形狀、衝突顯示及 readback 清除時機，仍待 #5 契約定案；本輪只提出必要能力，不指定欄位名稱或擅自修改 #4。
+
+**本輪結論**
+- #5 的 merge、copy、路段失效及逐卡驗證缺口均有現行程式直接證據；現有一般 regression 通過，但不覆蓋人工欄位。
+- 跨裝置 clear tombstone 是基於三方 merge 資訊不足提出的必要候選方案，尚未真實雙裝置重現，亦未獲核准。
+- #5 維持 IN PROGRESS；#6 繼續 BLOCKED BY #5。未修改程式／測試、未操作 DB／Edge／Secrets、未部署、未 commit／push。
+
+**2026-12-08 — #5 clear tombstone 與非法 legacy 值處置收斂（READ-ONLY；兩項已核准，其餘仍 PROPOSED）**
+
+**新增確認事實**
+- `src/services/tripCloudService.ts:39–55,131–150,190–229`：Cloud Trip `content` 以 spread 保留未知的內容／卡片欄位；`isTripContent()` 只驗證 `content.days` 對應的 day arrays，允許 `daysData` 內存在非日期 metadata key。Cloud RPC 更新的是 `content.daysData` JSONB 整體內容。`src/utils/itineraryTravel.ts:259–299` 與 `src/utils/itineraryCoverPhoto.ts:42–63` 在改寫卡片時使用 spread 並保留其他卡片欄位，未見會剝除新增同步 metadata 的白名單投影。故 route sync metadata 可由既有 JSONB 持久化，不必新增資料表或 migration；但 Pending 的 `baseDaysData`／`pendingDaysData` 型別與 `isDaysData()` 只接受 day arrays，metadata 若要參與 Pending 三方 merge，應隨卡片 snapshot 一起保存，而不是只放在 `daysData` 額外 key。
+- 現有 Pending revision 是單一裝置本機 UUID，Trip CAS version 是 Cloud Trip 層級版本；目前沒有裝置註冊／逐裝置 ACK／已讀水位。因而「任一裝置讀回 Cloud 已清除」不能證明其他離線裝置的舊 Pending 已消失，也不能作為 tombstone 的安全回收條件。
+- `mergeCardFields()` 的三方語意可直接解釋防復活風險：base 與 local 都沒有欄位時，local 被判定為未修改；若 Cloud 新增了明確清除狀態以外的普通欄位值，會由 Cloud 採用；反之，當 Cloud 有明確 clear marker 而舊 local Pending 仍有值，兩端相對 base 都有變更，必須形成可辨識的衝突，而不能只看 `manualTravelDurationMinutes` 欄位缺席。
+
+**最小候選設計（第 3 項 marker 保留政策及第 4 項非法值處置已核准；其餘仍 Proposed）**
+1. 將 clear intent 作為來源卡片的同步 metadata，與該卡片的人工路段值一起進入 base／local／cloud snapshot；不另建 DB table／migration。metadata 必須綁定完整路段身分：行程日 `dayKey`、來源卡片 ID、下一個有效目的卡片 ID。僅用來源卡片 ID 不足，因同一來源卡片的下一有效目的地可能改變。
+2. 同一路段的人工值與 clear intent 視為同一個邏輯欄位狀態：未設定、明確設定分鐘數、明確清除。local／cloud 對同一路段同時做出不同變更時進入既有 field conflict；衝突欄位顯示人工交通時間，選 Cloud 必須保留 clear intent，選 Local 則代表使用者明確重新設定／恢復該路段值。最終路段有效性檢查仍優先於衝突選擇結果。
+3. **Marker 回收（已核准，2026-12-08）：** 現有架構沒有逐裝置 ACK，不能在一次 Cloud save 或單一裝置 readback 後刪除 tombstone。同一路段的 clear marker 持續保留；只有該路段後續有明確的新人工設定時，才以較新的設定狀態取代該路段 clear。路段身分改變時，舊 marker 不套用到新路段；舊路段 marker 不做自動 GC。此方案可能累積少量歷史路段 metadata，使用者已核准接受；若未來要求有限期自動回收，必須另定逐裝置 ACK／watermark 機制，不能假設目前已有。
+4. **非法值處置（已核准，2026-12-08）：** 人工欄位驗證分三類：欄位缺席是合法 legacy；欄位存在且為正整數／`Number.isSafeInteger()` 才合法；欄位存在但值為 `null`、0、負數、小數、字串或不安全整數均非法，不得 coercion。最小安全處置是保留原始 Pending JSON、不自動覆寫、不將錯誤值寫入 Cloud，回報明確可恢復的欄位驗證錯誤，並暫停該 Trip 的同步直到資料修正；不得因單一非法欄位而靜默刪除整份 Pending。其他 Trip 的同步不受影響。若要允許同一 Pending 內其他卡片繼續同步，則需額外設計 per-card quarantine／修復 UI，這不是現有 recoveryError 可直接提供的能力，先不擴張。
+5. 驗收至少需要合成三方案例：Cloud clear marker 對舊 local value 必須產生 conflict；使用者選 Cloud 後舊值不得復活；選 Local 後視為明確新設定；marker 不因單一裝置 readback 消失；同一路段後續新設定可取代 marker；day／source／destination 任一身分改變時舊 marker 不得套用新路段。另需驗證非法欄位不會觸發整份 Pending 靜默遺失或 Cloud 寫入。
+
+**目前判斷與未定案事項**
+- `content.daysData` 的 JSONB 與既有整體 CAS 足以保存卡片級 metadata；無須先引入新表或 migration。這是現有資料通道能力的確認，不等於 metadata 欄位形狀已核准。
+- 以「來源卡片 ID＋目的卡片 ID＋dayKey」作為路段識別及 clear marker 的精確 metadata 形狀，仍是本輪提出的候選政策，尚未獲使用者核准。**marker 長期保留至同一路段明確新人工設定才取代，以及非法欄位保留原始 Pending、停止該 Trip 同步且不寫入 Cloud，已由使用者於 2026-12-08 明確核准。**
+- 若要求有限期限自動刪除 marker，現有系統缺少可證明所有離線裝置均已讀取的 ACK／watermark；在未增加該能力前，無法保證清除後不被舊 Pending 復活。
+- 2026-12-08 使用者核准上述兩項政策後，本輪僅更新既有 M-02 契約紀錄及決策索引；未修改程式／測試、未操作 DB／Edge／Secrets、未部署、未 commit／push。#5 仍 IN PROGRESS；#6 仍 BLOCKED BY #5。
+
+**使用者核准紀錄（2026-12-08）**
+- **A｜跨裝置清除防復活：** 同一路段的 clear marker 不因單次 Cloud save 或單一裝置讀回就刪除；持續保留，直到該路段後續有明確的新人工設定才由新設定取代。目的在防止其他裝置仍持有的舊 Pending 將已刪除分鐘數重新同步。現有架構沒有逐裝置 ACK／watermark，因此不承諾自動回收舊路段 marker；精確 metadata 形狀與路段識別仍待定案。
+- **B｜非法人工分鐘值處置：** 欄位存在但不是正整數／`Number.isSafeInteger()` 時，保留原始 Pending 與行程資料、不自動轉型或覆寫、不寫入 Cloud；明確回報可修正的資料錯誤，暫停該 Trip 的同步直到修正。不得因單一欄位錯誤而丟棄整份行程；其他 Trip 的同步不受影響。
+- 本次核准只涵蓋 A、B；未核准 merge group／conflict policy、完整路段失效規則及 marker 精確 metadata schema。故 #5 持續 IN PROGRESS，未授權程式／測試實作；#6 仍 BLOCKED BY #5。
+
+**2026-12-09 — #5 merge 群組與路段識別再檢查（READ-ONLY；歷史提案，部分已由後續決策取代）**
+
+**新增程式證據**
+- `src/services/itinerarySync.ts:129–183`：`mergeCardFields()` 以 `CARD_FIELD_GROUPS` 作為整組欄位的三方比較單位；同一 group 任一欄位在 local／cloud 各自變更且結果不同，就產生整組 conflict，並先以 local 欄位值組成暫存結果。故將人工分鐘數直接併入既有 `travelMode` group，會讓「一端改交通模式、另一端改人工分鐘數」產生整組衝突，衝突選擇還可能一併覆蓋交通模式／納入交通計算設定。
+- `src/components/ItineraryPage.tsx:183–225,308–366`：欄位衝突 UI 以 group key 對應顯示名稱與本機／雲端選擇；新增獨立人工欄位 group 時，須同步新增專屬顯示名稱，才能讓使用者只選人工交通時間的版本。
+- `src/utils/itineraryOrder.ts:47–94`：現有路段失效只比較來源卡片 ID 對應的下一有效目的卡片 ID，並處理來源被排除；不比較來源／目的地的 `place.placeId`。因此同一張卡片 ID 不變、但地圖確認地點被換掉時，現有 helper 不會清除舊路段資料。另 `reorderItineraryItems()`／`invalidateChangedTravelDestinations()` 目前沒有 `dayKey` 參數；若 marker 識別包含行程日，需由已知呼叫端傳入 dayKey，或在具備完整 daysData 的保存／rebase 層統一驗證，不能在不知道日期的 helper 內猜測。
+- `src/components/ItineraryPage.tsx:2998–3025`：航班轉換目前只刪除 `travelToNext` 與 `travelModeToNext`；人工欄位若存在，也必須隨航班轉換失效。一般編輯及排序／刪除流程都會呼叫 `invalidateChangedTravelDestinations()`，可作為集中處理路段身分變更的入口；最終 rebase／衝突選擇後仍須再驗證一次。
+- `src/utils/itineraryTravel.ts:36–70,138–203`：交通節點資格由 `isIncludedInTravelCalculation()` 決定；`getPreferredTravelMode()` 依來源卡片偏好／Google estimate 推斷，預設 Drive；Google estimate 驗證另外檢查確認 Place ID、兩端不同、航班排除及 Transit 出發時間基準。人工值不會有 Google estimate 的 expiry／departureTimeBasis，必須獨立驗證，且只有 Transit 才適用。
+
+**歷史提案及後續核准／修正狀態（原提案保留供追溯）**
+1. **SUPERSEDED（2026-12-09 使用者後續修正）：** 本段當時提出將 `manualTravelDurationMinutes` 設為獨立人工交通時間 group，並搭配專屬 field conflict。使用者後續明確修正為沿用既有 `travelMode` merge group／衝突流程，不新增專屬衝突群組、UI 或另一套衝突判斷；此處保留原提案與當時理由作歷史，不再作現行設計依據。現行決策見本文件後段「2026-12-09 使用者修正：編輯鎖與同步衝突設計簡化」。
+2. 交通模式、來源納入資格、航班狀態、行程日或路段端點變更時，最終路段驗證優先：人工分鐘數失效，並為舊路段識別留下 clear marker；衝突 Apply 後必須再跑同一驗證。為防止離線裝置持有的舊值在路段條件日後恢復時重新變有效，**即使目前裝置看不到人工分鐘數，也要在這類自動失效轉換時建立舊路段 clear marker**。例如先把交通方式從大眾運輸改成開車、之後又改回大眾運輸；沒有 marker 時，另一台尚未同步的舊裝置可能把先前分鐘數重新帶回。此規則及可能增加長期 route metadata 的成本，已由使用者於 2026-12-09 明確核准；精確 metadata 形狀與完整路段失效規則仍待定案。
+3. **CORRECTED：** 原先只用 `dayKey＋sourceCardId＋destinationCardId` 作為路段識別並不足夠。同一來源／目的卡片 ID 可能在編輯時換掉已確認的地圖地點；若 marker 不含端點 Place ID，舊路段的清除紀錄可能錯誤套用到新地點。候選路段識別修正為 `dayKey＋sourceCardId＋destinationCardId＋originPlaceId＋destinationPlaceId`。時間不納入路段識別；使用者已核准來源卡片單獨改時間、路段身分不變時保留人工分鐘數。交通模式／納入資格／航班狀態是人工值的適用條件，不作為 marker 路段身分；離開 Transit 時清除人工值並保留原路段 marker，日後切回 Transit 也不恢復舊分鐘數，只有重新明確輸入才取代 marker。
+4. 路段身分變更時，舊 marker 留在舊路段識別上，不轉移到新路段；同一張卡片複製成新 ID 時，不複製人工分鐘數或舊 marker。插入／刪除／排序導致下一有效目的卡片改變時，清除來源人工分鐘數並保留舊路段 marker。Place ID 改變即使卡片 ID 不變，也視為新路段。**來源卡片抵達／出發時間單獨修改且路段身分不變時保留人工分鐘數，這點已獲使用者核准；目的卡片時間單獨修改是否同樣保留，仍是 Proposed，建議不使路段失效。**
+5. 地區適用範圍沿用已核准 #4：人工時間只用於既定封鎖範圍的 Transit，不擴大到 Drive／Walk 或非封鎖區。#5 的持久化／merge 驗證只核對已存人工值所屬的 Transit 路段及端點身分，不新增 Places／Time Zone 查詢或另一套地區判定；是否及如何在 UI 只於 `service_region_restricted` 情境提供人工輸入，屬 #6 使用流程範圍。
+
+**2026-12-09 — 正式部署交通工具入口核對（CORRECTED：取代僅依 develop V3.11.23 得出的舊結論）**
+- 前一輪本機 checkout／dist 為 `f0b0417`／V3.11.23（dist build 2026-12-05），不能代表正式部署。正式 GitHub Pages 即時 metadata 為 V3.11.25（2026-12-07），實際載入 `ItineraryPage-DgbBFo1t.js`；live DOM／React handler 顯示車輛圖示是獨立 `選擇交通工具` 按鈕，`title=更換交通工具`，handler 導向 `openTravelPanelFromCard()`；Google Maps 是相鄰的另一個按鈕，才呼叫 `handleRouteBrowse()`。
+- V3.11.25 source commit `8e6e8a33d5233b052a39450ec05e2a8342438a30` 的 `ItineraryPage.tsx` 約 4475–4490 行確認交通入口依編輯權限開放，不要求先進入管理模式；`openTravelPanelFromCard()` 會沿用同一 Trip 已持有 managed Lease，否則先 claim，成功才開面板。Pages artifact `d06519b045fbbae3ffa634bf328f2eec86bcf24a`、workflow #134／run `47826770826` 均成功。結論：使用者描述與正式部署一致；差異源於本機 repository／dist 落後，不是使用者記錯，也無證據顯示正式 PWA cache 是原因。
+
+**2026-12-09 使用者修正：編輯鎖與同步衝突設計簡化（DECIDED SCOPE；未授權程式實作）**
+
+- **使用者核准：** 將每日卡片上的「修改交通方式」入口之交通工具選擇／變更及估算保存，納入既有 Trip Lease 協調；不建立交通工具專用鎖或第三套編輯鎖。
+- **入口差異追查（2026-12-09；原判讀已 CORRECTED）：** 前一輪只讀本機 `develop` 快照 `f0b0417`（本機 `dist` metadata 為 V3.11.23、建置時間 2026-12-05），該舊版把車輛圖示放在 Google Maps 按鈕內，另以受 `isManageMode` 限制的「修改交通方式」按鈕開啟面板；此證據不能代表正式部署，也把兩個不同版本的 UI 結構混為一談。已直接檢查正式 GitHub Pages：公開 metadata 為 V3.11.25（2026-12-07），載入 chunk `ItineraryPage-DgbBFo1t.js`；即時 DOM 顯示橘圈中的車輛圖示是獨立按鈕，`aria-label="選擇交通工具"`、`title="更換交通工具"`，React `onClick` 導向 `openTravelPanelFromCard()`；相鄰 Google Maps 按鈕是另一個獨立按鈕，事件才是 `handleRouteBrowse()`。正式 V3.11.25 source commit `8e6e8a33d5233b052a39450ec05e2a8342438a30` 的 `ItineraryPage.tsx`（約 4475–4490 行）亦確認：交通按鈕依 `canManageItinerary`、`isOrderMode`、`isClaimingManagedLease` 控制，不要求先進入管理模式；`openTravelPanelFromCard()` 在已有有效 managed Trip Lease 時直接開啟，否則先呼叫 `claimManagedTripLease()`，成功後才開啟面板。GitHub Pages 發布紀錄確認 artifact commit `d06519b045fbbae3ffa634bf328f2eec86bcf24a`、workflow #134（run `47826770826`）三個 job 均 SUCCESS。故使用者描述與正式部署行為一致；真正差異是本機 checkout／dist 落後於正式 V3.11.25，而非使用者記錯入口，也沒有證據需要歸因為正式部署的 PWA 快取問題。
+- **入口鎖路徑已確認（正式 V3.11.25 source）：** 每日卡片交通圖示先走 `openTravelPanelFromCard()`；若本裝置已有同一 Trip 的有效 managed Lease，直接開啟；否則先 claim 既有 managed Trip Lease，claim 成功才開啟面板。保存仍沿用同一 Trip Lease 協調，不新增交通工具專用鎖。此為正式 V3.11.25 source 證據；本機 `develop` 舊快照尚未包含相同入口實作。
+- **衝突設計 CORRECTED／SUPERSEDED：** 前一輪提出的「人工交通時間獨立 merge group＋專屬 conflict UI」不再採用。人工分鐘欄位沿用現有 `travelMode` merge group 及既有欄位衝突流程；不新增獨立衝突群組、衝突 UI 或另一套衝突判斷。Trip Lease 降低同一 Trip 的線上編輯競態；既有 CAS／revision／一般衝突處理仍保留，不視為全部衝突機制取消。
+- **仍需保留的資料保護界線：** Trip Lease 不會自行表示欄位明確清除，也不能讓已存在的舊 Pending 自動失效。因此 2026-12-08 已核准的 clear marker 長期保留政策及非法值處置仍有效；不可因擴大編輯鎖而刪除這兩項保護。
+- **仍為 Proposed 的路段規則：** 候選路段識別為 `dayKey＋sourceCardId＋destinationCardId＋originPlaceId＋destinationPlaceId`；交通模式／納入資格／航班狀態屬適用條件，不納入路段身分。Place／相鄰目的節點／行程日改變時，舊 marker 留在舊路段，不轉移到新路段；複製卡片不複製人工值或 marker。來源卡片時間單獨修改且路段身分不變時保留人工分鐘數，已核准；目的卡片時間單獨修改建議同樣保留，因時間不屬路段身分，但仍待確認。
+- **最小 metadata 候選（尚未核准）：** 將 marker 放在來源 `ItineraryItem` 的卡片級同步欄位，例如 `manualTravelClearMarkers?: Array<{ dayKey: string; destinationCardId: string; originPlaceId: string; destinationPlaceId: string }>`；來源卡片 ID 由所屬卡片隱含，不重複保存。這樣 marker 隨來源卡片進入現有 Pending／Cloud JSONB snapshot，不需新增 Trip-level metadata key、DB table 或 migration；多筆歷史 marker 可保留，只有同一路段明確重新輸入人工分鐘數時移除該路段 marker。卡片刪除時 marker 隨卡片移除；現有 merge 對「Cloud 刪除、Local 修改」會產生 `delete-edit` conflict，未修改的 stale card 則由 Cloud deletion 勝出，可沿用既有處理，不另建 tombstone store。複製卡片須排除整個 marker 欄位。這是最小候選表示，不是已核准 schema。
+- **使用者核准（2026-12-09）：** 自動失效時，即使目前裝置沒有人工分鐘數，也要建立舊路段 clear marker。此規則用來防止另一裝置仍持有的舊 Pending，在 Transit → 非 Transit → Transit 後重新帶回已失效的人工分鐘數；使用者已接受可能增加長期 route metadata 的成本。
+- 地區適用範圍沿用 #4：人工時間只用於既定封鎖範圍的 Transit；不新增 Places／Time Zone 查詢或另一套地區判定。是否及如何在 UI 只於 `service_region_restricted` 情境提供人工輸入，屬 #6。
+
+**目前結論**
+- 每日卡片上的車輛圖示是獨立的「選擇交通工具」按鈕，正式 V3.11.25 依編輯權限直接開放，不要求先進入管理模式；點擊先沿用或 claim 同一 Trip 的 managed Lease，再開啟交通方式面板。相鄰 Google Maps 按鈕是另一個獨立操作。前一輪本機 V3.11.23 source／dist 判讀已更正；正式 V3.11.25 Pages metadata、live DOM／React handler 與該版 GitHub source 已相互吻合。
+- 不新增人工交通時間專屬衝突群組或 UI；欄位沿用現有 `travelMode` group 與既有衝突流程。
+- #5 仍需完成路段識別／失效與 clear marker 的最小契約；未修改程式／測試、未操作 DB／Edge／Secrets、未部署、未 commit／push。#6 仍 BLOCKED BY #5。
+
+**2026-12-09 #5 唯讀審查補充（develop `36d4509`；未修改程式／測試）**
+
+**已核對的現行程式行為**
+- `src/services/itinerarySync.ts:141–198`：現有 `travelMode` merge group 僅包含 `travelModeToNext`、`includeInTravelCalculation`；群組內採整組三方比較，雙方不同變更會產生同一 `travelMode` conflict，暫存結果採 local，套用逐欄選擇時再整組取回 local／cloud。依使用者 2026-12-09 修正，人工分鐘欄位須沿用這個既有 group／conflict 流程，不新增 group key 或 UI。**此選擇的既有行為後果**是：一端只改交通模式、另一端只改人工分鐘數時，仍會成為同一組衝突；這是沿用既有 group 的直接結果，不另提出新衝突機制。
+- `src/services/itinerarySync.ts:363–400`：跨日移動與另一端欄位修改同時發生時，merge 先合併欄位，最後只刪除 `travelToNext`；沒有人工欄位或 marker 的最終路段驗證。故人工欄位不能只加入 `CARD_FIELD_GROUPS`，還必須在最終合併後按最終 day／相鄰節點／Place ID 驗證，否則跨日舊值可能保留。
+- `src/services/itinerarySync.ts:736–759`：逐欄衝突選擇會按 group 複製欄位；目前只在 Place／location／travelMode 改變時刪除 Google `travelToNext`。人工值及 clear marker 必須在衝突選擇套用後再跑同一套最終路段驗證，不能只依衝突選擇前的結果。
+- `src/utils/itineraryOrder.ts:47–101,131–159`：現行排序／插入失效只清除 Google `travelToNext`；`withoutStaleTravelEstimate()` 在沒有 Google estimate 時直接回傳原卡片，因此不會替「本機已無人工值」的自動失效建立 marker。`createItineraryCopy()` 使用 spread 複製來源卡片，目前只排除 `travelModeToNext`／`travelToNext`；人工分鐘數及 marker 若新增，必須明確排除，否則複製卡片會帶入來源路段的人工資料。
+- `src/components/ItineraryPage.tsx:3057–3060`：卡片轉為航班時只刪除 Google estimate 與交通模式偏好；人工分鐘數及 clear marker 尚無清理。刪除卡片／重排／插入／編輯保存等入口也需在同一最終路段規則下處理，不能只補一個 helper 呼叫。
+- `src/utils/itineraryOrder.ts:59–69` 的相鄰路段比較目前只用卡片 ID；不檢查來源／目的 Place ID，也沒有 dayKey 參數。若沿用 M-02 候選的完整路段身分 `dayKey＋sourceCardId＋destinationCardId＋originPlaceId＋destinationPlaceId`，必須在具有 dayKey 與完整最終 daysData 的層級驗證，不能在目前只收到單日 items 的 helper 中猜日期。
+- `scripts/verify-itinerary-order.mjs` 已覆蓋排序／插入／複製的既有 Google estimate 行為；`scripts/verify-v31012-itinerary-sync.mjs` 已覆蓋既有三方 merge、Place／eligibility／mode 變更及衝突。`scripts/test-itinerary-pending-revision-guards.mjs` 只證明同一裝置較舊 Pending revision／queued payload 會被拒絕；`scripts/test-itinerary-trip-write-coordinator.mjs` 只證明同一執行環境的 per-Trip write 排隊。這些測試都沒有 `manualTravelDurationMinutes` 或 clear marker 案例，不能視為 #5 驗收。
+
+**審查判斷／仍未收斂的契約**
+1. **路段身分：** `dayKey＋sourceCardId＋destinationCardId＋originPlaceId＋destinationPlaceId` 仍是合理候選，尚未獲核准。它能區分同一卡片 ID 更換已確認地點的情況；來源／目的 Place ID 缺失或未確認時，不應將舊人工分鐘數視為可套用，但舊 marker 的保留／清理語意仍須明確。
+   - **本輪建議（PROPOSED，待使用者核准）：** 將上述五項固定為路段識別欄位；Place ID 以已確認的實際值記錄，未確認／缺失時明確記為 `null`，不得用地址文字或卡片 ID 代替 Place ID。只要任一端 Place ID 為 `null`，該路段不得套用人工分鐘數；日後 Place ID 確認後視為新路段，舊 `null` 路段 marker 留在原識別上，不轉移。這可避免同一卡片 ID 更換地點後誤套用舊人工時間，也避免未確認地點被當成同一路段。
+2. **自動失效條件：** 已核准自動失效時即使本機沒有人工分鐘數也建立舊路段 marker。至少必須涵蓋：來源／目的 Place ID 改變、下一個有效目的卡片改變（含插入／刪除／排序／納入資格改變）、Transit 轉為非 Transit、航班連線、跨日搬移。時間單獨變更且路段身分不變時，來源卡片時間保留人工分鐘數已核准；目的卡片時間單獨變更是否同樣保留仍是 Proposed，不能寫成已定案。
+3. **模式／資格的語意：** mode／eligibility／flight 是人工值的適用條件，不是路段身分。離開適用 Transit 條件時清除人工值並對舊路段留下 marker；即使日後切回 Transit，也不能恢復舊值，只有明確重新輸入才取代同一路段 marker。此原則已核准；精確執行條件仍須與最終相鄰路段檢查整合。
+4. **marker 位置與生命週期：** 來源卡片級 array 是候選，不是核准 schema。需確認來源卡片被刪除時 marker 隨卡片消失是否足夠；現有 `delete-edit` conflict 可要求選擇完整卡片版本，但選擇保留本機修改版本可能恢復整張舊卡片及其舊人工值，應列入合成驗收，確認這是明確使用者選擇而非靜默復活。不得另建 marker store 或 DB migration，除非另有明確核准。
+5. **非法值：** 已核准欄位存在但非正整數／`Number.isSafeInteger()` 時保留原始 Pending、不寫 Cloud、停止該 Trip 同步；但目前一般卡片／Cloud content 驗證不等於逐卡欄位驗證。後續需明確唯一驗證入口與錯誤傳遞，確保不會先把非法值投影／清除後才檢查，也不會只因讀取 legacy card 缺少新欄位就判非法。
+6. **跨裝置防復活：** Trip Lease 與同裝置 coordinator 降低同時編輯／寫入競態，但不取代已核准的長期 clear marker；Pending revision 只能防同裝置舊 queued payload，不能證明其他離線裝置已讀取 marker。需要以合成三方 merge／readback 測試驗證，不可將既有 revision／coordinator PASS 當作跨裝置防復活證據。
+
+**本輪結論**
+- 使用者已核准的設計邊界可保留：沿用 `travelMode` group／conflict 流程；自動失效即使本機沒有人工值仍建立 marker；來源卡片時間單獨修改且路段身分不變時保留人工分鐘數；marker 長期保留至同一路段明確新設定取代；非法值保留 Pending 並停止該 Trip 同步。
+- 尚未定案：完整路段識別 schema、目的卡片時間單獨修改規則、marker 儲存位置／欄位形狀、刪除來源卡片及 delete-edit resolution 後的 marker 語意、最終驗證入口與非法值檢查入口。
+- 尚未實作或驗證人工欄位；本輪唯讀審查，未修改程式／測試、DB／Edge／Secrets，未部署、未 commit／push。#5 維持 IN PROGRESS；#6 維持 BLOCKED BY #5。
+
+**2026-12-09 — 使用者更正「鎖定」語意（CORRECTED）**
+- 本工作討論的「鎖定」是**資料跟隨／路段資料有效性**，不是編輯鎖（Trip Lease／Edit Lock），也不是限制誰能修改卡片。
+- 原 Google 路段資料以來源卡片的 `travelToNext`／`travelModeToNext` 表達來源卡片至下一個有效交通節點的關係；排序、插入、刪除、納入資格及端點變更時，既有相鄰節點比對與失效流程負責清除舊路段估算，刪除卡片後再對新形成路段重新估算。這是本次人工分鐘數生命週期應優先比照的既有資料跟隨模型。
+- 人工分鐘數應沿用相同的來源卡片與相鄰目的節點關係，當路段身分／適用條件改變時清除舊值並保留已核准的跨裝置 clear marker；它是人工資料，不應呼叫 Google API 自動重算，也不應被當成 `travelToNext` 的 Google estimate。單純時間變更是否保留，依已核准的來源卡片時間規則及尚待確認的目的卡片時間規則處理。
+- 此更正只釐清資料跟隨的設計方向，不新增編輯鎖、Lease、獨立衝突機制或 UI，也不代表 #5 其餘路段識別／marker schema 已定案或授權程式實作。
+
+**2026-12-09 — #5 目的卡片時間規則核准及既有資料跟隨機制唯讀審查**
+- **使用者核准：** 目的卡片單純修改時間，若來源／目的 Place ID、卡片 ID、dayKey 與最終相鄰交通節點關係均未改變，保留 `manualTravelDurationMinutes`。此與先前已核准的來源卡片單純修改時間保留規則一致；時間欄位不構成路段身分。
+- `src/utils/itineraryOrder.ts:47–101`：`invalidateChangedTravelDestinations()` 以來源卡片 ID 建立前後有效交通節點的下一目的卡片 ID 對照；當目的卡片 ID 改變或來源卡片不再納入交通計算時，呼叫 `withoutStaleTravelEstimate()`。但該 helper 在 `!item.travelToNext` 時直接返回，故目前只清除 Google estimate 存在的卡片；新增人工欄位後若無 Google estimate，人工分鐘數不會被清除，也不會建立 marker。這是人工資料不能只照搬既有 helper 實作的直接證據。
+- 同一 helper 目前以卡片 ID 判斷相鄰關係，沒有比對來源／目的 Place ID。卡片 ID 不變但已確認地點改變時，單靠這個 helper 不能識別路段已換端點；人工路段驗證需在可取得最終兩端 Place ID 的層級補足，不應把地址文字代替 Place ID。
+- `src/services/itinerarySync.ts:141–198`：既有 `travelMode` merge group 包含 `travelModeToNext`、`includeInTravelCalculation`，採三方整組比較及既有 conflict 流程；人工分鐘欄位沿用該 group 是已核准方向。`src/services/itinerarySync.ts:363–400,465–510,736–759` 顯示跨日 move、最終 merge segment validation 及 fields conflict resolution 目前只清除／驗證 Google `travelToNext`，未處理人工欄位或 marker；這些是 #5 必須覆蓋的既有入口，不代表應新增獨立 conflict group。
+- `src/services/tripCloudService.ts:39–55` 顯示 Cloud serialization 會將 Trip content 清理後展開寫入 JSONB，未逐一白名單列舉 `ItineraryItem` 欄位；人工分鐘欄位及若放在 Trip content 內的同步 metadata 在結構上可隨 content 保存。但通用序列化不會自動提供 marker merge、路段有效性或逐欄合法值驗證。
+- **本輪結論：** 沿用既有相鄰節點判斷作為失效觸發基礎是可行且最小的方向；需擴充為不依賴 Google estimate 是否存在、並比較最終兩端 Place ID 的路段有效性處理。來源／目的卡片單純時間修改均保留人工分鐘數。尚未決定 marker 儲存位置／形狀、來源卡片刪除與 delete-edit restore 語意、marker 在既有 conflict choice 後的保留方式、最終驗證與非法值檢查唯一入口；尚未修改程式／測試、DB／Edge／Secrets，未部署、未 commit／push。#5 維持 IN PROGRESS；#6 維持 BLOCKED BY #5。
+
+**2026-12-09 — #5 clear marker 持久化位置與既有 conflict 流程唯讀審查**
+- `src/storage/itinerarySyncStorage.ts:12–55,86–126`：Pending 的 base／local／cloud conflict snapshots 都以 `daysData` 為資料核心，並只做外層 day-data shape validation；`src/services/itinerarySync.ts` 的 `mergeItineraryDaysData()` 亦以每日卡片資料作三方 merge。若把 route marker 只放在 `TripDetail.content` 的 `daysData` 之外，現有 Pending snapshots 不會自然攜帶它，必須擴充 sync-state schema／rebase 才能防止跨裝置 stale Pending 復活，並非最小沿用方式。
+- `daysData` 的非數字輔助 key 雖可被舊 storage shape 接受，但 `mergeItineraryDaysData()` 對非數字 key 不做三方欄位 merge，只選取 local／base／cloud 其中一份；因此不適合將 route marker 偽裝成 `daysData` 的非數字 key。
+- 將 marker 放在來源卡片的 `ItineraryItem` 內，會自然進入 Pending snapshots、卡片三方 merge、conflict snapshots 及 Cloud content JSONB，最接近現有資料路徑，且不需 DB migration。但 `CARD_FIELD_GROUPS` 會整組複製選定來源的欄位；marker 若只當一般欄位，既有 conflict fields resolution 選擇另一端時可能丟失較新的 clear marker。需在既有 conflict 流程內保留 marker 的單調性／合併結果，不另增 conflict group 或 UI。
+- `mergeItineraryDaysData()` 對「一端刪除、另一端修改」會建立 `delete-edit` conflict；`applyItineraryResolutionChoices()` 可依使用者選擇恢復完整 local／cloud card snapshot。來源卡片刪除時，卡片內 marker 會隨卡片消失；若使用者之後明確選擇 restore，舊卡片快照可能連同舊 `manualTravelDurationMinutes` 一起恢復。這不是靜默復活，但與「marker 持續至同一路段明確新人工設定才取代」的已核准原則之間仍需定義：restore 是否清除舊人工分鐘並要求重新輸入，或將整張卡片快照視為明確恢復舊路段。
+- **目前最小候選（PROPOSED，未核准）：** marker 隨來源卡片路段 metadata 保存於卡片資料，沿用既有 Pending／Cloud 路徑；marker 在三方 merge／conflict resolution 中須保留已存在的清除意圖，不讓單純選取舊卡片欄位快照視為新人工設定；若來源卡片經 delete-edit resolution 恢復，最終路段驗證需清除舊人工分鐘數並重新建立舊路段 marker。此方案仍需明確定義 marker 欄位形狀、同一路段新人工輸入如何取代 marker，以及最終驗證唯一入口。
+- 本輪仍為唯讀審查；未修改程式／測試、DB／Edge／Secrets，未部署、未 commit／push。#5 維持 IN PROGRESS；#6 維持 BLOCKED BY #5。
+
+**2026-12-09 — #5 路段變更入口與刪除後新路段資料跟隨唯讀追查**
+- `src/utils/itineraryTravel.ts:95–145`：卡片保存與刪除後重估使用 `getTravelSegmentsNeedingEstimate()`／`getTravelSegmentsAfterDeletion()`，其職責是找出最終相鄰、Place 已確認、非航班且缺少有效 Google estimate 的路段；它們不是人工路段失效器，也不會清除 `manualTravelDurationMinutes`。
+- **可直接推導的失效缺口（目前欄位尚未實作，故屬新增欄位後的必測情境）：** A→B 原有人工分鐘數、無 Google `travelToNext`；刪除 B 後形成 A→C。`invalidateChangedTravelDestinations()` 會呼叫 `withoutStaleTravelEstimate(A)`，但後者因 `!A.travelToNext` 直接回傳 A，人工 A→B 分鐘數會留在來源 A；後續刪除流程只對 A→C 嘗試 Google 重估，成功／失敗分支都沒有清除人工欄位。若不擴充失效處理，A→B 的舊人工分鐘數就會錯掛到 A→C。
+- 相同問題適用於插入／排序／上下移動造成下一個有效交通節點改變；Place ID 變更則是另一個入口缺口：現有 `invalidateChangedTravelDestinations()` 只比對目的卡片 ID，不比對 Place ID。故人工路段身分檢查必須比較最終來源／目的 Place ID，不能只依賴既有 card-ID adjacency helper。
+- `getTravelSegmentsNeedingEstimate()` 只知道 Google estimate 是否有效，不知道人工分鐘數；不可把「缺少 Google estimate」當成「缺少任何可用路段時間」，也不可讓 Route API 成功結果覆寫或取代人工來源。這項估算觸發／優先順序屬 #6 使用流程的後續範圍；#5 目前只要求先確保人工欄位依路段身分正確保留或失效，不提前定義 UI／Apply 行為。
+- **本輪新增確認：** 人工值的失效必須與相鄰關係／Place ID 變更同時發生，且即使 `travelToNext` 不存在仍須清除人工值並建立 marker；刪除後重新估算 Google 路線不能轉移或保留舊人工值。這是具體可驗證的 #5 驗收案例。未修改程式／測試、DB／Edge／Secrets，未部署、未 commit／push；#5 維持 IN PROGRESS，#6 維持 BLOCKED BY #5。
+
+**2026-12-09 — #5 人工分鐘欄位逐卡合法值驗證入口唯讀審查**
+- `src/storage/tripStorage.ts:63–88`：本機 Trip cache 的 `isStoredTripRecord()` 只驗證外層 meta/detail ID 與 editorEmails；`sanitizeStoredTripRecord()` 只處理過期 Google estimate 與卡片照片，未逐卡驗證 `ItineraryItem` 欄位。
+- `src/storage/itinerarySyncStorage.ts:61–126`：Pending parser 的 `isDaysData()` 只檢查 numeric day key 對應陣列；不檢查陣列內每張卡片的人工分鐘欄位。若新欄位非法，現有 parser 仍會接受 Pending。
+- `src/services/tripCloudService.ts:125–225`：`isTripContent()` 只檢查 days／daysData 外層結構及每日陣列；Cloud deserialize 不驗證卡片欄位。`toCloudTripInsert()` 將清理後的 content 展開寫入 JSONB，也沒有人工欄位驗證。
+- `src/hooks/useTripWorkspace.ts:1517–1750`：卡片保存路徑先處理最新資料／rebase、可選的 route recalculation，再建立 Pending 與本機 Trip record；目前沒有人工分鐘欄位驗證。既有 `recoveryError` 能阻止 Pending 被覆寫，且 save entry 已檢查此狀態，但尚未有將逐卡非法值轉成保留原始 Pending／停止該 Trip 同步的驗證入口。
+- **審查結論：** 現有三個資料邊界（本機 Trip cache、Pending snapshots、Cloud Trip content）均沒有逐卡欄位驗證；不能只在 UI 輸入框驗證，否則舊 Pending／Cloud readback／其他裝置 payload 仍可繞過。最小方向是共用單一 `ItineraryItem` 人工分鐘驗證器，並在讀取 Pending、接受本機保存 payload、Cloud serialize／deserialize 的資料邊界使用；非法 Pending 必須保留原始 localStorage bytes／snapshot 並阻止該 Trip 寫 Cloud，不影響其他 Trip。**此處「不影響其他 Trip」目前是驗收要求，並非現有行為已證實：** recoveryError 在 `tripReconciliation.ts` 可能中止整批 workspace reconciliation，且載入路徑可能採用空 Pending；隔離與畫面快照保護須另行補齊。具體共用入口與錯誤傳遞仍待定案；本輪未修改程式／測試、DB／Edge／Secrets，未部署、未 commit／push。#5 維持 IN PROGRESS；#6 維持 BLOCKED BY #5。
+
+**2026-12-09 — #5 使用者更正人工時間資料跟隨生命週期（取代先前自動失效提案）**
+- **使用者定案：** 手動輸入後，人工交通方式與分鐘數直接跟隨來源卡片，沿用既有 `travelModeToNext` 的來源卡片持有邏輯。目的卡片地點／Place ID 改變、目的卡片更換、卡片排序／插入／刪除造成下一張卡片改變、或來源／目的卡片時間變更，均不得由系統自動清除人工交通方式或分鐘數。人工資料不是 Google 自動估算，系統不會因地點變動自動重新取得人工值。
+- **唯一明確清除條件：** 使用者明確設定不規劃／取消交通規劃，或將交通方式改為駕駛時，清除 `manualTravelDurationMinutes`；該明確清除仍須沿用既有同步／衝突流程並保留 clear marker，避免其他裝置的舊 Pending 復活。其他交通方式仍保留使用者設定的人工分鐘數。
+- **沿用既有卡片資料行為：** `src/types/trip.ts:123–127` 定義 `travelModeToNext` 為永久保留的交通方式偏好；`src/utils/itineraryOrder.ts:49–101` 在排序／插入／目的節點變更時只清除 Google `travelToNext`，保留來源卡片 `travelModeToNext`。人工分鐘數應跟隨來源卡片保留，不套用 Google estimate 的目的地失效規則。`src/utils/itineraryOrder.ts:132–140` 的 `createItineraryCopy()` 會清除複製卡片的 `travelModeToNext`／`travelToNext`，因此複製卡片亦不複製人工分鐘數；來源卡片刪除時，其卡片資料及人工分鐘數隨卡片一併移除。
+- **既有 merge／使用者操作入口：** `src/services/itinerarySync.ts:141–149` 的 `CARD_FIELD_GROUPS` 已有 `travelMode` group，現含 `travelModeToNext`、`includeInTravelCalculation`；實作時將 `manualTravelDurationMinutes` 納入同一 group，沿用現有三方 merge 及 fields conflict choice，不新增 group。`src/components/ItineraryPage.tsx:2880–2910` 的 `saveTravelEstimate()` 透過 `withTravelModePreference()` 保存使用者選定的交通方式；選擇 drive 時需一併清除人工分鐘數，使用者明確取消／不規劃時亦清除並保留 clear marker。
+- **取代先前提案：** 本文件前述要求人工值比較兩端 Place ID、相鄰目的卡片、目的卡片變動時清除、刪除目的卡片後清除並建立舊路段 marker、或因 Place ID 變更而失效的建議，均由本次使用者決策明確取代，不再作為 #5 要求或驗收條件。Google `travelToNext` 自動估算仍照既有邏輯失效，不因本決策改變。
+- **#5 剩餘範圍：** 逐卡正整數／安全整數驗證（涵蓋本機 cache、Pending、Cloud decode／serialize 及最終保存 payload）；來源卡片有效納入狀態由 true 轉 false 時清除人工值；沿用既有 `travelMode` merge／衝突流程；明確清除／改駕駛時的跨裝置 clear marker 防復活；recoveryError 的逐 Trip 隔離及非空行程快照顯示；並補足上述回歸測試。未修改程式／測試、DB／Edge／Secrets，未部署、未 commit／push；#5 維持 IN PROGRESS，#6 維持 BLOCKED BY #5。
+
+**2026-12-09 — #5 人工交通時間在沒有目的卡片時的 UI 顯示唯讀調查**
+- **目前實作事實：** `manualTravelDurationMinutes` 尚未出現在 `src` 程式碼中，人工分鐘數功能仍處於決策／設計階段，故目前沒有可直接驗證的人工分鐘 UI 顯示結果。
+- **既有卡片顯示條件：** `src/components/ItineraryPage.tsx:4078–4095` 會從來源卡片之後尋找下一個納入交通計算的 `nextTravelEvent`；`src/components/ItineraryPage.tsx:4462–4464` 的交通規劃列必須有 `nextTravelEvent` 且符合 `hasEligiblePlaces || warning`，其中交通方式／路線顯示區又要求 `hasEligiblePlaces`。因此，若來源卡片後方沒有任何下一個納入交通計算的目的節點，交通方式與路線結果列不會顯示；即使來源卡片仍保有 `travelModeToNext`，也只保留資料，不會單獨顯示一列結果。交通方式面板本身亦要求有效的 origin／destination segment（`src/components/ItineraryPage.tsx:4900`）。
+- **資料與顯示需分開：** 此行為不等於人工資料應清除。依本日已定案生命週期，人工分鐘數仍跟隨來源卡片保留；若之後新增下一個交通節點，既有來源卡片偏好及人工分鐘數可隨該來源卡片繼續使用。若未來希望「沒有目的卡片時仍在來源卡片上顯示人工時間」，需另定 UI 呈現方式；本次使用者只要求調查現況，尚未核准新增獨立顯示列，因此不列入目前實作範圍。
+- **明確清除入口現況（2026-12-09 使用者糾正前述判斷）：** `src/types/trip.ts:48` 的 `TravelMode` 雖只有 `drive`／`walk`／`transit`，沒有獨立的「不規劃」枚舉值，但產品已有明確的「不規劃」操作入口：`src/components/ItineraryPage.tsx:3386–3400` 僅在「餐飲」與「其他」卡片顯示「納入交通計算」checkbox，取消勾選即表示該卡片不參與交通規劃。預設值由 `src/utils/itineraryTravel.ts:36–39` 決定：餐飲預設納入（除非明確 false），其他預設不納入（只有明確 true 才納入）；其餘類型不顯示選項且一律納入。此入口目前只清除被操作卡片自己的 Google `travelToNext`，不清除 `travelModeToNext`；人工分鐘欄位尚未實作，故未來 #5 應將「來源卡片取消勾選」視為使用者明確不規劃並清除該來源卡片自己的人工分鐘數。若取消勾選的是目的卡片，只排除該目的卡片作為交通節點，不清除前一來源卡片持有的人工分鐘數；這符合人工值沿用來源卡片且不因目的卡片／相鄰關係改變而自動失效的既定決策。先前「不能把 checkbox 當成人工時間明確清除動作」的判斷在此更正為 SUPERSEDED。
+- **結論：** 目前答案為「不會顯示路線規劃結果，但來源卡片的交通設定可保留」。本輪唯讀調查，未修改程式／測試、DB／Edge／Secrets，未部署、未 commit／push。#5 維持 IN PROGRESS；#6 維持 BLOCKED BY #5。
+
+**2026-12-09 — #5 人工時間明確清除入口與 Pending 隔離風險唯讀審查**
+- **清除入口收斂（本次文件更新）：** checkbox 與卡片類別選擇不是兩套規劃狀態，也不需要分別追蹤事件。兩者最後都寫入同一個 `includeInTravelCalculation` 欄位：checkbox 的 `onChange` 設定布林值；`handleTypeChange()`（`src/components/ItineraryPage.tsx:1420–1435`）則依類別預設設定餐飲 `true`、其他 `false`、其餘 `undefined`。有效納入狀態已有唯一判斷函式 `isIncludedInTravelCalculation(item)`（`src/utils/itineraryTravel.ts:36–40`）。因此未來人工值清除應在保存時比較同一來源卡片修改前後的有效納入狀態；只有來源卡片由納入轉為不納入時，清除該來源自己的人工分鐘數。這同時涵蓋 checkbox 取消與類別變更，不另建追蹤狀態、不只掛 checkbox handler。若被排除的是目的卡片，只改變該卡片作為交通節點的資格，不清除前一來源卡片的人工值。
+- **最小沿用原則（本次文件更新；設計收斂，不等於新增實作授權）：** 人工分鐘數是來源卡片既有交通設定的附加欄位，不另建交通規劃系統。沿用來源卡片 `travelModeToNext` 的資料歸屬、既有 `withTravelModePreference()` 交通方式更新入口、`CARD_FIELD_GROUPS.travelMode` 三方合併／衝突流程，以及既有 Pending／Local／Cloud 卡片資料保存管線；`manualTravelDurationMinutes` 加入既有 `travelMode` 群組，不新增衝突群組或 UI。選擇 drive 時由共用交通方式更新路徑一併清除人工分鐘數；自動 Google `travelToNext` 的目的地失效／重新估算規則維持原狀，不套用到人工值。
+- **需要額外處理的唯一特殊同步語意：** 使用者明確清除人工值後，跨裝置舊 Pending 不得把舊分鐘數復活。這不是新增另一套一般交通狀態；而是既有同步／衝突流程必須保留清除意圖。單純把 clear marker 當一般欄位交給現有 group merge／整組 local/cloud 選擇，已知不能保證單調保留；具體因果識別及合併規則仍屬待審查技術方案，不能將 generation token 等候選視為已定案。
+- `saveItem()`（同檔 `3046–3073`）以 `...draft` 建立 `nextEvent`，再執行既有 `invalidateChangedTravelDestinations()`；目前後者只清除 Google `travelToNext`，尚未處理尚未實作的人工欄位。
+- **非法 Pending 的跨 Trip 隔離風險（已由現行程式控制流程確認）：** `readItinerarySyncState()` 在 shape validation 失敗時回傳 `recoveryError: true` 且 `status: "conflict"`，原始 localStorage bytes 保留；`writeItinerarySyncState()` 對此狀態明確拒絕寫入。可是 `src/services/tripReconciliation.ts:58–75` 只判斷 `status` 是否為 pending／conflict，會把 `recoveryError` 當成一般 conflict，並在第 75 行呼叫 `writeItinerarySyncState(reconciliation.state)`；該呼叫必然因 recoveryError 拋錯。此函式在 `storedRecords.flatMap()` 內執行，例外會中止整次 `decideTripReconciliation()`，使 `useTripWorkspace.ts:410–421` 無法取得決策並完成 `replaceStoredTripRecords()`。觸發條件是：有一筆 Pending 解析／欄位驗證失敗的 Trip，且同一 Trip 仍存在 Cloud record 並進入 workspace reconciliation。這會使整批 workspace reconciliation 失敗，而不只是隔離該 Trip，與「其他 Trip 不受影響」驗收要求衝突。
+- **既有測試覆蓋缺口：** `scripts/verify-v31012-itinerary-sync.mjs:560–567` 已驗證損壞 Pending 原始 bytes 保留及禁止覆寫；`scripts/verify-trip-lifecycle.mjs` 覆蓋一般 Pending／Cloud reconciliation，但未覆蓋「recoveryError + 同 ID Cloud record + 其他正常 Trip」的隔離案例。因此現有測試不能證明非法欄位只阻斷單一 Trip。
+- **recoveryError 的畫面資料也會被替換成空行程：** `readItinerarySyncState()` 的 `recoveryErrorState()` 將 `pendingDaysData` 設為 `{}` 並將 `status` 設為 `conflict`（`src/storage/itinerarySyncStorage.ts:95–99`）；`src/hooks/useTripWorkspace.ts:589–598` 對任何 `pending` 或 `conflict` 狀態都優先採用 `itineraryState.pendingDaysData`，所以 recoveryError 會讓目前 Trip 的 `daysData` 被替換成空物件，而不是顯示可用的 Cloud／本機行程快照。這是原始 Pending 雖未被覆寫，但 UI 仍可能呈現空白行程的獨立問題；不能把 `recoveryError` 當成一般可顯示的 conflict snapshot。
+- **clear marker 合併風險：** `src/services/itinerarySync.ts:141–198` 的 `mergeCardFields()` 以整組欄位進行三方 merge；同組雙方均變更且不同時，合併暫存結果採 local 欄位。`applyItineraryResolutionChoices()` 第 744–752 行又依 `travelMode` group 將選定來源的整組欄位覆蓋到結果。若 marker 納入一般 group 欄位，可能被舊 Pending／衝突選擇覆蓋；若不納入 group，現有 merge 也不會自動把 local／cloud marker 合併進 base-derived result。故不能只把 marker 當一般欄位加入 `travelMode` group；必須在既有 group／conflict 流程內另有單調保留 clear intent 的合併規則，且不得新增獨立 group 或 UI。`createPendingItinerarySyncState()` 會在既有 pending/conflict 時沿用原始 base snapshot（`itinerarySync.ts:610–629`），`reconcilePendingItinerarySyncState()` 以該 base、pending local 與最新 cloud 做三方 merge（`520–576`）；單靠同裝置 Pending revision 無法證明另一裝置已讀取 clear marker。
+- **clear marker 的因果識別需求（技術候選，尚未定案）：** 單一 boolean marker 無法區分「另一裝置在清除前已存在的舊 Pending」與「裝置尚未讀到 clear marker 時又新輸入的人工值」；兩者在三方 merge 中都可能表現為 local group changed。`reconcilePendingItinerarySyncState()` 雖接收 Cloud version，但 `mergeItineraryDaysData()` 的欄位選擇只依 base／local／cloud 快照，不以 `baseCloudVersion` 判定欄位先後；fields conflict resolution 又可整組選 local／cloud。因此若要保證舊 Pending 不復活且不新增 group／UI，需要可辨識清除世代的因果資訊（例如每張來源卡片的 clear-generation token；清除時更新 token，新人工輸入只沿用裝置已讀取的 token，舊 Pending token 不匹配時不得恢復人工值），或等效方案。此為程式審查推導的必要能力，不代表已核准新增欄位或實作方式。
+- **逐卡驗證缺口再核對：** `src/storage/tripStorage.ts:59–85` 的本機 Trip cache 僅驗證外層 meta/detail ID 與 editorEmails；`sanitizeStoredTripRecord()` 只清理過期 Google estimate／照片，不驗證每日卡片欄位。`src/services/tripCloudService.ts:131–150,190–228` 的 Cloud content decode 只驗證 daysData 外層與每日陣列；`toCloudTripInsert()`（同檔 `39–55`）直接展開清理後 content，沒有逐卡欄位驗證。`src/hooks/useTripWorkspace.ts:1652–1713` 雖會阻止既有 recoveryError Pending 被覆寫，但在 `saveDaysData` 完成 rebase／route callback 後，直接建立 Pending，沒有驗證最終 payload 的 `manualTravelDurationMinutes`。因此若非法值經非 UI 路徑進入 local record／Cloud record／保存 payload，現有邊界仍會接受；只驗證輸入框或只驗證 Pending parser 都不足。驗證必須涵蓋讀取 Pending、讀取本機 Trip cache、Cloud decode／serialize，以及保存前最終 `saveDaysData`；缺欄位仍代表 legacy unset，存在但非正整數／安全整數則必須保留原始 Pending 並停止該 Trip 同步，不得先清理、轉型或寫 Cloud。
+- **本輪判斷：** 已確認類別切換清除入口；recoveryError 可能中止整批 Trip reconciliation，並在載入時以空 Pending 顯示空白行程；本機 cache／Cloud decode／serialize／最終保存 payload 尚無逐卡人工值驗證；clear marker 不能直接作普通 group 欄位處理。未修改程式／測試；需在 #5 完成：來源卡片有效納入狀態轉 false 時的清除；recoveryError 在 workspace reconciliation 中的逐 Trip 隔離及非空快照顯示；所有資料邊界的正整數／安全整數驗證與原始 Pending 保護；clear marker 在三方 merge 與 fields conflict resolution 後仍防止舊 Pending 復活。`#5 IN PROGRESS`；`#6 BLOCKED BY #5`。
