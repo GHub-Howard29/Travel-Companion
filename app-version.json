@@ -1,10 +1,12 @@
 {
-  "version": "3.11.29",
+  "version": "3.11.30",
   "minimumSupportedVersion": "3.9.27",
-  "releaseDate": "2026-12-10",
+  "releaseDate": "2026-12-11",
   "releaseNotes": [
     "此為一般 Patch 更新，不強制更新。",
-    "修正一般 Chrome 與非 standalone 瀏覽器未顯示非強制更新提示的問題；保留 mandatory 更新政策與既有 PWA 接管流程。"
+    "新增旅程時，顯示農曆日期與顯示日本星期表示預設皆為關閉；編輯既有旅程仍保留原設定。",
+    "修正西曆日期轉換日本一字星期代號的計算，並補強日期驗證。",
+    "調整每日行程管理操作列與編輯旅程取消／儲存按鈕配置。"
   ],
   "forceUpdate": false
 }
