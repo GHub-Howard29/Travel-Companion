@@ -811,7 +811,7 @@
   7. `git diff --check`。
 - **工作樹／發布：** source／tests／decision docs 已納入 V3.11.26；source commit `54b899efbe488f33f40f99f228ed2d9d2a199417`，release metadata commit `0f41b7b54648b5519ab5f1afd9f3d05b42b56be0`；annotated tag `v3.11.26` tag object `292b3ebe799f66b4db15d3730456e6db54d77652`。GitHub Pages artifact commit `ab2fbb8980abc6c4600847ce26a89f6e5f1338bb`，workflow #135／run `48348929408` build／deploy／report-build-status 全部 SUCCESS；公開 smoke 已確認 metadata `3.11.26`、首頁／metadata／SW／manifest／ios-standalone／主 JS／App chunk／ItineraryPage chunk／CSS HTTP 200。正式 `travel-route` ACTIVE v30、`weather-forecast` ACTIVE v23；無 Edge source 變更、未重部署 Edge，無新增 DB migration／schema／正式資料／Secrets／Cron／Google quota 變更。
 
-## 2026-12-10 — Time Adjustment／順序保存／當日路線重整評估（PROPOSED）
+## 2026-12-10 — Time Adjustment／順序保存／當日路線重整評估（原始評估；後續已追加核准）
 
 ### 使用者需求與授權範圍
 
@@ -895,7 +895,7 @@
 ## 2026-12-10 — 追加授權：時間調整狀態保留／當日路線重整
 
 - **授權依據：** 使用者於 2026-12-10 明確同意接續完成上述兩項功能的必要評估、補足必要決策確認，並在確認後實作、測試及記錄。原 2026-12-10 評估中的「尚未取得實作授權」狀態自本紀錄起更新；V3.11.27 已發布內容不回溯變更。
-- **核准範圍：** (A) 一般 Time Adjustment 的接受／手動時間保留及原時間核對；(B) 每日行程管理列新增「重整路線」。不包含排序後時間預覽、不修改 ADR-006 的自動重估範圍、不新增資料庫／Edge／Secrets、正式部署、版本發布或 Git commit／push。
+- **核准範圍：** (A) 一般 Time Adjustment 的接受／手動時間保留及原時間核對；(B) 每日行程管理列新增「重整路線」。不包含排序後時間預覽、不修改 ADR-006 的自動重估範圍、不新增資料庫／Edge／Secrets。當時未包含正式部署、版本發布或 Git commit／push；使用者其後另行授權 V3.11.28 標準發布流程，詳見本文件末尾發布紀錄。
 
 ### A. Time Adjustment 狀態保留
 
@@ -916,5 +916,12 @@
 ### 實作與驗證狀態
 
 - **實作狀態：已完成。** `src/utils/itineraryTimeAdjustment.ts` 與 `src/components/ItineraryPage.tsx` 已改為依穩定卡片 ID 保留接受／手動固定時間，使用目前預覽結果增量計算；可行時維持固定時間，不可行時顯示 blocker，並提供取消固定時間入口。未變動站點已顯示原到達／離開時間。每日路線重整由 `src/utils/itineraryRouteRefresh.ts` 執行，管理列入口位於「調整順序」左側，結果透過既有保存管線一次保存。
-- **驗證：** `npm run verify:v370-time-adjustment` PASS；`npm run verify:itinerary-route-refresh` PASS（有效卡片快取優先、人工 Transit 不呼叫 Provider、無效路段略過、部分失敗保留成功並清除失效估算）；`npm run verify:v3922-time-preview` PASS；`npm run lint` PASS；`npm run verify:docs-links` PASS（194 份 Markdown／495 個本地目標）；`npm run build` PASS（全專案 regression、前端／Node TypeScript、Vite 8.0.16／1950 modules、PWA precache 66 entries／6973.49 KiB、browser-security／weather-bundle postbuild）；`git diff --check` PASS。
-- **發布邊界：** 本次只在 `develop` 開發與驗證，未修改 V3.11.27 版本資訊，未部署、未操作正式 DB／Edge／Secrets，未 commit／push；目前工作樹變更尚未提交。Android／手機實機驗收尚未執行。
+- **驗證：** `npm run verify:v370-time-adjustment` PASS；`npm run verify:itinerary-route-refresh` PASS（有效卡片快取優先、人工 Transit 不呼叫 Provider、無效路段略過、部分失敗保留成功並清除失效估算）；`npm run verify:v3922-time-preview` PASS；`npm run lint` PASS；`npm run verify:docs-links` PASS（194 份 Markdown／495 個本地目標）；`npm run build` PASS（全專案 regression、前端／Node TypeScript、Vite 8.0.16／1950 modules、PWA precache 66 entries／6973.90 KiB、browser-security／weather-bundle postbuild）；`git diff --check` PASS。
+- **發布狀態：** V3.11.28 已完成 source commit／push、`main` fast-forward／push、annotated tag `v3.11.28` 及 GitHub Pages 正式部署。未修改正式 DB／Edge／Secrets，未新增 migration／schema／正式資料／Cron／Google API quota；`travel-route` 維持 ACTIVE v30、`weather-forecast` 維持 ACTIVE v23。Android／手機實機驗收尚未執行，仍列部署後待驗。
+
+## 2026-12-10 — V3.11.28 一般 Patch 正式發布紀錄
+
+- **版本設定：** `3.11.28`；上一版 `3.11.27`；最低支援版本 `3.9.27`；`forceUpdate=false`。Release notes 記錄 Time Adjustment 接受／手動時間保留、未變動站點原時間顯示，以及每日「重整路線」；路線重整不修改卡片時間、不自動啟動 Time Adjustment。
+- **驗證：** `npm run verify:release-history` PASS；`npm run verify:v370-time-adjustment` PASS；`npm run verify:itinerary-route-refresh` PASS；`npm run verify:v3922-time-preview` PASS；全專案 `npm run lint` PASS；`npm run verify:docs-links` PASS（194 份 Markdown／495 個本地目標）；完整 `npm run build` PASS（全專案 regression、前端／Node TypeScript、Vite 8.0.16／1950 modules、PWA precache 66 entries／6973.90 KiB、browser-security／weather-bundle postbuild）；`git diff --check` PASS。`npm run deploy` predeploy build 再次 PASS，部署命令回報 `Published`。
+- **Git／部署證據：** source commit `bb6086fd4b4af32af2501215f546277bff52e837`；annotated tag `v3.11.28`（tag object `c22b71f39447a62dd74c1de895d4467a583ea6d5`）已推送並指向 source commit。`develop`、`main`、`origin/develop`、`origin/main` 均指向 source commit。GitHub Pages artifact commit `015de9c9c07140bf191789efe147832c8954739e`。公開網址 `https://ghub-howard29.github.io/Travel-Companion/` 的首頁、`app-version.json`、`sw.js`、`manifest.webmanifest`、`ios-standalone.js` 及 dist 67 個檔案全部 HTTP 200；67/67 產物內容比對一致，文字資產以 CRLF／LF 正規化後比對。
+- **正式環境影響：** 無 Edge Function source 變更，`travel-route` 維持 ACTIVE v30、`weather-forecast` 維持 ACTIVE v23；無 DB migration／schema／正式資料／Secrets／Cron／Google API quota 變更。公開 metadata 為 `3.11.28`／`2026-12-10`／minimumSupportedVersion=`3.9.27`／forceUpdate=false。Android／手機實機驗收尚未執行；公開 smoke 不等同 Android 實機或完整端到端驗收。
