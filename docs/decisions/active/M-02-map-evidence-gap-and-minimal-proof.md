@@ -884,9 +884,10 @@
 - 原本實作階段未修改 DB／Edge／Secrets，未部署、未 commit／push；未進行 Android／手機實機驗收。其後使用者於 2026-12-10 另行要求將本次變更訂為 V3.11.27 並進行標準發布流程，發布授權依 `docs/08_開發規範.md` 第十四節執行，僅涵蓋已核准的排序後 `order-preview` 移除。
 - **本次已核准的唯一產品實作範圍：** 移除排序成功後的「預覽新時間」入口及專屬 `order-preview` 模式；一般「調整時間」功能維持原樣。時間調整狀態保留及當日路線重整兩項需求仍待另行核准。
 
-## 2026-12-10 — V3.11.27 一般 Patch 發布候選
+## 2026-12-10 — V3.11.27 一般 Patch 正式發布紀錄
 
 - **版本設定：** `3.11.27`；上一版 `3.11.26`；最低支援版本 `3.9.27`；`forceUpdate=false`。Release notes 僅記錄排序後預覽入口／流程移除、排序不改變到達／離開時間，以及保留獨立 Time Adjustment。
-- **驗證：** `npm run verify:release-history` PASS；`npm run verify:v3922-time-preview` PASS；全專案 `npm run lint` PASS；`npm run verify:docs-links` PASS（194 份 Markdown／494 個本地目標）；完整 `npm run build` PASS（既有 regression、前端／Node TypeScript、Vite 8.0.16／1949 modules、PWA precache 66 entries／6967.24 KiB、browser-security／weather-bundle postbuild）。`git diff --check` PASS。
-- **正式環境影響：** 本次僅修改前端、版本 metadata、版本歷史及決策／發布文件；無 Edge Function、DB migration／schema、正式資料、Secrets、Cron 或 Google API quota 變更。Android／手機實機驗收尚未執行。
-- **發布狀態：** 本紀錄更新時仍為 `develop` 發布候選；commit／push、main 收斂、annotated tag、GitHub Pages 部署及公開端 smoke 尚待完成。時間調整狀態保留與當日路線重整仍維持 PROPOSED，未納入 V3.11.27。
+- **驗證：** `npm run verify:release-history` PASS；`npm run verify:v3922-time-preview` PASS；全專案 `npm run lint` PASS；`npm run verify:docs-links` PASS（194 份 Markdown／494 個本地目標）；完整 `npm run build` PASS（既有 regression、前端／Node TypeScript、Vite 8.0.16／1949 modules、PWA precache 66 entries／6967.24 KiB、browser-security／weather-bundle postbuild）。`npm run deploy` 的 predeploy build 再次 PASS，部署命令回報 `Published`。
+- **Git／部署證據：** source commit `982d7976f794617b83be0d307fbfc27055a94271`；annotated tag `v3.11.27`（tag object `59801ef595a206aff0af940fd8c64b1a2daf64a5`）已推送，指向 source commit。GitHub Pages artifact commit `e04035fa6c5a00fa74e5a748502b399e4c02bdc6`。公開網址 `https://ghub-howard29.github.io/Travel-Companion/`：首頁、`app-version.json`、`sw.js`、`manifest.webmanifest`、`ios-standalone.js` 及首頁引用 JS／CSS 均 HTTP 200；公開 metadata `3.11.27`／`2026-12-10`／minimumSupportedVersion=`3.9.27`／forceUpdate=false。dist 67 個檔案全部 HTTP 200；文字資產正規化 CRLF／LF 後與本機產物一致，二進位資產 SHA-256 相符；manifest 另行核對內容一致。
+- **正式環境影響：** 無 Edge Function source 變更，`travel-route` 維持 ACTIVE v30、`weather-forecast` 維持 ACTIVE v23；無 DB migration／schema／正式資料／Secrets／Cron／Google API quota 變更。Android／手機實機驗收尚未執行；公開 smoke 不等同 Android 實機或完整端到端驗收。
+- **產品範圍：** 僅移除排序成功後的「預覽新時間」入口及專屬 `order-preview` 流程；一般 Time Adjustment 保留。時間調整狀態保留及當日路線重整仍為 PROPOSED，未納入本版。

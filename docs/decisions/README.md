@@ -19,7 +19,7 @@
 | [ADR-004](active/ADR-004-other-info-mirrored-view-order.md) | 交通資訊映射至自駕須知與雙頁獨立排序 | Accepted | 本機 CRUD 入口已驗證；仍需保存／編輯／刪除、reload、跨裝置讀回及實機驗收。 | [ADR-004](active/ADR-004-other-info-mirrored-view-order.md) |
 | [ADR-005](active/ADR-005-pwa-handoff-execution-trace-and-improvement-gate.md) | PWA 接管執行記錄、診斷匯出及管理者入口 | Accepted | S5 尚未整體 Exit PASS；依 S5 文件完成 Android standalone 實機驗收及剩餘證據。 | [ADR-005](active/ADR-005-pwa-handoff-execution-trace-and-improvement-gate.md) |
 | [ADR-006](active/ADR-006-card-location-change-route-reestimate.md) | 卡片地點變更後重新估算相鄰路段 | Accepted（僅核准行為與方向） | 實作前仍須完成 revision 保護、部分失敗及 CAS 競爭處理評估；程式修改另需授權。 | [ADR-006](active/ADR-006-card-location-change-route-reestimate.md) |
-| [M-02](active/M-02-map-evidence-gap-and-minimal-proof.md) | Map 遺留問題、新發現缺陷與功能驗收 | Accepted 範圍內持續進行 | 排序後 `order-preview` 已核准移除並納入 V3.11.27 一般 Patch 候選；focused regression、release-history、lint、docs-links、完整 production build 均 PASS；Git／tag／正式部署尚未完成。Time Adjustment 狀態保留及當日路線重整仍為 PROPOSED。 | [M-02](active/M-02-map-evidence-gap-and-minimal-proof.md) |
+| [M-02](active/M-02-map-evidence-gap-and-minimal-proof.md) | Map 遺留問題、新發現缺陷與功能驗收 | Accepted 範圍內持續進行 | 排序後 `order-preview` 已納入 V3.11.27 一般 Patch 正式發布；Git／tag／GitHub Pages 部署及公開資產核對完成。Android／手機實機回歸待驗；Time Adjustment 狀態保留及當日路線重整仍為 PROPOSED。 | [M-02](active/M-02-map-evidence-gap-and-minimal-proof.md) |
 | [DIAG-01](active/DIAG-01-shared-diagnostics-architecture.md) | 共用診斷架構 | 部分 Accepted | 依主檔核對仍待完成的 Edge log 可用性、正式查閱及實機驗證；不重做已 PASS 的本機整合項。 | [DIAG-01](active/DIAG-01-shared-diagnostics-architecture.md) |
 
 ## 調查專線入口
