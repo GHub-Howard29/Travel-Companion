@@ -8,13 +8,13 @@ description: Travel-Companion 專案低 Token 工作流程：初始化最小化�
 適用 repository：`D:\Project\Travel-Companion`。本 Skill 是工作流程規範，不取代 AGENTS、Rules、安全要求或必要測試。
 
 ## 0. 初始化模式（最高優先）
-使用者只說「進入專案」「準備繼續」「開啟專案」時，這是 **startup-only**，不是開發審查授權。
+新對話只有在使用者開啟訊息主動提供有效 handoff UUID 時，才自動恢復該 UUID 指向的工作；未提供 UUID 時，即使 repository 有未完成項或使用者只說「準備繼續」，仍只做 startup-only，不自動掃描／接續舊工作。UUID 無效、未知或歧義時不得猜測。相同對話中使用者明確要求繼續，則沿用目前上下文，不需 UUID。UUID 不增加任何原本未授權的 Git、部署、正式 DB 或破壞性操作權限。
 
 只做：
 1. 使用已存在的 OpenChatX session；同一對話不得重複呼叫 start_here。
 2. 對已註冊 Project 執行一次 project_manage use；若已是 active project，不重複列舉或切換。
 3. 以單一精簡 Git 命令取得 branch、HEAD、工作樹狀態及 upstream 是否落後／領先。除非使用者要求最新遠端狀態或證據過舊，否則不 fetch。
-4. 只讀取一份明確標示為最新的交接摘要／Next Move；若當前對話已提供充分且新鮮的交接內容，直接沿用，不讀文件。
+4. 只有新對話已提供有效 handoff UUID，或相同對話中使用者明確要求續行時，才讀取該工作的一份權威交接摘要／Next Move；其他情況不讀取舊工作摘要，也不掃描未完成項。
 5. 回報已啟用、Git 狀態、未提交修改、下一步。到此停止。
 
 Startup-only 禁止：

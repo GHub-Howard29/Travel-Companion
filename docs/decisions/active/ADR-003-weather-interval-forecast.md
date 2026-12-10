@@ -126,4 +126,4 @@ Android PWA standalone 啟動／顯示相容性，以及 Android 實際操作與
 4. 部署後僅保留正式登入 Session 的使用者天氣刷新驗收，以及 Android standalone 實機更新接管回歸；不得以未登入桌面瀏覽器或模擬代替實際使用者 Session／實機證據。
 5. 每輪工作只更新文件 112 §7 的現行階段紀錄及 docs/decisions/README.md；文件 79 保持產品／技術契約單一權威，不複製階段日誌。
 
-**跨對話續行：** 新對話先讀 docs/decisions/README.md、本 ADR 及文件 112 §7.4；A／B／C 均已 PASS，不重跑。只接續正式登入 Session 的使用者天氣刷新驗收與 Android standalone 實機更新接管回歸；不得把未登入桌面 smoke 視為真實使用者端到端證據。
+**工作啟動後的續行指引：** 本工作已由有效 handoff UUID 或同一對話的明確續行指示啟動後，讀 docs/decisions/README.md、本 ADR 及文件 112 §7.4；A／B／C 均已 PASS，不重跑。只接續正式登入 Session 的使用者天氣刷新驗收與 Android standalone 實機更新接管回歸；不得把未登入桌面 smoke 視為真實使用者端到端證據。

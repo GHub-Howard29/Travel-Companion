@@ -117,7 +117,7 @@ S4 已取得明確程式修改授權，依 S4 核准範圍執行：
 - 本計畫的目標是完成接管因果鏈的可追溯證據，並對是否改善作出可驗證判定；不以「新增了多少診斷事件」或「完成程式修改」作為唯一成功指標。
 - 若 S1–S4 證明現有機制已足夠且沒有必要改善，得以「維持現況／不修改」結案，並保留證據。
 - 每輪只在當前階段紀錄更新工作進度、證據摘要、PASS／FAIL／BLOCKED、未完成項及下一步；目前階段為 [ADR-005-S5](ADR-005-S5-diagnostic-export-admin-access-implementation.md)，S4 核准紀錄為 [ADR-005-S4](ADR-005-S4-diagnostic-export-and-admin-access-approval.md)，前序紀錄為 [S3](ADR-005-S3-localstorage-cross-reload-diagnostics-assessment.md)、[S1](ADR-005-S1-pwa-handoff-execution-trace.md) 與 [S2](ADR-005-S2-dynamic-evidence-and-failure-snapshot.md)。本 ADR 維護固定範圍及階段入口。
-- **跨對話續行：** 先讀決策總索引、本 ADR 及目前階段紀錄，從唯一明確 Next Step 接續；不得重新盤點已完成階段或重跑已通過驗證。
+- **工作啟動後的續行指引：** 本工作已由有效 handoff UUID 或同一對話的明確續行指示啟動後，先讀決策總索引、本 ADR 及目前階段紀錄，從唯一明確 Next Step 接續；不得重新盤點已完成階段或重跑已通過驗證。
 
 ## 2026-12-02 V3.11.18 實機證據補充
 
