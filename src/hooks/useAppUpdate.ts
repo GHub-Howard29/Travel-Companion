@@ -37,6 +37,15 @@ const MAX_UPDATE_DIAGNOSTICS = 20;
 
 type UpdateDiagnosticEvent = { at: string; event: string; details?: Record<string, unknown> };
 
+type WorkerPreparationTiming = {
+  startedAt: number;
+  updateCheckCompletedAt: number | null;
+  installStartedAt: number | null;
+};
+
+const getElapsedMs = (startedAt: number | null, endedAt: number): number | null =>
+  startedAt === null ? null : Math.max(0, Math.round(endedAt - startedAt));
+
 const readUpdateDiagnostics = (): UpdateDiagnosticEvent[] => {
   try {
     const value = JSON.parse(localStorage.getItem(UPDATE_DIAGNOSTICS_KEY) ?? "[]");
@@ -274,14 +283,11 @@ const waitForUpdateWorkerReady = (
   registration: ServiceWorkerRegistration,
   previousController: ServiceWorker | null,
   isWorkerReady: () => boolean,
+  timing: WorkerPreparationTiming,
   timeoutMs = 30000,
 ) => {
   const hasActivatedReplacement = () =>
     hasStableActivatedReplacement(registration, previousController);
-
-  if (isWorkerReady() || registration.waiting || hasActivatedReplacement()) {
-    return Promise.resolve(true);
-  }
 
   return new Promise<boolean>((resolve) => {
     let settled = false;
@@ -289,32 +295,55 @@ const waitForUpdateWorkerReady = (
     let readinessCheckId: number | null = null;
     let installingWorker: ServiceWorker | null = null;
 
-    const finish = (ready: boolean) => {
+    const finish = (ready: boolean, result: "ready" | "redundant" | "timeout") => {
       if (settled) return;
       settled = true;
+      const completedAt = performance.now();
       if (timeoutId !== null) window.clearTimeout(timeoutId);
       if (readinessCheckId !== null) window.clearInterval(readinessCheckId);
       registration.removeEventListener("updatefound", handleUpdateFound);
       installingWorker?.removeEventListener("statechange", handleStateChange);
+      const summary = {
+        result,
+        ready,
+        updateCheckElapsedMs: getElapsedMs(timing.startedAt, timing.updateCheckCompletedAt ?? completedAt),
+        workerInstallElapsedMs: getElapsedMs(timing.installStartedAt, completedAt),
+        updatePreparationElapsedMs: getElapsedMs(timing.startedAt, completedAt),
+        workerState: installingWorker?.state ?? null,
+      };
+      recordUpdateDiagnostic("worker-preparation-result", summary);
       resolve(ready);
     };
     const checkReady = () => {
       if (isWorkerReady() || registration.waiting || hasActivatedReplacement()) {
-        finish(true);
+        finish(true, "ready");
       }
     };
     const handleStateChange = () => {
-      recordUpdateDiagnostic("installing-worker-statechange", { state: installingWorker?.state ?? null, scriptURL: installingWorker?.scriptURL ?? null });
+      const state = installingWorker?.state ?? null;
+      const now = performance.now();
+      if (state === "installed") {
+        recordUpdateDiagnostic("worker-installed", {
+          workerInstallElapsedMs: getElapsedMs(timing.installStartedAt, now),
+        });
+      }
+      recordUpdateDiagnostic("installing-worker-statechange", { state, scriptURL: installingWorker?.scriptURL ?? null });
       checkReady();
-      if (installingWorker?.state === "redundant") finish(false);
+      if (state === "redundant") finish(false, "redundant");
     };
     const watchInstallingWorker = () => {
       const nextWorker = registration.installing;
       if (!nextWorker || nextWorker === installingWorker) return;
       installingWorker?.removeEventListener("statechange", handleStateChange);
       installingWorker = nextWorker;
+      if (timing.installStartedAt === null) {
+        timing.installStartedAt = performance.now();
+        recordUpdateDiagnostic("worker-install-start", {
+          updateCheckElapsedMs: getElapsedMs(timing.startedAt, timing.updateCheckCompletedAt ?? timing.installStartedAt),
+        });
+      }
       installingWorker.addEventListener("statechange", handleStateChange);
-      checkReady();
+      handleStateChange();
     };
     const handleUpdateFound = () => {
       recordUpdateDiagnostic("updatefound", { installingState: registration.installing?.state ?? null });
@@ -323,10 +352,12 @@ const waitForUpdateWorkerReady = (
 
     registration.addEventListener("updatefound", handleUpdateFound);
     watchInstallingWorker();
+    checkReady();
+    if (settled) return;
     readinessCheckId = window.setInterval(checkReady, 100);
     timeoutId = window.setTimeout(() => {
       checkReady();
-      if (!settled) finish(false);
+      if (!settled) finish(false, "timeout");
     }, timeoutMs);
   });
 };
@@ -570,18 +601,30 @@ export const useAppUpdate = () => {
         registrationRef.current ?? (await navigator.serviceWorker.ready);
       registrationRef.current = registration;
       const previousController = navigator.serviceWorker?.controller ?? null;
+      const preparationTiming: WorkerPreparationTiming = {
+        startedAt: performance.now(),
+        updateCheckCompletedAt: null,
+        installStartedAt: null,
+      };
       recordWorkerSnapshot("update-start", latestMetadata.version, registration);
-      const startedAt = Date.now();
+      recordUpdateDiagnostic("update-preparation-start", { targetVersion: latestMetadata.version });
       setUpdatePhase("downloading");
       await registration.update();
-      recordUpdateDiagnostic("worker-update-check-complete", { elapsedMs: Date.now() - startedAt });
-      const workerReadyStartedAt = Date.now();
+      preparationTiming.updateCheckCompletedAt = performance.now();
+      recordUpdateDiagnostic("worker-update-check-complete", {
+        elapsedMs: getElapsedMs(preparationTiming.startedAt, preparationTiming.updateCheckCompletedAt),
+      });
+      const workerReadyStartedAt = performance.now();
       const workerReady = await waitForUpdateWorkerReady(
         registration,
         previousController,
         () => Boolean(registration.waiting),
+        preparationTiming,
       );
-      recordUpdateDiagnostic("worker-ready-result", { ready: workerReady, elapsedMs: Date.now() - workerReadyStartedAt });
+      recordUpdateDiagnostic("worker-ready-result", {
+        ready: workerReady,
+        elapsedMs: getElapsedMs(workerReadyStartedAt, performance.now()),
+      });
       if (!workerReady) {
         recordWorkerSnapshot("worker-ready-timeout", latestMetadata.version, registration);
         setUpdateError("新版尚未下載完成，請確認網路連線後再試；目前版本仍可繼續使用。");

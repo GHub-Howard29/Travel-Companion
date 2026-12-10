@@ -91,6 +91,33 @@ S4 已取得明確程式修改授權，依 S4 核准範圍執行：
 - 最終以 Android standalone 實機驗收：成功接管及 reload 後版本確認、接管失敗與 timeout recovery、重複操作防護，以及重啟後診斷紀錄連續性。
 - **Exit：** 所有適用自動化驗證通過，Android standalone 實機項目有實際證據；未通過或無法執行者明確標示 FAIL／BLOCKED，不得宣稱完成。
 
+## 2026-12-10 核准：PWA 更新準備效率計時診斷
+
+使用者於 2026-12-10 明確核准新增最小更新準備效率診斷，作為 ADR-005 既有本機更新診斷的延伸；本項只量測與記錄，不改變更新產品行為。
+
+### 核准範圍
+
+- 沿用 `src/hooks/useAppUpdate.ts` 現有 `recordUpdateDiagnostic()`、LocalStorage 診斷 key、版本資訊匯出及既有事件保存限制。
+- 分別記錄更新呼叫開始、`registration.update()` 完成耗時、Worker `installing` 開始與狀態轉換、Worker 進入 `installed`／`waiting`、worker-ready 結果，以及從更新呼叫開始至 Worker 可接管的 `updatePreparationElapsedMs`。
+- 記錄可觀測的安裝失敗／`redundant` 結果與耗時；無法取得的階段不得推測或填入虛構數值。
+- 所有計時使用同一頁面生命週期內的單調計時來源（`performance.now()`）；事件時間戳仍沿用既有診斷格式。若需要跨 reload 比對，只輸出既有資料模型可表達的摘要，不增加全域追蹤 ID 或新的長期儲存機制。
+- 明確區分 `registration.update()` 檢查耗時、Worker 安裝準備耗時及整體準備耗時；不得將其描述為精確網路下載時間或下載速度。瀏覽器未提供個別 precache 資源下載耗時時，不推算單檔／總網路傳輸速度。
+
+### 排除範圍與不變條件
+
+- 不新增資料庫、RPC、Edge Function、遠端監控、自動上傳或新的診斷入口。
+- 不新增 IndexedDB、全域 UpdateSession ID、長期保留機制或重複的計時架構。
+- 不改 `registration.update()` 呼叫頻率、更新檢查時機、`SKIP_WAITING`、Worker ACK、handoff timeout、人工 retry 次數、唯一 reload owner、reload gate、版本政策或 UI 更新行為。
+- 診斷失敗不得阻斷或改變更新流程；不得記錄 URL query、credentials、Token、個人資料或行程內容。
+- 只更新必要的既有專責測試與本階段紀錄；不 commit、push、發布或部署。
+
+### 驗收條件
+
+- 自動化測試可驗證各階段耗時計算、安裝成功／`redundant`／ready timeout 的結果，以及計時診斷失敗不影響更新流程。
+- 既有 PWA 更新政策、handoff、Worker ACK、reload confirmation 與 race 專責驗證全部通過，完整 build 通過。
+- 診斷匯出可辨識檢查耗時、Worker 安裝耗時及整體準備耗時；欄位與事件語意不宣稱瀏覽器未提供的網路傳輸效能。
+- 本機自動化與桌面瀏覽器證據不得冒充 Android standalone 實機驗收；未執行的實機項目保持待驗。
+
 ## 全程硬性邊界
 
 1. 不延長 handoff timeout；handoff recovery 狀態不得保留會重新執行下載檢查的「重試更新」入口。尚未進入 handoff 的下載／資料 preflight 錯誤可保留原本合法的更新重試。

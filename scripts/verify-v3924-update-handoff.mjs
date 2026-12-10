@@ -119,6 +119,18 @@ assert.match(updateHook, /UPDATE_DIAGNOSTICS_KEY[\s\S]*MAX_UPDATE_DIAGNOSTICS = 
   "更新診斷必須限制本機保存筆數並記錄 Worker 快照");
 assert.match(updateHook, /controllerchange[\s\S]*expected-worker-statechange[\s\S]*handoff-result/,
   "更新診斷必須保留 controller 與 Worker 生命週期事件及最終結果");
+assert.match(updateHook, /performance\.now\(\)[\s\S]*updateCheckCompletedAt[\s\S]*installStartedAt/,
+  "更新準備計時必須使用單調時鐘並分開標記檢查與 Worker 安裝階段");
+assert.match(updateHook, /recordUpdateDiagnostic\("worker-install-start"/,
+  "更新診斷必須記錄 Worker 安裝起點");
+assert.match(updateHook, /recordUpdateDiagnostic\("worker-installed"/,
+  "更新診斷必須記錄 Worker 進入 installed");
+assert.match(updateHook, /recordUpdateDiagnostic\("worker-preparation-result"/,
+  "更新診斷必須記錄準備結果");
+assert.match(updateHook, /updateCheckElapsedMs[\s\S]*workerInstallElapsedMs[\s\S]*updatePreparationElapsedMs/,
+  "更新匯出必須可區分更新檢查、Worker 安裝及整體準備耗時");
+assert.match(updateHook, /result,\s*ready,[\s\S]*workerState[\s\S]*"redundant"[\s\S]*"timeout"/,
+  "Worker 準備診斷必須區分 ready、redundant 與 timeout");
 assert.match(updateHook, /MANUAL_HANDOFF_RETRY_VERSION_KEY[\s\S]*markManualHandoffRetryVersion[\s\S]*getManualHandoffRetryVersion/,
   "人工 handoff retry 必須以 target version 持久限制一次");
 const retryBlock = updateHook.match(

@@ -2,9 +2,36 @@
 
 - **所屬 ADR：** [ADR-005：PWA 接管執行過程記錄及後續改善判定](ADR-005-pwa-handoff-execution-trace-and-improvement-gate.md)
 - **狀態：** S5 原核准範圍的程式實作、專責自動化驗證、桌面 Chrome integration 及 V3.11.14 production smoke 均 PASS；2026-12-02 有界人工重新接管／Worker ACK 修訂已實作，focused tests、完整 `npm run build` 與真實 Chrome generated-Service-Worker lifecycle integration 均 PASS；Android standalone 實機驗收仍待使用者執行，S5 尚未整體 EXIT PASS。
-- **日期：** 2026-11-30；2026-12-02 修訂
-- **範圍：** 完成 S4 核准的 A+B、版本資訊固定匯出入口、BUG039／PWA 診斷共用管理者權限，以及 2026-12-02 核准的有界人工重新接管／Worker ACK 最小修訂。
+- **日期：** 2026-11-30；2026-12-02 修訂；2026-12-10 更新準備效率計時診斷增補
+- **範圍：** 完成 S4 核准的 A+B、版本資訊固定匯出入口、BUG039／PWA 診斷共用管理者權限、2026-12-02 核准的有界人工重新接管／Worker ACK 最小修訂，以及 2026-12-10 核准的更新準備效率計時診斷。
 - **唯一 Next Step：** 由使用者在 Redmi Note 17／HyperOS 3 的 Android standalone PWA 完成更新接管、失敗 recovery、完整關閉重開、重啟後診斷連續性及 Super Admin 匯出入口實機驗收；Android OS build 與 Chrome／WebView 版本一併記錄。
+
+## 2026-12-10 更新準備效率計時診斷實作
+
+### 實作內容
+
+- `src/hooks/useAppUpdate.ts` 沿用既有本機診斷事件與匯出，不新增儲存機制或遠端服務。
+- 以 `performance.now()` 單調時鐘分段量測，新增 `update-preparation-start`、`worker-install-start`、`worker-installed`、`worker-preparation-result` 等事件。
+- `worker-preparation-result` 區分 `ready`／`redundant`／`timeout`，並提供 `updateCheckElapsedMs`、`workerInstallElapsedMs`、`updatePreparationElapsedMs` 及當時 Worker state。沒有觀測到 installing 起點時，安裝耗時保留 `null`，不補造數值。
+- 保留原有 `worker-update-check-complete` 與 `worker-ready-result`；更新檢查、Worker 安裝及整體準備時間分開呈現。
+- 未更動 `registration.update()` 頻率、`SKIP_WAITING`、ACK、handoff timeout、人工 retry、reload owner／gate、版本政策或更新 UI。
+
+### 本次驗證
+
+- `npm run verify:v3924-update-handoff`：PASS（包含新增計時診斷契約）。
+- `npm run test:service-worker-handoff`：PASS。
+- `npm run verify:pwa-update-policy`：PASS。
+- `npm run verify:v31011-pwa-reload-confirmation`：PASS。
+- `npm run verify:v3913-update-race`：PASS。
+- `npm run build`：PASS，exit code 0；完整專責 regression、TypeScript app/node checks、Vite production build 與 PWA build 鏈通過。
+- `git diff --check`：PASS。
+- 環境：HOWARD-NEWPC；Node v22.23.2、npm 10.9.8。
+
+### 驗收限制
+
+- 本次驗證證明計時事件契約、既有更新回歸及 build 通過；尚未以實際不同網路速度／桌面 PWA／Android standalone 更新樣本量化真實耗時分布。
+- 瀏覽器未提供個別 precache 資源的傳輸耗時，因此這些數值代表更新檢查與 Service Worker 準備階段，不代表精確網路下載速度。
+- Android standalone 原有 S5 實機驗收仍未完成；本次 build 不構成 Android 實機 PASS。
 
 ## 實作結果
 
