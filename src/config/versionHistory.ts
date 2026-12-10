@@ -14,6 +14,16 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.26",
+    date: "2026-12-10",
+    isMandatoryRelease: false,
+    notes: [
+      "日本受限 Transit 可輸入人工分鐘並套用 Time Adjustment，補強人工值保存與 RecoveryError 隔離。",
+      "修正刪除卡片後路段估算失敗時的多餘提醒。",
+      "Android／手機實機回歸列正式部署後待驗。",
+    ],
+  },
+  {
     version: "3.11.25",
     date: "2026-12-07",
     isMandatoryRelease: false,

@@ -488,7 +488,7 @@
 | 3 | 五種 Route caller 覆蓋 | 五種入口共用 `requestTravelEstimate()`，均進同一 Edge | `DECIDED`：以共用 Edge 作主要封鎖控制點，不建五套 caller guard | 前端錯誤結果呈現及所有入口傳遞／顯示契約須核對 | 五種 caller 均能收到並正確呈現同一 `service_region_restricted`；不混成 no-route／provider failure |
 | 4 | 人工估算資料契約（CURRENT） | 已確認人工分鐘數不可冒充 Google `SavedTravelEstimate` 或寫入 provider cache；資料 owner 為來源卡片，依來源卡片既有 `travelModeToNext` 偏好跟隨，不以目的卡片 Place ID／相鄰路段變動作自動失效依據 | `DECIDED`（2026-12-08 欄位契約；2026-12-09 使用者確認跟隨來源卡片的生命週期） | `manualTravelDurationMinutes?: number`；正整數且 `Number.isSafeInteger()`；不設固定產品上限；欄位缺席／`undefined` 表示未設定或清除；欄位存在即代表人工來源。持續保留至使用者明確選擇不規劃／取消，或將交通方式改為駕駛 | 欄位／單位／來源／保留及清除條件已定案；非法值及舊資料相容驗證已隨 #5 完成 |
 | 5 | 人工估算持久化／生命週期 | **Accepted 並已實作／驗證：** `manualTravelDurationMinutes` 加入來源卡片、正整數／SafeInteger UI 輸入驗證、`travelMode` merge/conflict group、來源 true→false／改 Drive／flight 清除；RecoveryError 單筆 Cloud-authoritative daily `daysData` restore、逐 Trip 隔離、避免合成空 snapshot 覆蓋畫面；保留 ADR-001 原有 managed Lease／heartbeat／Save RPC／CAS | `IMPLEMENTED／VERIFIED（V3.11.26 已正式發布）`；未新增每次保存 renew、八個 caller gate、handler tracker、DB schema／RPC | 已完成；其他功能、Weather、一般合法 Pending、DB schema／RPC 均未擴大 | TypeScript／sync verifier／workspace recovery lifecycle／ESLint／完整 build 與 postbuild PASS；Cloud row missing／invalid／query error 保留 local／Pending；不以合成空 snapshot 覆蓋可用畫面；人工欄位正整數／SafeInteger，沿用既有 `travelMode` merge/conflict；只在來源明確不規劃或改 Drive／flight 清除；ADR-001 離線只讀維持 |
-| 6 | 日本受限 Transit 的人工分鐘與 Time Adjustment 整合 | **Accepted 並已實作／驗證：** 日本 `Asia/Tokyo` Google Routes API Transit 明確回傳 `service_region_restricted` 專用；其他可正常取得 Google Transit 的區域維持既有流程 | `IMPLEMENTED／VERIFIED（V3.11.26 已正式發布）`；新增輸入入口、manual segment、精確分鐘傳播、費用/API 抑制、跨日 blocker、Apply／取消沿用原流程 | 已完成；不擴大其他區域，不改正常 Google Transit API／費用／Time Adjustment | 日本人工值輸入、Time Adjustment／order-preview 精確分鐘傳播、manual／Google segment 區分、費用/API 抑制、跨日 blocker、Apply／取消與既有流程驗證通過；其他正常區域不顯示／消費本案人工分鐘；不偽裝為 Google `SavedTravelEstimate` |
+| 6 | 日本受限 Transit 的人工分鐘與 Time Adjustment 整合 | **Accepted 並已實作／驗證：** 日本 `Asia/Tokyo` Google Routes API Transit 明確回傳 `service_region_restricted` 專用；其他可正常取得 Google Transit 的區域維持既有流程 | `IMPLEMENTED／VERIFIED（V3.11.26 已正式發布）`；新增輸入入口、manual segment、精確分鐘傳播、費用/API 抑制、跨日 blocker、Apply／取消沿用原流程；2026-12-10 核准移除排序後獨立 `order-preview` | 已完成；不擴大其他區域，不改正常 Google Transit API／費用／一般 Time Adjustment | 日本人工值輸入、一般 Time Adjustment 精確分鐘傳播、manual／Google segment 區分、費用/API 抑制、跨日 blocker、Apply／取消與既有流程驗證通過；排序保存不再提供 `order-preview`；其他正常區域不顯示／消費本案人工分鐘；不偽裝為 Google `SavedTravelEstimate` |
 | 7 | Transit 初次 cache hit bypass | production v30 source-confirmed：初次 cache hit 直接 return，不發送 Provider request | `DECIDED`：照 v30 直接回傳 cache；不加 timezone／region lookup | 無；使用者已明確糾正先前 guard 提案，保留更正歷史 | 日本與非日本初次 cache hit 均直接回傳；Provider attempt=0；不呼叫 Places／Time Zone API；Drive／Walk 不變 |
 | 8 | Transit reservation 期間二次 cache hit bypass | production v30 source-confirmed：`currentCache` hit 直接 return，不發送 Provider request | `DECIDED`：照 v30 直接回傳 `currentCache`，保留既有 cleanup／release | 無新增地區查詢；reservation 原有生命週期照 v30 | 二次 cache hit 直接回傳；Provider attempt=0；不呼叫 Places／Time Zone API；reservation 正確結束；Drive／Walk 不變 |
 
@@ -797,7 +797,7 @@
 
 - **授權與範圍：** 使用者已接受 #5／#6，並明確授權程式實作及完成後測試。#6 僅限日本 `Asia/Tokyo` Google Routes API Transit 明確回傳 `service_region_restricted`；其他可正常取得 Google Transit 規劃的地區，不顯示／建立／消費本案人工分鐘，既有 Google estimate、API 查詢、費用確認及 Time Adjustment 維持原狀。
 - **人工分鐘資料與交通面板：** `ItineraryItem.manualTravelDurationMinutes?: number` 已加入；輸入限正整數及 `Number.isSafeInteger()`。新值僅在日本受限 Transit 查詢明確回報 `service_region_restricted` 且起訖 Places 不同有效、非航班時開放。既有值重開面板仍顯示，可修改／清除，不因查詢成功或暫時錯誤自動清除。儲存沿用來源卡片保存路徑；欄位加入既有 `travelMode` merge/conflict group。來源有效納入交通計算狀態 true→false、明確改 Drive 或轉為 flight 時清除；目的卡片與路段關係變更不清除來源值。
-- **Time Adjustment：** segment 區分 Google estimate 與 manual duration。人工分鐘只在日本受限 Transit 的有效路段優先使用，精確分鐘參與首次預覽、incoming feasibility、手動抵達調整、後續站點傳播及 `order-preview`；可用人工值時不呼叫該路段 Routes API、不要求費用確認。無有效 Places 維持 reserved gap；同 Place 不建立 manual segment；flight 保持 blocker；Drive／Walk 不消費人工值。Manual segment 不 materialize 為 Google `SavedTravelEstimate`／`travelToNext`；UI 顯示「人工估算」與分鐘數、不顯示 Google distance。Google estimate 原有半小時進位及 materialization 保持。
+- **Time Adjustment：** segment 區分 Google estimate 與 manual duration。人工分鐘只在日本受限 Transit 的有效路段優先使用，精確分鐘參與一般 Time Adjustment 的首次預覽、incoming feasibility、手動抵達調整及後續站點傳播；可用人工值時不呼叫該路段 Routes API、不要求費用確認。排序保存後的獨立 `order-preview` 已於 2026-12-10 依使用者核准移除，不再屬於 #6 現行契約。無有效 Places 維持 reserved gap；同 Place 不建立 manual segment；flight 保持 blocker；Drive／Walk 不消費人工值。Manual segment 不 materialize 為 Google `SavedTravelEstimate`／`travelToNext`；UI 顯示「人工估算」與分鐘數、不顯示 Google distance。Google estimate 原有半小時進位及 materialization 保持。
 - **Apply／取消及跨日：** Apply 沿用既有 managed Lease、逐站接受及 `onSaveTripDetail()`；保存失敗保留預覽；取消不保存並維持管理模式。人工時間推算到達或後續離開時間達 24:00 時，預覽階段 blocker、Apply disabled；不設固定欄位上限。
 - **RecoveryError：** 僅處理每日卡片 Pending。單筆 RecoveryError 不進一般 conflict merge，不以合成空 snapshot 覆蓋畫面。Cloud row 可讀且有效時，只以 Cloud `daysData` 還原該 Trip，保留同一 Trip 其他 local content。Cloud row missing／invalid 或 query error 時保留 local Trip 與原始 Pending；單筆失敗不阻擋其他 Trip reconciliation。不新增 raw Pending backup、逐卡 strict validator、通用 Recovery framework、DB schema 或 RPC。
 - **實際修改檔案：** `src/types/trip.ts`、`src/services/itinerarySync.ts`、`src/utils/itineraryTimeAdjustment.ts`、`src/components/ItineraryPage.tsx`、`src/services/tripReconciliation.ts`、`src/hooks/useTripWorkspace.ts`、`scripts/verify-v370-time-adjustment.mjs`、`scripts/verify-v31012-itinerary-sync.mjs`。
@@ -810,3 +810,83 @@
   6. 完整 `npm run build`：既有 regression、production TypeScript、Vite production bundle、PWA service worker 及 postbuild browser security／weather bundle checks 均 PASS；PWA precache 66 entries。
   7. `git diff --check`。
 - **工作樹／發布：** source／tests／decision docs 已納入 V3.11.26；source commit `54b899efbe488f33f40f99f228ed2d9d2a199417`，release metadata commit `0f41b7b54648b5519ab5f1afd9f3d05b42b56be0`；annotated tag `v3.11.26` tag object `292b3ebe799f66b4db15d3730456e6db54d77652`。GitHub Pages artifact commit `ab2fbb8980abc6c4600847ce26a89f6e5f1338bb`，workflow #135／run `48348929408` build／deploy／report-build-status 全部 SUCCESS；公開 smoke 已確認 metadata `3.11.26`、首頁／metadata／SW／manifest／ios-standalone／主 JS／App chunk／ItineraryPage chunk／CSS HTTP 200。正式 `travel-route` ACTIVE v30、`weather-forecast` ACTIVE v23；無 Edge source 變更、未重部署 Edge，無新增 DB migration／schema／正式資料／Secrets／Cron／Google quota 變更。
+
+## 2026-12-10 — Time Adjustment／順序保存／當日路線重整評估（PROPOSED）
+
+### 使用者需求與授權範圍
+
+使用者確認以下需求理解正確，並要求評估及正式記錄：
+
+1. 在同一輪時間調整中，修改其中一站到達時間時，不應自動清除其他站已接受、已手動設定或應保留的時間；未變動的站點仍須顯示原本到達與離開時間，供核對下一段行程。
+2. 調整卡片順序只負責改變順序並保存；時間調整應由獨立的「調整時間」功能負責，不應把時間重新安排變成排序保存的必要步驟。
+3. 在每日行程管理列的「調整順序」左側新增「重整路線」入口。使用者明確觸發後，依當日最終卡片順序、相鄰地點及各來源卡片已設定的交通方式，重新取得當日合資格路段規劃；優先使用有效快取，無有效快取才進一步查詢。
+
+原始評估階段僅授權唯讀評估與文件記錄。使用者於 2026-12-10 另行明確核准移除排序保存後的「預覽新時間」入口及專屬 `order-preview` 流程；本次實作授權僅限此項移除及必要回歸測試／決策文件更新，不包含其餘兩項新需求、資料庫／Edge／Secrets 操作、部署或 Git commit／push。
+
+### 現況確認（source-confirmed）
+
+**A. 時間調整狀態被重算／接受狀態遺失**
+
+- `src/components/ItineraryPage.tsx:2184–2209` 的 `confirmManualTimeAdjustment()` 將固定的 `timeAdjustmentSourceItems` 傳給 `adjustTimePreviewArrival()`；接受狀態則以陣列 index 保存，並依本次變動的 index 過濾。
+- `src/utils/itineraryTimeAdjustment.ts:95–190` 的 `adjustTimePreviewArrival()` 每次都從 `sourceItems` 複製一份原始資料重新計算，而非以目前已調整的 `result.items` 作為新的時間基準。因此，先前手動調整／接受的時間可能在再次調整其他站時被原始快照覆蓋；下游時間變動也會使相應 index 的接受狀態被移除。這是目前程式結構可解釋使用者觀察到的現象，仍應以回歸案例驗證完整操作順序。
+- `src/components/ItineraryPage.tsx:4049–4058` 對未變動站點只顯示「時間不變」，沒有列出原到達與離開時間；使用者無法直接核對時間銜接。
+
+**B. 原始程式快照：排序保存與時間預覽曾是兩個操作，排序後曾提供預覽入口**
+
+- `saveOrder()`（`src/components/ItineraryPage.tsx:1855–1890`）將新順序及 `invalidateChangedTravelDestinations()` 的結果交給既有 `onSaveTripDetail()` 保存；這條路徑本身沒有呼叫 `startOrderTimePreview()`，也沒有執行時間重算。
+- 保存成功後，`showOrderSaved` 區塊（同檔約 3919–3935 行）仍顯示「原本時間尚未變更，可先預覽依新順序計算的時間」及「預覽新時間」按鈕。該按鈕會進入 `order-preview`，再執行時間計算；它是額外提供的後續操作，不是目前排序保存成功的必要條件。
+- `invalidateChangedTravelDestinations()`（`src/utils/itineraryOrder.ts:55–102`）只在有效下一個交通節點改變時清除來源卡片上的舊 Google `travelToNext`，不會在排序時自動發送 Route Edge 請求。這是避免舊路段估算被錯誤沿用，不應為了保留舊估算而取消。
+- **決策更新（2026-12-10，使用者核准）：** 排序保存後的「預覽新時間」入口及專屬 `order-preview` 流程移除；M-02 #6 的人工分鐘傳播僅保留於一般「調整時間」功能。此核准不移除一般 Time Adjustment，也不改變其人工分鐘精確傳播、Apply／取消、跨日 blocker 或其他既有行為。
+
+**C. 路線快取與查詢目前已有可重用的兩層機制**
+
+- `getSavedTravelEstimate()`（`src/utils/itineraryTravel.ts:152–217`）可檢查卡片已保存的估算是否仍有效，包含有效期限、起訖 Place key，以及 Transit 出發時間基準。
+- `requestTravelEstimate()`（`src/components/ItineraryPage.tsx:2715–2769`）呼叫既有 `getRouteEstimate()`／`travel-route` Edge；前端若先命中有效卡片估算，可不發送 Edge request。
+- `supabase/functions/travel-route/index.ts:1135–1173` 先查 `route_estimate_cache`，命中時直接回傳 `cached: true`；未命中才進 reservation／Provider 查詢流程，成功後寫入快取（約 1395–1439 行）。目前快取有效期為 30 天，cache key 包含 Trip、起訖地點、交通方式及 Transit 出發時間 bucket。
+- 因此成本必須區分：有效卡片估算命中＝不發 Edge request；卡片估算未命中但 Edge cache hit＝有 Edge request、沒有 Google Routes Provider request；Edge cache miss＝才可能產生 Provider request／配額消耗。不能把每次 Edge request 都當成一次 Google Provider 計費。
+- M-02 #6 已定案的日本受限 Transit 人工分鐘不是 Google estimate；重整路線時應沿用人工分鐘並跳過該段 Google Routes 查詢，不得覆寫人工欄位或將其偽裝成 Provider cache。
+
+### 評估方案（PROPOSED；尚未 Accepted）
+
+**1. 時間調整以卡片身分保存已接受／保留的時間**
+
+- 以穩定卡片 ID 而非陣列 index 識別每站的接受狀態。
+- 每次手動調整應以目前預覽狀態為基礎增量重算；已接受或明確保留的時間應作為後續計算的固定約束，不可因另一站重新計算而無聲消失。
+- 若上游時間變更導致已接受時間與路段可行性衝突，應明確顯示衝突／阻擋原因，交由使用者調整；不得自動清除接受狀態來迴避衝突。
+- 未變動站點顯示原時間，例如「維持不變｜到達 HH:mm → 離開 HH:mm」；有變動站點則同時顯示原時間與建議時間。
+- 驗收至少涵蓋：先接受後站，再調整前站；先調整前站，再接受後站；同一站多次調整；接受站點因上游變更而不可行；未變動站點的原到達／離開時間顯示。
+
+**2. 排序保存不觸發時間重算**
+
+- 排序儲存只保存卡片順序及必要的舊 Google estimate 失效結果，不呼叫時間調整、不發路線規劃請求、不改寫卡片到達／離開時間。
+- 時間變更一律由「調整時間」入口操作。
+- 排序成功提示應清楚表示「順序已儲存，原時間未變更」，避免讓使用者誤以為必須再完成時間預覽才能保存順序。
+- **已定案（2026-12-10）：** 使用者明確核准移除排序成功後的「預覽新時間」按鈕及專屬 `order-preview` 流程；不再保留為排序後的可選操作。
+
+**3. 新增當日「重整路線」**
+
+- 入口放在每日行程管理列，位於「調整順序」左側；只由使用者明確點擊觸發，不因排序保存或時間調整自動觸發。
+- 以當日最終卡片順序，沿用既有交通節點規則建立每一段相鄰路線；使用來源卡片設定的交通方式。
+- 跳過未納入交通計算、未確認地點、起訖相同及航班等不符合既有規劃資格的路段。
+- 日本受限 Transit 若有合法人工分鐘，保留並使用人工值，不呼叫 Google Routes API；不得覆寫 `manualTravelDurationMinutes`。
+- 每段先檢查有效的卡片估算；命中即沿用。未命中才呼叫既有 Route Edge，由 Edge 再檢查共享快取；Edge cache hit 直接採用，只有 cache miss 才進 Provider 流程。
+- 成功取得的 Google estimate 寫回該路段來源卡片；整日結果透過既有保存／Pending／CAS 管線保存，避免逐段獨立保存造成中間狀態。
+- 部分路段失敗時，保留成功結果並明確標示失敗路段及可再次重整的入口；不得恢復已失效的舊端點估算，也不得因單一路段失敗而丟棄整日成功結果。
+- 必須沿用既有 managed Trip Lease、revision／rebase 與保存競態保護；路線重整不修改卡片時間、不自動進入 Time Adjustment。
+- 此為使用者主動觸發的「整日路線刷新」，與 ADR-006 的「卡片地點變更後只重估受影響相鄰路段」是不同入口及觸發條件；不改寫 ADR-006 的自動重估範圍、保存時序或驗收條件。優先重用既有 Route Edge／快取，不另建 API 或快取服務。
+
+### 狀態、未完成驗證與下一步
+
+- **狀態：部分決策已 Accepted，其餘仍 PROPOSED。** 2026-12-10 已 Accepted 的範圍只有移除排序後 `order-preview` 入口／流程；時間調整狀態保留及當日路線重整仍為候選方案，尚未取得實作授權，也不修改 ADR-006。
+- 已確認時間調整重算使用原始快照、接受狀態以 index 保存、未變動列缺少原時間顯示、排序保存不自動呼叫時間預覽，以及 Route Edge 具備 cache-first 查詢流程。
+- **已完成的核准項目（2026-12-10）：** 移除排序成功後「預覽新時間」按鈕及專屬 `order-preview` state／啟動流程；排序成功提示改為說明原到達／離開時間不變，時間變更請使用獨立「調整時間」。一般 Time Adjustment 保留，標題、起點選擇、預覽、取消及套用均維持一般調整語意。
+- **驗證：** 先將 `verify:v3922-time-preview` 更新為拒絕 `order-preview` 與排序後預覽入口；修正前測試因仍存在按鈕而按預期 FAIL。修改完成後 `npm run verify:v3922-time-preview` PASS；完整 `npm run build` PASS（含專案既有驗證鏈、TypeScript、Vite production build、PWA precache 66 entries 及 postbuild security／weather bundle checks）；`git diff --check` PASS。執行環境為公司主機 TPEPC-TM7503-01，Node v22.23.2／npm 10.9.8。
+- 原本實作階段未修改 DB／Edge／Secrets，未部署、未 commit／push；未進行 Android／手機實機驗收。其後使用者於 2026-12-10 另行要求將本次變更訂為 V3.11.27 並進行標準發布流程，發布授權依 `docs/08_開發規範.md` 第十四節執行，僅涵蓋已核准的排序後 `order-preview` 移除。
+- **本次已核准的唯一產品實作範圍：** 移除排序成功後的「預覽新時間」入口及專屬 `order-preview` 模式；一般「調整時間」功能維持原樣。時間調整狀態保留及當日路線重整兩項需求仍待另行核准。
+
+## 2026-12-10 — V3.11.27 一般 Patch 發布候選
+
+- **版本設定：** `3.11.27`；上一版 `3.11.26`；最低支援版本 `3.9.27`；`forceUpdate=false`。Release notes 僅記錄排序後預覽入口／流程移除、排序不改變到達／離開時間，以及保留獨立 Time Adjustment。
+- **驗證：** `npm run verify:release-history` PASS；`npm run verify:v3922-time-preview` PASS；全專案 `npm run lint` PASS；`npm run verify:docs-links` PASS（194 份 Markdown／494 個本地目標）；完整 `npm run build` PASS（既有 regression、前端／Node TypeScript、Vite 8.0.16／1949 modules、PWA precache 66 entries／6967.24 KiB、browser-security／weather-bundle postbuild）。`git diff --check` PASS。
+- **正式環境影響：** 本次僅修改前端、版本 metadata、版本歷史及決策／發布文件；無 Edge Function、DB migration／schema、正式資料、Secrets、Cron 或 Google API quota 變更。Android／手機實機驗收尚未執行。
+- **發布狀態：** 本紀錄更新時仍為 `develop` 發布候選；commit／push、main 收斂、annotated tag、GitHub Pages 部署及公開端 smoke 尚待完成。時間調整狀態保留與當日路線重整仍維持 PROPOSED，未納入 V3.11.27。

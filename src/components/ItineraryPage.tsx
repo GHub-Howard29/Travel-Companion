@@ -503,7 +503,6 @@ export const ItineraryPage = ({
   const [copySaveError, setCopySaveError] = useState<string | null>(null);
   const [copySuccess, setCopySuccess] = useState<string | null>(null);
   const [isTimeAdjustmentMode, setIsTimeAdjustmentMode] = useState(false);
-  const [timeAdjustmentEntry, setTimeAdjustmentEntry] = useState<"manual" | "order-preview">("manual");
   const [timeAdjustmentStartIndex, setTimeAdjustmentStartIndex] = useState<number | null>(null);
   const [timeAdjustmentArrival, setTimeAdjustmentArrival] = useState("");
   const [timeAdjustmentDeparture, setTimeAdjustmentDeparture] = useState("");
@@ -1346,7 +1345,6 @@ export const ItineraryPage = ({
     timeAdjustmentRequestIdRef.current += 1;
     setTimeAdjustmentSourceItems([]);
     setIsTimeAdjustmentMode(false);
-    setTimeAdjustmentEntry("manual");
     setTimeAdjustmentStartIndex(null);
     setTimeAdjustmentArrival("");
     setTimeAdjustmentDeparture("");
@@ -1787,7 +1785,6 @@ export const ItineraryPage = ({
     resetTimeAdjustment();
     resetOrder();
     setShowOrderSaved(false);
-    setTimeAdjustmentEntry("manual");
     setTimeAdjustmentSaveNotice(null);
     setTimeAdjustmentSourceItems(currentDayEvents.map((item) => ({ ...item })));
     setIsTimeAdjustmentMode(true);
@@ -1796,37 +1793,6 @@ export const ItineraryPage = ({
     setTimeAdjustmentDeparture("");
     setTimeAdjustmentResult(null);
     setTimeAdjustmentSaveError(null);
-  };
-
-  const startOrderTimePreview = () => {
-    if (!canManageItinerary || !isManageMode || !hasManagedTripLease || managedLeaseTripIdRef.current !== trip.id || editLeaseStatus !== "ready" || hasRemoteLeaseOnActiveDay) {
-      setOrderSaveError(hasRemoteLeaseOnActiveDay
-        ? "本日有卡片正在其他裝置編輯，無法調整時間。"
-        : "目前無法確認卡片編輯鎖定狀態；請稍後重試。");
-      return;
-    }
-    resetForm();
-    resetTimeAdjustment();
-    resetOrder();
-    setShowOrderSaved(false);
-    const events = trip.content.daysData[String(activeDay)] ?? [];
-    setTimeAdjustmentSourceItems(events.map((item) => ({ ...item })));
-    const startIndex = getTravelNodeIndexes(events)[0] ?? null;
-    const arrivalTime = startIndex === null ? "" : events[startIndex]?.time || "";
-    const departureTime =
-      startIndex === null ? "" : events[startIndex]?.departureTime || events[startIndex]?.time || "";
-    setTimeAdjustmentEntry("order-preview");
-    setIsTimeAdjustmentMode(true);
-    setTimeAdjustmentStartIndex(startIndex);
-    setTimeAdjustmentArrival(arrivalTime);
-    setTimeAdjustmentDeparture(departureTime);
-    setTimeAdjustmentResult(null);
-    setTimeAdjustmentSaveError(
-      startIndex === null ? "本日沒有可納入交通計算的活動。" : null,
-    );
-    if (startIndex !== null) {
-      void prepareTimeAdjustment(startIndex, arrivalTime, departureTime);
-    }
   };
 
   const startOrderAdjustment = () => {
@@ -2165,7 +2131,7 @@ export const ItineraryPage = ({
         requestAnimationFrame(() => focusAndRevealControl(
           blocker.focusTarget === "departure"
             ? "time-adjustment-departure"
-            : blocker.focusTarget === "arrival" && timeAdjustmentEntry === "manual"
+            : blocker.focusTarget === "arrival"
               ? "time-adjustment-arrival"
               : "time-adjustment-result",
         ));
@@ -3919,10 +3885,9 @@ export const ItineraryPage = ({
           {showOrderSaved && (
             <section className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3" aria-label="順序儲存完成" role="status">
               <p className="text-sm font-bold text-emerald-900">順序已儲存</p>
-              <p className="mt-1 text-xs leading-relaxed text-emerald-800">原本時間尚未變更，可先預覽依新順序計算的時間。</p>
-              <div className="mt-3 flex justify-end gap-2">
+              <p className="mt-1 text-xs leading-relaxed text-emerald-800">原本到達與離開時間均未變更；如需調整時間，請使用獨立的「調整時間」功能。</p>
+              <div className="mt-3 flex justify-end">
                 <button type="button" onClick={() => setShowOrderSaved(false)} className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50">完成</button>
-                <button type="button" onClick={startOrderTimePreview} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800">預覽新時間</button>
               </div>
             </section>
           )}
@@ -3939,17 +3904,15 @@ export const ItineraryPage = ({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h4 className="text-sm font-bold text-emerald-900">
-                    {timeAdjustmentEntry === "order-preview" ? "新時間預覽" : "時間調整模式"}
+                    時間調整模式
                   </h4>
                   <p className="mt-1 text-xs leading-relaxed text-emerald-800">
-                    {timeAdjustmentEntry === "order-preview"
-                      ? "尚未修改正式行程，可逐項接受或調整建議時間。"
-                      : "選擇起點，預覽後續時間"}
+                    選擇起點，預覽後續時間
                   </p>
                 </div>
                 <button type="button" onClick={resetTimeAdjustment} className="rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50">退出</button>
               </div>
-              {timeAdjustmentStartIndex !== null && timeAdjustmentEntry === "manual" && (
+              {timeAdjustmentStartIndex !== null && (
                 <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
                   <label className="space-y-1">
                     <span className="text-xs font-bold text-slate-700">新的到達時間</span>
@@ -4015,9 +3978,6 @@ export const ItineraryPage = ({
                     {isTimeAdjustmentLoading ? "正在計算…" : "預覽調整"}
                   </button>
                 </div>
-              )}
-              {timeAdjustmentEntry === "order-preview" && isTimeAdjustmentLoading && (
-                <p className="mt-3 text-xs font-semibold text-emerald-700" role="status">正在建立新時間預覽…</p>
               )}
               {timeAdjustmentResult && (
                 <div id="time-adjustment-result" tabIndex={-1} className="mt-3 rounded-lg border border-emerald-100 bg-white p-3 outline-none focus:ring-2 focus:ring-emerald-500">
@@ -4115,8 +4075,8 @@ export const ItineraryPage = ({
                   )}
                   {timeAdjustmentSaveError && <p className="mt-3 text-xs text-rose-700" role="alert">{timeAdjustmentSaveError}</p>}
                   <div className="mt-3 flex justify-end gap-2">
-                    <button type="button" onClick={resetTimeAdjustment} disabled={isTimeAdjustmentSaving} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50">{timeAdjustmentEntry === "order-preview" ? "取消預覽" : "取消調整"}</button>
-                    <button type="button" onClick={() => void applyTimeAdjustment()} disabled={Boolean(timeAdjustmentResult.blocker) || isTimeAdjustmentSaving} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50">{isTimeAdjustmentSaving ? "正在套用…" : timeAdjustmentEntry === "order-preview" ? "套用新時間" : "套用調整"}</button>
+                    <button type="button" onClick={resetTimeAdjustment} disabled={isTimeAdjustmentSaving} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50">取消調整</button>
+                    <button type="button" onClick={() => void applyTimeAdjustment()} disabled={Boolean(timeAdjustmentResult.blocker) || isTimeAdjustmentSaving} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50">{isTimeAdjustmentSaving ? "正在套用…" : "套用調整"}</button>
                   </div>
                 </div>
               )}
@@ -4513,7 +4473,6 @@ export const ItineraryPage = ({
               )}
               {canAdjustItineraryTime &&
                 isTimeAdjustmentMode &&
-                timeAdjustmentEntry === "manual" &&
                 isIncludedInTravelCalculation(event) && (
                 <div className="mt-3 flex justify-end border-t border-slate-100 pt-3">
                   <button

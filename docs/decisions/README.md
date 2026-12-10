@@ -6,7 +6,7 @@
 
 **文件治理：** 重要提案、使用者糾正及決策狀態依 [08 開發規範](../08_開發規範.md) 記錄；原提案及糾正沿革保留於所屬權威主檔／階段文件，索引僅提供定位入口，不複製長篇證據。
 
-**近期決策歷程入口（2026-12-06～2026-12-10）：** 日本 Transit 供應商排除、Google Routes API 日本限制、方案 B 驗收、#4～#6 人工分鐘／Time Adjustment 契約、使用者糾正與簡化方案，均保留於 [M-02 主檔](active/M-02-map-evidence-gap-and-minimal-proof.md) 的日期標題紀錄；原提案、CORRECTED／SUPERSEDED、核准內容及驗收證據均以該主檔為準。索引不重貼快照，避免與主檔分叉。其他 ADR 的現行階段紀錄以主檔連結之階段文件為準；只有階段紀錄經核准歸檔後，才由 `history/` 原檔及主檔更新後的連結追溯。
+**近期決策歷程入口（2026-12-06～2026-12-10）：** 日本 Transit 供應商排除、Google Routes API 日本限制、方案 B 驗收、#4～#6 人工分鐘／Time Adjustment 契約、使用者糾正與簡化方案，以及 2026-12-10 Time Adjustment 狀態保留／排序解耦／當日路線重整評估（其中排序後 `order-preview` 已核准移除，其餘需求仍為 PROPOSED），均保留於 [M-02 主檔](active/M-02-map-evidence-gap-and-minimal-proof.md) 的日期標題紀錄；原提案、CORRECTED／SUPERSEDED、核准內容及驗收證據均以該主檔為準。索引不重貼快照，避免與主檔分叉。其他 ADR 的現行階段紀錄以主檔連結之階段文件為準；只有階段紀錄經核准歸檔後，才由 `history/` 原檔及主檔更新後的連結追溯。
 
 ## 有效決策
 
@@ -19,7 +19,7 @@
 | [ADR-004](active/ADR-004-other-info-mirrored-view-order.md) | 交通資訊映射至自駕須知與雙頁獨立排序 | Accepted | 本機 CRUD 入口已驗證；仍需保存／編輯／刪除、reload、跨裝置讀回及實機驗收。 | [ADR-004](active/ADR-004-other-info-mirrored-view-order.md) |
 | [ADR-005](active/ADR-005-pwa-handoff-execution-trace-and-improvement-gate.md) | PWA 接管執行記錄、診斷匯出及管理者入口 | Accepted | S5 尚未整體 Exit PASS；依 S5 文件完成 Android standalone 實機驗收及剩餘證據。 | [ADR-005](active/ADR-005-pwa-handoff-execution-trace-and-improvement-gate.md) |
 | [ADR-006](active/ADR-006-card-location-change-route-reestimate.md) | 卡片地點變更後重新估算相鄰路段 | Accepted（僅核准行為與方向） | 實作前仍須完成 revision 保護、部分失敗及 CAS 競爭處理評估；程式修改另需授權。 | [ADR-006](active/ADR-006-card-location-change-route-reestimate.md) |
-| [M-02](active/M-02-map-evidence-gap-and-minimal-proof.md) | Map 遺留問題、新發現缺陷與功能驗收 | Accepted 範圍內持續進行 | #5／#6 已完成本機實作及驗證，M-02 主檔記載 V3.11.26 已發布；其餘 Map 遺留項與 Android standalone 驗收依主檔追蹤。 | [M-02](active/M-02-map-evidence-gap-and-minimal-proof.md) |
+| [M-02](active/M-02-map-evidence-gap-and-minimal-proof.md) | Map 遺留問題、新發現缺陷與功能驗收 | Accepted 範圍內持續進行 | 排序後 `order-preview` 已核准移除並納入 V3.11.27 一般 Patch 候選；focused regression、release-history、lint、docs-links、完整 production build 均 PASS；Git／tag／正式部署尚未完成。Time Adjustment 狀態保留及當日路線重整仍為 PROPOSED。 | [M-02](active/M-02-map-evidence-gap-and-minimal-proof.md) |
 | [DIAG-01](active/DIAG-01-shared-diagnostics-architecture.md) | 共用診斷架構 | 部分 Accepted | 依主檔核對仍待完成的 Edge log 可用性、正式查閱及實機驗證；不重做已 PASS 的本機整合項。 | [DIAG-01](active/DIAG-01-shared-diagnostics-architecture.md) |
 
 ## 調查專線入口
