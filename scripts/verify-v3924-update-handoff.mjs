@@ -128,8 +128,28 @@ assert.doesNotMatch(workerAck, /self\.skipWaiting\(/,
 const updatePrompt = readFileSync("src/components/UpdatePrompt.tsx", "utf8");
 const versionInfo = readFileSync("src/components/VersionInfoModal.tsx", "utf8");
 const app = readFileSync("src/App.tsx", "utf8");
-assert.match(updatePrompt, /handoffRecoveryRequired && canRetryHandoff[\s\S]*重新接管/,
-  "只有符合條件時才顯示真正的重新接管按鈕");
+assert.match(updatePrompt, /isHandoffRetryScreen[\s\S]*canRetryHandoff[\s\S]*再試一次/,
+  "handoff recovery 畫面只在符合條件時提供一次「再試一次」按鈕");
+assert.match(updatePrompt, /isHandoffRetryScreen[\s\S]*畫面更新沒有完成，請再試一次。/,
+  "handoff recovery 畫面使用面向使用者的精簡文案");
+const handoffRetryScreen = updatePrompt.match(
+  /\{isHandoffRetryScreen \? \(([\s\S]*?)\n        \) : \(/,
+)?.[1] ?? "";
+assert.doesNotMatch(handoffRetryScreen, /稍後更新|重新接管|Service Worker 控制|handoff timeout/,
+  "handoff recovery 畫面不得出現稍後更新或技術性接管文字");
+assert.match(handoffRetryScreen, /onRetryHandoff[\s\S]*再試一次/,
+  "再試一次必須沿用原本的單次 Worker handoff retry callback");
+assert.match(updatePrompt, /isCompletedScreen[\s\S]*目前已是最新版本。/,
+  "更新成功畫面只顯示最新版本確認");
+const completedScreen = updatePrompt.match(
+  /\{!isCompletedScreen && !isHandoffRetryScreen && \(([\s\S]*?)\n        \)\}\s*\n\s*\{isHandoffRetryScreen \?/,
+)?.[1] ?? "";
+assert.match(completedScreen, /releaseNotes\.map|releaseDate/,
+  "更新成功畫面排除內容區塊，內容區塊仍留在一般更新畫面");
+assert.match(updatePrompt, /\{!isCompletedScreen && !isHandoffRetryScreen && \(/,
+  "版本資訊、發布日期及更新內容只在一般更新畫面渲染");
+assert.match(updatePrompt, /isCompletedScreen \|\| isMandatoryUpdate[\s\S]*我知道了/,
+  "更新成功畫面只提供我知道了按鈕");
 assert.doesNotMatch(updatePrompt, /重新啟動 App|onRestart/,
   "錯誤 UI 不得再顯示與實際行為不符的重新啟動 App 按鈕");
 assert.match(updatePrompt, /updateError && !handoffRecoveryRequired[\s\S]*重試更新/,

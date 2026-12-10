@@ -4,7 +4,7 @@
  * 只負責顯示版本資訊與更新按鈕。
  * Service Worker 更新流程由 useAppUpdate 控制。
  */
-import { RefreshCw, X } from "lucide-react";
+import { CheckCircle2, RefreshCw, X } from "lucide-react";
 import type { AppUpdatePhase, AppUpdatePromptMode } from "../hooks/useAppUpdate";
 
 type UpdatePromptProps = {
@@ -45,8 +45,10 @@ export function UpdatePrompt({
   if (!isOpen) return null;
 
   const isUpdateAvailable = mode === "update";
-  const updateMessage = !isUpdateAvailable
-    ? "目前已經是最新版本，以下是本次更新內容"
+  const isHandoffRetryScreen = isUpdateAvailable && Boolean(updateError) && handoffRecoveryRequired;
+  const isCompletedScreen = !isUpdateAvailable;
+  const updateMessage = isCompletedScreen
+    ? "目前已是最新版本。"
     : isMandatoryUpdate
       ? "本次更新必須安裝才能繼續使用"
       : "可以馬上更新，也可以稍後再更新";
@@ -71,18 +73,24 @@ export function UpdatePrompt({
         <div className="shrink-0 flex items-start justify-between gap-3 border-b border-slate-100 px-4 py-3">
           <div className="flex items-center gap-2">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-              <RefreshCw size={17} />
+              {isCompletedScreen ? <CheckCircle2 size={18} /> : <RefreshCw size={17} />}
             </span>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                {isUpdateAvailable ? "發現新版本" : `已更新至 V${latestVersion}`}
+                {isHandoffRetryScreen
+                  ? "更新尚未完成"
+                  : isCompletedScreen
+                    ? `已更新至 V${latestVersion}`
+                    : "發現新版本"}
               </h2>
               <p className="text-xs text-slate-500">
-                {updateMessage}
+                {isHandoffRetryScreen
+                  ? "畫面更新沒有完成，請再試一次。"
+                  : updateMessage}
               </p>
             </div>
           </div>
-          {isUpdateAvailable && !isMandatoryUpdate && (
+          {isUpdateAvailable && !isMandatoryUpdate && !isHandoffRetryScreen && (
             <button
               type="button"
               onClick={onDismiss}
@@ -95,7 +103,8 @@ export function UpdatePrompt({
           )}
         </div>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
+        {!isCompletedScreen && !isHandoffRetryScreen && (
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
           <div className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1 text-sm">
             {isUpdateAvailable ? (
               <>
@@ -136,57 +145,71 @@ export function UpdatePrompt({
             </div>
           )}
 
-          {isUpdateAvailable && updateError && (
+          {isUpdateAvailable && updateError && !handoffRecoveryRequired && (
             <div
               role="alert"
               className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold leading-relaxed text-rose-800"
             >
               <p>{updateError}</p>
-              {handoffRecoveryRequired && canRetryHandoff ? (
-                <>
-                  <p className="mt-2 font-normal text-rose-700">只會對目前等待中的新版 Worker 再嘗試一次接管，不會重新下載。</p>
-                  <button
-                    type="button"
-                    onClick={onRetryHandoff}
-                    disabled={isChecking}
-                    className="mt-3 flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-rose-300 bg-white px-3 text-sm font-bold text-rose-800 hover:bg-rose-100 disabled:cursor-wait disabled:opacity-60"
-                  >
-                    <RefreshCw size={15} />
-                    重新接管
-                  </button>
-                </>
-              ) : handoffRecoveryRequired ? (
-                <p className="mt-2 font-normal text-rose-700">請從 Android 最近使用的 App 完整關閉 Travel-Companion，再重新開啟。不要只重新整理頁面。</p>
-              ) : null}
             </div>
           )}
+          {handoffRecoveryRequired && !canRetryHandoff && (
+            <p className="text-center text-xs leading-relaxed text-slate-500">
+              請從 Android 最近使用的 App 完整關閉 Travel-Companion，再重新開啟。
+            </p>
+          )}
         </div>
+        )}
 
-        <div
-          className={`grid min-h-[68px] shrink-0 gap-2 border-t border-slate-100 bg-white px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] ${
-            !isUpdateAvailable || isMandatoryUpdate || (updateError && handoffRecoveryRequired) ? "grid-cols-1" : "grid-cols-2"
-          }`}
-        >
-          {isUpdateAvailable && !isMandatoryUpdate && (
-            <button
-              type="button"
-              onClick={onDismiss}
-              className="flex min-h-11 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold leading-none text-slate-600 hover:bg-slate-50"
-            >
-              {secondaryActionLabel}
-            </button>
-          )}
-          {(!updateError || !isUpdateAvailable || !handoffRecoveryRequired) && (
-            <button
-              type="button"
-              onClick={isUpdateAvailable ? onUpdate : onDismiss}
-              disabled={isChecking}
-              className="flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-3 text-sm font-bold leading-none text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-70"
-            >
-              {isUpdateAvailable ? primaryActionLabel : "我知道了"}
-            </button>
-          )}
-        </div>
+        {isHandoffRetryScreen ? (
+          <div className="shrink-0 border-t border-slate-100 bg-white px-4 py-4">
+            {canRetryHandoff ? (
+              <button
+                type="button"
+                onClick={onRetryHandoff}
+                disabled={isChecking}
+                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 text-base font-bold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60"
+              >
+                <RefreshCw size={17} className={isChecking ? "animate-spin" : undefined} />
+                再試一次
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onDismiss}
+                className="flex min-h-12 w-full items-center justify-center rounded-lg bg-slate-800 px-4 text-base font-bold text-white hover:bg-slate-900"
+              >
+                我知道了
+              </button>
+            )}
+          </div>
+        ) : (
+          <div
+            className={`grid min-h-[68px] shrink-0 gap-2 border-t border-slate-100 bg-white px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] ${
+              isCompletedScreen || isMandatoryUpdate || (updateError && handoffRecoveryRequired) ? "grid-cols-1" : "grid-cols-2"
+            }`}
+          >
+            {isUpdateAvailable && !isMandatoryUpdate && (
+              <button
+                type="button"
+                onClick={onDismiss}
+                className="flex min-h-11 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold leading-none text-slate-600 hover:bg-slate-50"
+              >
+                {secondaryActionLabel}
+              </button>
+            )}
+            {(!updateError || !isUpdateAvailable || !handoffRecoveryRequired) && (
+              <button
+                type="button"
+                onClick={isUpdateAvailable ? onUpdate : onDismiss}
+                disabled={isChecking}
+                className="flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-3 text-sm font-bold leading-none text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-70"
+              >
+                {isUpdateAvailable ? primaryActionLabel : "我知道了"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

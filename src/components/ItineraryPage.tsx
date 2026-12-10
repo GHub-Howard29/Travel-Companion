@@ -4158,7 +4158,9 @@ export const ItineraryPage = ({
               ? getSavedTravelEstimate(event, nextTravelEvent, "itinerary-card-render")
               : null;
             const preferredMode = getPreferredTravelMode(event);
-            const hasSavedTravelPreference = Boolean(event.travelModeToNext || event.travelToNext);
+            const hasManualTravelDuration = Number.isSafeInteger(event.manualTravelDurationMinutes) &&
+              (event.manualTravelDurationMinutes ?? 0) > 0;
+            const hasSavedTravelPreference = Boolean(event.travelModeToNext || event.travelToNext || hasManualTravelDuration);
             const warning = nextTravelEvent
               ? getTravelTimeWarning(event, nextTravelEvent, estimate)
               : null;
@@ -4561,6 +4563,11 @@ export const ItineraryPage = ({
                       {estimate ? (
                         <span>
                           約 {formatTravelDuration(estimate.durationSeconds)} · {formatTravelDistance(estimate.distanceMeters)}
+                        </span>
+                      ) : hasManualTravelDuration ? (
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                          <span>{event.manualTravelDurationMinutes} 分鐘</span>
+                          <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">人工估算</span>
                         </span>
                       ) : preferredMode === "transit" && hasSavedTravelPreference ? (
                         <span>規劃結果無法順利取得，請連接 Google Maps 確認</span>
