@@ -566,6 +566,7 @@ export const createTripRecord = (
     content: {
       mode,
       showLunarDate: input.showLunarDate,
+      showJapaneseWeekday: input.showJapaneseWeekday,
       days,
       custom_tab_1: {
         subtitle: "旅程備忘錄",
@@ -712,6 +713,7 @@ export const updateTripRecord = (
       ...currentRecord.detail.content,
       mode,
       showLunarDate: input.showLunarDate,
+      showJapaneseWeekday: input.showJapaneseWeekday,
       days,
       participantEmailMap,
       otherInfoItems: ensureSpecialInfoItems(
@@ -775,6 +777,7 @@ export const createTripRecordFromExisting = (
       ...detail.content,
       mode,
       showLunarDate: input.showLunarDate,
+      showJapaneseWeekday: input.showJapaneseWeekday,
       days,
       participantEmailMap,
       otherInfoItems: ensureSpecialInfoItems(

@@ -79,7 +79,7 @@ import {
   materializeTimeAdjustmentEstimates,
   type TimeAdjustmentResult,
 } from "../utils/itineraryTimeAdjustment";
-import { getItineraryDayDate, getLunarDateLabel, getWeekdayLabel } from "../utils/itineraryDate";
+import { getItineraryDayDate, getJapaneseWeekdayLabel, getLunarDateLabel, getWeekdayLabel } from "../utils/itineraryDate";
 import { refreshItineraryRoutes } from "../utils/itineraryRouteRefresh";
 import { getItineraryDayButtonClasses } from "../utils/itineraryDayStyle";
 import {
@@ -1775,6 +1775,9 @@ export const ItineraryPage = ({
 
   const activeDayDate = getItineraryDayDate(trip.departureDate, activeDay);
   const activeDayWeekday = activeDayDate ? getWeekdayLabel(activeDayDate) : null;
+  const activeDayJapaneseWeekday = trip.content.showJapaneseWeekday === true && activeDayDate
+    ? getJapaneseWeekdayLabel(activeDayDate)
+    : null;
   const activeDayLunarDate = trip.content.showLunarDate !== false && activeDayDate
     ? getLunarDateLabel(activeDayDate)
     : null;
@@ -3869,7 +3872,11 @@ export const ItineraryPage = ({
             aria-current={isActive ? "page" : undefined}
             className={`rounded-lg border px-1 py-2 text-xs font-semibold shadow-sm transition-all ${colorClass}`}
           >
-            D{day}
+            D{day}{trip.content.showJapaneseWeekday === true && dayDate && (
+              <span className="ml-0.5">
+                （{getJapaneseWeekdayLabel(dayDate)}）
+              </span>
+            )}
           </button>
           );
         })}
@@ -3882,6 +3889,7 @@ export const ItineraryPage = ({
                 <>
                   {" · "}{activeDayDate.slice(5).replace("-", "/")}
                   {activeDayWeekday && `（${activeDayWeekday.replace(/^星期/, "")}）`}
+                  {activeDayJapaneseWeekday && `（${activeDayJapaneseWeekday}）`}
                   {activeDayLunarDate && <span className="text-slate-400">{`（${activeDayLunarDate}）`}</span>}
                 </>
               )}
@@ -3936,11 +3944,8 @@ export const ItineraryPage = ({
 
       {(isManageMode || isTimeAdjustmentMode) && (
         <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-800">
-              Day {activeDay} 行程管理
-            </h3>
-            <div className="flex shrink-0 flex-wrap justify-end gap-2">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap justify-start gap-2">
               <button
                 type="button"
                 onClick={() => void refreshCurrentDayRoutes()}
@@ -3982,6 +3987,9 @@ export const ItineraryPage = ({
                     : "新增活動"}
               </button>
             </div>
+            <h3 className="text-sm font-bold text-slate-800">
+              Day {activeDay} 行程管理
+            </h3>
           </div>
 
           {!isSignedIn ? (

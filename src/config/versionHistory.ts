@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.29",
+    date: "2026-12-10",
+    isMandatoryRelease: false,
+    notes: [
+      "修正一般 Chrome 與非 standalone 瀏覽器可顯示非強制更新提示；mandatory 更新政策與既有 PWA handoff 不變。",
+      "Android standalone 實機回歸列部署後待驗。",
+    ],
+  },
+  {
     version: "3.11.28",
     date: "2026-12-10",
     isMandatoryRelease: false,

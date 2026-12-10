@@ -247,7 +247,10 @@ export const TripEditorModal = ({
   );
   const [dayCount, setDayCount] = useState(tripDetail?.content.days.length ?? 1);
   const [showLunarDate, setShowLunarDate] = useState(
-    tripDetail?.content.showLunarDate !== false,
+    mode === "create" ? false : tripDetail?.content.showLunarDate !== false,
+  );
+  const [showJapaneseWeekday, setShowJapaneseWeekday] = useState(
+    mode === "create" ? false : tripDetail?.content.showJapaneseWeekday === true,
   );
   const [tripMode, setTripMode] = useState<TripMode>(() =>
     getInitialTripMode(trip, tripDetail),
@@ -675,6 +678,7 @@ export const TripEditorModal = ({
       departureDate,
       dayCount,
       showLunarDate,
+      showJapaneseWeekday,
       mode: tripMode,
       participants: nextParticipants,
       participantEmailMap,
@@ -1166,6 +1170,23 @@ export const TripEditorModal = ({
           />
         </label>
 
+        <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
+          <span>
+            <span className="block text-sm font-bold text-slate-700">顯示日本星期表示</span>
+            <span className="mt-0.5 block text-xs text-slate-500">
+              在每日行程日期旁顯示日本常用星期代號（日、月、火、水、木、金、土）。
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={showJapaneseWeekday}
+            onChange={(event) => setShowJapaneseWeekday(event.target.checked)}
+            className="h-5 w-9 shrink-0 accent-emerald-700"
+            aria-label="顯示日本星期表示"
+          />
+        </label>
+
         {canManageEditors && (
           <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
             <span>
@@ -1254,14 +1275,27 @@ export const TripEditorModal = ({
           </label>
         </div>
 
-        <button
-          type="submit"
-          disabled={isSaving || isDeleting}
-          className="w-full flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60"
-        >
-          <Save size={16} />
-          {isSaving ? "儲存中..." : "儲存旅程"}
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              releaseFocusedControl();
+              onClose();
+            }}
+            disabled={isSaving || isDeleting}
+            className="rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            disabled={isSaving || isDeleting}
+            className="flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+          >
+            <Save size={16} />
+            {isSaving ? "儲存中..." : "儲存旅程"}
+          </button>
+        </div>
 
         {mode === "edit" && onDelete && canManageEditors && (
           <div className="border-t border-slate-100 pt-3">

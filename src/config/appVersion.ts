@@ -1,17 +1,19 @@
 /** App 發布版本設定；須與 public/app-version.json 保持一致。 */
-export const APP_VERSION = "3.11.29";
+export const APP_VERSION = "3.11.30";
 
 /**
  * 最近一次已發布版本；此版本必須存在於 versionHistory.ts。
  * production build 會驗證這個規則，避免升版後遺漏版本歷史。
  */
-export const PREVIOUS_RELEASE_VERSION = "3.11.28";
+export const PREVIOUS_RELEASE_VERSION = "3.11.29";
 
-export const RELEASE_DATE = "2026-12-10";
+export const RELEASE_DATE = "2026-12-11";
 
 export const RELEASE_NOTES = [
   "此為一般 Patch 更新，不強制更新。",
-  "修正一般 Chrome 與非 standalone 瀏覽器未顯示非強制更新提示的問題；保留 mandatory 更新政策與既有 PWA 接管流程。",
+  "新增旅程時，顯示農曆日期與顯示日本星期表示預設皆為關閉；編輯既有旅程仍保留原設定。",
+  "修正西曆日期轉換日本一字星期代號的計算，並補強日期驗證。",
+  "調整每日行程管理操作列與編輯旅程取消／儲存按鈕配置。",
 ];
 
 /** 目前版本發布時保存的更新政策；不隨執行中客戶端是否已達最低版本而改變。 */

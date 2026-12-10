@@ -30,6 +30,7 @@ export interface TripEditorInput {
   departureDate: string;
   dayCount: number;
   showLunarDate: boolean;
+  showJapaneseWeekday: boolean;
   mode: TripMode;
   participants: string[];
   participantEmailMap: Record<string, string>;
@@ -177,6 +178,8 @@ export interface TripDetail {
     testPurpose?: "three-way-sync";
     /** 未設定時沿用舊旅程行為：顯示農曆日期。 */
     showLunarDate?: boolean;
+    /** 依西曆日期計算星期，並以日本常用一字星期代號顯示。舊旅程預設不顯示。 */
+    showJapaneseWeekday?: boolean;
     days: number[];
     custom_tab_1: CustomTabConfig;
     checklistData: ChecklistItem[];

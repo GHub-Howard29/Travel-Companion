@@ -13,6 +13,7 @@
 | ID | 決策／工作 | 狀態 | 目前階段／下一步 | 權威主檔 |
 |---|---|---|---|---|
 | [UI-01](active/UI-01-itinerary-usability-improvements.md) | 行程交通入口、Transit 失敗提示、照片拖拉上傳及全站回頂端 | Accepted；V3.11.25 已發布 | Android／手機實機回歸尚待驗收；未驗收前不標示 PASS。 | [UI-01](active/UI-01-itinerary-usability-improvements.md) |
+| [UI-02](active/UI-02-trip-intro-cover-and-mobile-itinerary-improvements-plan.md) | 旅程首次進入封面介紹與行程介面改善（瀏覽器註解 1～5） | Proposed；註解 1～4 已實作並通過本機自動化驗證 | Android standalone／手機實機視覺驗收待完成；註解 5 封面介紹頁仍未實作，依原授權邊界不得擴大。 | [UI-02](active/UI-02-trip-intro-cover-and-mobile-itinerary-improvements-plan.md) |
 | [ADR-001](active/ADR-001-trip-daily-card-edit-lock-scope.md) | 每日行程與編輯旅程共用 Trip Lease | Accepted；Implementation Completed | 已結案；決策仍有效，修訂須另行核准。 | [ADR-001](active/ADR-001-trip-daily-card-edit-lock-scope.md) |
 | [ADR-002](active/ADR-002-card-save-screen-flicker.md) | 卡片保存穩定性與登入身份生命週期 | Accepted；S1／S2 已結案 | W／M／S／T 調查依下方專線索引與 §14 工作定義推進；不得重查已排除的 43 次 Save RPC 或重跑 T0–T8。 | [ADR-002](active/ADR-002-card-save-screen-flicker.md) |
 | [ADR-003](active/ADR-003-weather-interval-forecast.md) | 行程卡片時間區段天氣預報 | Accepted；V3.11.7 已發布 | 保留正式登入 Session 天氣刷新及 Android standalone 更新接管回歸；不重跑已 PASS 的 A／B／C。 | [ADR-003](active/ADR-003-weather-interval-forecast.md) |
