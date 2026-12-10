@@ -14,6 +14,16 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.28",
+    date: "2026-12-10",
+    isMandatoryRelease: false,
+    notes: [
+      "Time Adjustment 保留已接受／手動設定的站點時間，並顯示未變動站點原到達與離開時間。",
+      "新增每日「重整路線」，重新整理合資格路段且不修改卡片時間。",
+      "Android／手機實機回歸列部署後待驗。",
+    ],
+  },
+  {
     version: "3.11.27",
     date: "2026-12-10",
     isMandatoryRelease: false,

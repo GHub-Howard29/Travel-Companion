@@ -6,6 +6,23 @@ const appVersion = readFileSync("src/config/appVersion.ts", "utf8");
 
 assert.match(appVersion, /APP_VERSION = "\d+\.\d+\.\d+"/);
 
+const runtimeDisplayMode = updateHook.match(
+  /const getRuntimeDisplayMode = \(\) => \{([\s\S]*?)\n\};/,
+)?.[1] ?? "";
+assert.match(runtimeDisplayMode, /canShowGeneralPrompt:\s*true/,
+  "一般瀏覽器與 ChatGPT 內建瀏覽器也必須允許顯示非強制更新提示");
+assert.match(runtimeDisplayMode, /isInstalledApp[\s\S]*isIosDevice/,
+  "保留 standalone 與 iOS 執行模式辨識，不以提示顯示資格取代安裝模式判斷");
+
+assert.match(
+  updateHook,
+  /policy\.hasUpdate &&[\s\S]*\(policy\.isMandatoryForCurrentClient \|\| \(canShowGeneralPrompt && !isGeneralDismissed\)\)/,
+  "一般瀏覽器可顯示非強制更新，mandatory 更新仍沿用原本的政策分支");
+assert.match(
+  updateHook,
+  /if \(policy\.isMandatoryForCurrentClient\) return;[\s\S]*setIsGeneralDismissed\(true\)/,
+  "稍後更新不得解除 mandatory 更新提示");
+
 assert.match(
   updateHook,
   /onRegisteredSW\(_serviceWorkerUrl, registration\) \{[\s\S]*requestServiceWorkerUpdate\(registration \?\? null, true\)/,

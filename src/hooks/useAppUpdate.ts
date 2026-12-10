@@ -111,7 +111,11 @@ const getRuntimeDisplayMode = () => {
   const isIosDevice =
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  return { canShowGeneralPrompt: isInstalledApp || isIosDevice };
+  return {
+    canShowGeneralPrompt: true,
+    isInstalledApp,
+    isIosDevice,
+  };
 };
 
 const getStoredAppVersion = () => localStorage.getItem(RELEASE_NOTICE_STORAGE_KEY);
