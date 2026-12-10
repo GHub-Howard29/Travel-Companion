@@ -85,17 +85,19 @@ const toClockTime = (minutes: number): string => {
 const roundUpToHalfHour = (minutes: number): number => Math.ceil(minutes / 30) * 30;
 
 export const adjustTimePreviewArrival = (
-  sourceItems: ItineraryItem[],
+  _sourceItems: ItineraryItem[],
   result: TimeAdjustmentResult,
   targetIndex: number,
   requestedArrivalTime: string,
+  fixedTimeById: ReadonlyMap<string, { time: string; departureTime: string }> = new Map(),
 ): TimeAdjustmentResult => {
+  const currentItems = result.items;
   const requestedArrival = getItineraryTimeValue(normalizeItineraryTime(requestedArrivalTime));
-  const originalArrival = getItineraryTimeValue(sourceItems[targetIndex]?.time);
+  const originalArrival = getItineraryTimeValue(currentItems[targetIndex]?.time);
   const originalDeparture = getItineraryTimeValue(
-    sourceItems[targetIndex]?.departureTime || sourceItems[targetIndex]?.time,
+    currentItems[targetIndex]?.departureTime || currentItems[targetIndex]?.time,
   );
-  const travelNodeIndexesForTarget = getTravelNodeIndexes(sourceItems);
+  const travelNodeIndexesForTarget = getTravelNodeIndexes(currentItems);
   const targetNodePosition = travelNodeIndexesForTarget.indexOf(targetIndex);
   const incomingOriginIndex = targetNodePosition > 0
     ? travelNodeIndexesForTarget[targetNodePosition - 1]
@@ -113,7 +115,7 @@ export const adjustTimePreviewArrival = (
     : undefined;
   const originalIncomingOriginDeparture = incomingOriginIndex !== undefined
     ? getItineraryTimeValue(
-        sourceItems[incomingOriginIndex].departureTime || sourceItems[incomingOriginIndex].time,
+        currentItems[incomingOriginIndex].departureTime || currentItems[incomingOriginIndex].time,
       )
     : null;
   const originalReservedGap = originalIncomingOriginDeparture !== null && originalArrival !== null
@@ -146,8 +148,8 @@ export const adjustTimePreviewArrival = (
     };
   }
 
-  // 每次手動調整都從批次開始時的原始複本重算，避免沿用前次預覽造成停留時間累積誤差。
-  const items = sourceItems.map((item) => ({ ...item }));
+  // 後續手動調整以目前預覽為基準，保留先前已確認的時間與停留時間。
+  const items = currentItems.map((item) => ({ ...item }));
   const stayMinutes = originalDeparture - originalArrival;
   const targetDeparture = requestedArrival + stayMinutes;
   if (targetDeparture >= 24 * 60) {
@@ -166,7 +168,7 @@ export const adjustTimePreviewArrival = (
     departureTime: toClockTime(targetDeparture),
   };
 
-  const allTravelNodeIndexes = getTravelNodeIndexes(sourceItems);
+  const allTravelNodeIndexes = getTravelNodeIndexes(currentItems);
   const travelNodeIndexes = allTravelNodeIndexes.filter((index) => index > targetIndex);
 
   for (const destinationIndex of travelNodeIndexes) {
@@ -179,12 +181,12 @@ export const adjustTimePreviewArrival = (
     const origin = items[originIndex];
     const destination = items[destinationIndex];
     const originDeparture = getItineraryTimeValue(origin.departureTime || origin.time);
-    const destinationOriginalArrival = getItineraryTimeValue(sourceItems[destinationIndex]?.time);
+    const destinationOriginalArrival = getItineraryTimeValue(currentItems[destinationIndex]?.time);
     const destinationOriginalDeparture = getItineraryTimeValue(
-      sourceItems[destinationIndex]?.departureTime || sourceItems[destinationIndex]?.time,
+      currentItems[destinationIndex]?.departureTime || currentItems[destinationIndex]?.time,
     );
     const originalOriginDeparture = getItineraryTimeValue(
-      sourceItems[originIndex].departureTime || sourceItems[originIndex].time,
+      currentItems[originIndex].departureTime || currentItems[originIndex].time,
     );
     if (
       originDeparture === null ||
@@ -224,7 +226,7 @@ export const adjustTimePreviewArrival = (
       }
       arrivalMinutes = originDeparture + reservedGapMinutes;
     }
-    const departureMinutes = arrivalMinutes + (destinationOriginalDeparture - destinationOriginalArrival);
+    let departureMinutes = arrivalMinutes + (destinationOriginalDeparture - destinationOriginalArrival);
     if (arrivalMinutes >= 24 * 60 || departureMinutes >= 24 * 60) {
       return {
         ...result,
@@ -235,10 +237,31 @@ export const adjustTimePreviewArrival = (
         },
       };
     }
+    const acceptedTime = destination.id ? fixedTimeById.get(destination.id) : undefined;
+    const acceptedArrival = acceptedTime ? getItineraryTimeValue(acceptedTime.time) : null;
+    const acceptedDeparture = acceptedTime
+      ? getItineraryTimeValue(acceptedTime.departureTime || acceptedTime.time)
+      : null;
+    if (acceptedTime && acceptedArrival !== null && acceptedDeparture !== null) {
+      if (arrivalMinutes > acceptedArrival) {
+        return {
+          ...result,
+          blocker: {
+            index: destinationIndex,
+            message: "「" + (destination.title || "此站") + "」的時間已接受或手動保留，但目前交通時間會晚於該站的固定時間；請先調整上游時間或取消該站的保留。",
+            focusTarget: "arrival",
+          },
+        };
+      }
+      arrivalMinutes = acceptedArrival;
+      departureMinutes = acceptedDeparture;
+    }
+    const nextArrival = toClockTime(arrivalMinutes);
+    const nextDeparture = toClockTime(departureMinutes);
     items[destinationIndex] = {
       ...destination,
-      time: toClockTime(arrivalMinutes),
-      departureTime: toClockTime(departureMinutes),
+      time: nextArrival,
+      departureTime: nextDeparture,
     };
   }
 
@@ -255,6 +278,7 @@ export const calculateTimeAdjustment = async (
   requestedArrivalTime: string,
   requestedDepartureTime: string,
   resolveEstimate: TimeAdjustmentEstimateResolver,
+  fixedTimeById: ReadonlyMap<string, { time: string; departureTime: string }> = new Map(),
 ): Promise<TimeAdjustmentResult> => {
   const items = sourceItems.map((item) => ({ ...item }));
   const timeRange = validateRequiredItineraryTimeRange(
@@ -399,7 +423,27 @@ export const calculateTimeAdjustment = async (
       segments.push({ originIndex, destinationIndex, kind: "estimate", estimate });
     }
 
-    const nextDepartureMinutes = arrivalMinutes + (originalDeparture - originalArrival);
+    let nextDepartureMinutes = arrivalMinutes + (originalDeparture - originalArrival);
+    const acceptedTime = destination.id ? fixedTimeById.get(destination.id) : undefined;
+    const acceptedArrival = acceptedTime ? getItineraryTimeValue(acceptedTime.time) : null;
+    const acceptedDeparture = acceptedTime
+      ? getItineraryTimeValue(acceptedTime.departureTime || acceptedTime.time)
+      : null;
+    if (acceptedTime && acceptedArrival !== null && acceptedDeparture !== null) {
+      if (arrivalMinutes > acceptedArrival) {
+        return {
+          items: sourceItems,
+          segments,
+          blocker: {
+            index: destinationIndex,
+            message: "「" + (destination.title || "此站") + "」的時間已接受或手動保留，但目前交通時間會晚於該站的固定時間；請先調整上游時間或取消該站的保留。",
+            focusTarget: "arrival",
+          },
+        };
+      }
+      arrivalMinutes = acceptedArrival;
+      nextDepartureMinutes = acceptedDeparture;
+    }
     if (arrivalMinutes >= 24 * 60 || nextDepartureMinutes >= 24 * 60) {
       return {
         items: sourceItems,

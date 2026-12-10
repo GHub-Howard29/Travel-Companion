@@ -846,7 +846,7 @@
 - 因此成本必須區分：有效卡片估算命中＝不發 Edge request；卡片估算未命中但 Edge cache hit＝有 Edge request、沒有 Google Routes Provider request；Edge cache miss＝才可能產生 Provider request／配額消耗。不能把每次 Edge request 都當成一次 Google Provider 計費。
 - M-02 #6 已定案的日本受限 Transit 人工分鐘不是 Google estimate；重整路線時應沿用人工分鐘並跳過該段 Google Routes 查詢，不得覆寫人工欄位或將其偽裝成 Provider cache。
 
-### 評估方案（PROPOSED；尚未 Accepted）
+### 原始評估方案（當時 PROPOSED；後續核准與實作結果見追加紀錄）
 
 **1. 時間調整以卡片身分保存已接受／保留的時間**
 
@@ -877,12 +877,12 @@
 
 ### 狀態、未完成驗證與下一步
 
-- **狀態：部分決策已 Accepted，其餘仍 PROPOSED。** 2026-12-10 已 Accepted 的範圍只有移除排序後 `order-preview` 入口／流程；時間調整狀態保留及當日路線重整仍為候選方案，尚未取得實作授權，也不修改 ADR-006。
+- **原始評估當時狀態：部分決策已 Accepted，其餘仍 PROPOSED。** 當時已 Accepted 的範圍只有移除排序後 `order-preview` 入口／流程；時間調整狀態保留及當日路線重整仍為候選方案。後續追加授權與實作結果見本文件末尾 2026-12-10 追加紀錄。
 - 已確認時間調整重算使用原始快照、接受狀態以 index 保存、未變動列缺少原時間顯示、排序保存不自動呼叫時間預覽，以及 Route Edge 具備 cache-first 查詢流程。
 - **已完成的核准項目（2026-12-10）：** 移除排序成功後「預覽新時間」按鈕及專屬 `order-preview` state／啟動流程；排序成功提示改為說明原到達／離開時間不變，時間變更請使用獨立「調整時間」。一般 Time Adjustment 保留，標題、起點選擇、預覽、取消及套用均維持一般調整語意。
 - **驗證：** 先將 `verify:v3922-time-preview` 更新為拒絕 `order-preview` 與排序後預覽入口；修正前測試因仍存在按鈕而按預期 FAIL。修改完成後 `npm run verify:v3922-time-preview` PASS；完整 `npm run build` PASS（含專案既有驗證鏈、TypeScript、Vite production build、PWA precache 66 entries 及 postbuild security／weather bundle checks）；`git diff --check` PASS。執行環境為公司主機 TPEPC-TM7503-01，Node v22.23.2／npm 10.9.8。
 - 原本實作階段未修改 DB／Edge／Secrets，未部署、未 commit／push；未進行 Android／手機實機驗收。其後使用者於 2026-12-10 另行要求將本次變更訂為 V3.11.27 並進行標準發布流程，發布授權依 `docs/08_開發規範.md` 第十四節執行，僅涵蓋已核准的排序後 `order-preview` 移除。
-- **本次已核准的唯一產品實作範圍：** 移除排序成功後的「預覽新時間」入口及專屬 `order-preview` 模式；一般「調整時間」功能維持原樣。時間調整狀態保留及當日路線重整兩項需求仍待另行核准。
+- **V3.11.27 當時已核准的產品實作範圍：** 移除排序成功後的「預覽新時間」入口及專屬 `order-preview` 模式；一般「調整時間」功能維持原樣。時間調整狀態保留及當日路線重整兩項需求後續已另行核准，見本文件末尾追加紀錄。
 
 ## 2026-12-10 — V3.11.27 一般 Patch 正式發布紀錄
 
@@ -890,4 +890,31 @@
 - **驗證：** `npm run verify:release-history` PASS；`npm run verify:v3922-time-preview` PASS；全專案 `npm run lint` PASS；`npm run verify:docs-links` PASS（194 份 Markdown／495 個本地目標）；完整 `npm run build` PASS（既有 regression、前端／Node TypeScript、Vite 8.0.16／1949 modules、PWA precache 66 entries／6967.24 KiB、browser-security／weather-bundle postbuild）。`npm run deploy` 的 predeploy build 再次 PASS，部署命令回報 `Published`。
 - **Git／部署證據：** source commit `982d7976f794617b83be0d307fbfc27055a94271`；annotated tag `v3.11.27`（tag object `59801ef595a206aff0af940fd8c64b1a2daf64a5`）已推送，指向 source commit。GitHub Pages artifact commit `e04035fa6c5a00fa74e5a748502b399e4c02bdc6`。公開網址 `https://ghub-howard29.github.io/Travel-Companion/`：首頁、`app-version.json`、`sw.js`、`manifest.webmanifest`、`ios-standalone.js` 及首頁引用 JS／CSS 均 HTTP 200；公開 metadata `3.11.27`／`2026-12-10`／minimumSupportedVersion=`3.9.27`／forceUpdate=false。dist 67 個檔案全部 HTTP 200；文字資產正規化 CRLF／LF 後與本機產物一致，二進位資產 SHA-256 相符；manifest 另行核對內容一致。
 - **正式環境影響：** 無 Edge Function source 變更，`travel-route` 維持 ACTIVE v30、`weather-forecast` 維持 ACTIVE v23；無 DB migration／schema／正式資料／Secrets／Cron／Google API quota 變更。Android／手機實機驗收尚未執行；公開 smoke 不等同 Android 實機或完整端到端驗收。
-- **產品範圍：** 僅移除排序成功後的「預覽新時間」入口及專屬 `order-preview` 流程；一般 Time Adjustment 保留。時間調整狀態保留及當日路線重整仍為 PROPOSED，未納入本版。
+- **產品範圍：** 僅移除排序成功後的「預覽新時間」入口及專屬 `order-preview` 流程；一般 Time Adjustment 保留。時間調整狀態保留及當日路線重整仍為 PROPOSED，未納入 V3.11.27。
+
+## 2026-12-10 — 追加授權：時間調整狀態保留／當日路線重整
+
+- **授權依據：** 使用者於 2026-12-10 明確同意接續完成上述兩項功能的必要評估、補足必要決策確認，並在確認後實作、測試及記錄。原 2026-12-10 評估中的「尚未取得實作授權」狀態自本紀錄起更新；V3.11.27 已發布內容不回溯變更。
+- **核准範圍：** (A) 一般 Time Adjustment 的接受／手動時間保留及原時間核對；(B) 每日行程管理列新增「重整路線」。不包含排序後時間預覽、不修改 ADR-006 的自動重估範圍、不新增資料庫／Edge／Secrets、正式部署、版本發布或 Git commit／push。
+
+### A. Time Adjustment 狀態保留
+
+- 以穩定卡片 ID 管理每站接受時間與手動調整時間，不再以陣列 index 管理接受狀態。
+- 手動調整後以目前預覽結果作為下一次增量計算基準；手動設定的到達／離開時間與使用者接受的時間均成為固定時間約束。
+- 上游變更後，若新路段最早可到達時間不晚於固定時間，保留固定站點原到達／離開時間並以其離開時間繼續計算；若最早可到達時間晚於固定時間，明確阻擋並列出衝突站點，不得覆蓋固定時間。
+- 使用者可明確取消接受／手動保留；手動調整仍須逐站接受後才能 Apply。修改某站本身時，只解除該站原接受狀態並更新該站手動固定時間，不清除其他站的固定時間。
+- 未變動站點顯示「維持不變｜到達 HH:mm → 離開 HH:mm」；變動站點同時顯示原時間與建議時間。
+
+### B. 每日「重整路線」
+
+- 入口位於每日行程管理列「調整順序」左側，只由使用者明確點擊觸發。
+- 依當日最終卡片順序與既有交通節點規則處理相鄰路段，沿用來源卡片交通方式；跳過未納入交通計算、未確認地點、起訖相同及航班等不合資格路段。
+- 優先檢查有效卡片估算；未命中才呼叫既有 `requestTravelEstimate()`／Route Edge，由 Edge 再使用既有共享快取。日本受限 Transit 若有合法人工分鐘，保留人工值並跳過該段 Provider 查詢。
+- 路段逐段處理；部分失敗時保留成功結果、清除失效舊估算，明確列出失敗路段並提供再次重整。整日結果只經既有 `onSaveTripDetail()` 保存一次，沿用 managed Trip Lease、revision／rebase 及既有 Pending／CAS 管線。
+- 不改寫卡片到達／離開時間，不自動啟動 Time Adjustment，也不因排序保存而觸發。
+
+### 實作與驗證狀態
+
+- **實作狀態：已完成。** `src/utils/itineraryTimeAdjustment.ts` 與 `src/components/ItineraryPage.tsx` 已改為依穩定卡片 ID 保留接受／手動固定時間，使用目前預覽結果增量計算；可行時維持固定時間，不可行時顯示 blocker，並提供取消固定時間入口。未變動站點已顯示原到達／離開時間。每日路線重整由 `src/utils/itineraryRouteRefresh.ts` 執行，管理列入口位於「調整順序」左側，結果透過既有保存管線一次保存。
+- **驗證：** `npm run verify:v370-time-adjustment` PASS；`npm run verify:itinerary-route-refresh` PASS（有效卡片快取優先、人工 Transit 不呼叫 Provider、無效路段略過、部分失敗保留成功並清除失效估算）；`npm run verify:v3922-time-preview` PASS；`npm run lint` PASS；`npm run verify:docs-links` PASS（194 份 Markdown／495 個本地目標）；`npm run build` PASS（全專案 regression、前端／Node TypeScript、Vite 8.0.16／1950 modules、PWA precache 66 entries／6973.49 KiB、browser-security／weather-bundle postbuild）；`git diff --check` PASS。
+- **發布邊界：** 本次只在 `develop` 開發與驗證，未修改 V3.11.27 版本資訊，未部署、未操作正式 DB／Edge／Secrets，未 commit／push；目前工作樹變更尚未提交。Android／手機實機驗收尚未執行。

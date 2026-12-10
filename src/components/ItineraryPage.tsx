@@ -80,6 +80,7 @@ import {
   type TimeAdjustmentResult,
 } from "../utils/itineraryTimeAdjustment";
 import { getItineraryDayDate, getLunarDateLabel, getWeekdayLabel } from "../utils/itineraryDate";
+import { refreshItineraryRoutes } from "../utils/itineraryRouteRefresh";
 import { getItineraryDayButtonClasses } from "../utils/itineraryDayStyle";
 import {
   copyItineraryItemToDays,
@@ -509,7 +510,8 @@ export const ItineraryPage = ({
   const [timeAdjustmentResult, setTimeAdjustmentResult] = useState<TimeAdjustmentResult | null>(null);
   const [timeAdjustmentSourceItems, setTimeAdjustmentSourceItems] = useState<ItineraryItem[]>([]);
   const timeAdjustmentRequestIdRef = useRef(0);
-  const [acceptedTimeAdjustmentIndexes, setAcceptedTimeAdjustmentIndexes] = useState<Set<number>>(new Set());
+  const [acceptedTimeAdjustmentValues, setAcceptedTimeAdjustmentValues] = useState<Map<string, { time: string; departureTime: string }>>(new Map());
+  const [manualTimeAdjustmentValues, setManualTimeAdjustmentValues] = useState<Map<string, { time: string; departureTime: string }>>(new Map());
   const [manualTimeAdjustmentIndex, setManualTimeAdjustmentIndex] = useState<number | null>(null);
   const [manualTimeAdjustmentArrival, setManualTimeAdjustmentArrival] = useState("");
   const [isTimeAdjustmentLoading, setIsTimeAdjustmentLoading] = useState(false);
@@ -764,6 +766,8 @@ export const ItineraryPage = ({
   const [isItemSaving, setIsItemSaving] = useState(false);
   const [itemSaveError, setItemSaveError] = useState<string | null>(null);
   const [autoRouteError, setAutoRouteError] = useState<string | null>(null);
+  const [isRouteRefreshing, setIsRouteRefreshing] = useState(false);
+  const [routeRefreshNotice, setRouteRefreshNotice] = useState<string | null>(null);
   const [coverTargetIndex, setCoverTargetIndex] = useState<number | null>(null);
   const [commonsQuery, setCommonsQuery] = useState("");
   const [commonsCandidates, setCommonsCandidates] = useState<CommonsPhotoCandidate[]>([]);
@@ -1349,7 +1353,8 @@ export const ItineraryPage = ({
     setTimeAdjustmentArrival("");
     setTimeAdjustmentDeparture("");
     setTimeAdjustmentResult(null);
-    setAcceptedTimeAdjustmentIndexes(new Set());
+    setAcceptedTimeAdjustmentValues(new Map());
+    setManualTimeAdjustmentValues(new Map());
     setIsTimeAdjustmentLoading(false);
     setManualTimeAdjustmentIndex(null);
     setManualTimeAdjustmentArrival("");
@@ -1374,7 +1379,7 @@ export const ItineraryPage = ({
   };
 
   const closeManageMode = async () => {
-    if (isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving) {
+    if (isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || isRouteRefreshing) {
       setEditClaimError("保存作業尚未完成；目前保留行程編輯權，請稍後退出管理。");
       return;
     }
@@ -1480,7 +1485,7 @@ export const ItineraryPage = ({
   }, [isOnline, isFormOpen, isManageMode, trip.id]);
 
   const startCreateItem = () => {
-    if (!canManageItinerary || !isManageMode || !hasManagedTripLease || managedLeaseTripIdRef.current !== trip.id || hasRemoteLeaseOnActiveDay || editLeaseStatus !== "ready" || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving) {
+    if (!canManageItinerary || !isManageMode || !hasManagedTripLease || managedLeaseTripIdRef.current !== trip.id || hasRemoteLeaseOnActiveDay || editLeaseStatus !== "ready" || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || isRouteRefreshing) {
       setItemSaveError("目前未取得有效的行程編輯權，無法新增活動。");
       return;
     }
@@ -1775,7 +1780,7 @@ export const ItineraryPage = ({
     : null;
 
   const startTimeAdjustment = () => {
-    if (!canManageItinerary || !isManageMode || !hasManagedTripLease || managedLeaseTripIdRef.current !== trip.id || editLeaseStatus !== "ready" || hasRemoteLeaseOnActiveDay) {
+    if (!canManageItinerary || !isManageMode || !hasManagedTripLease || managedLeaseTripIdRef.current !== trip.id || editLeaseStatus !== "ready" || hasRemoteLeaseOnActiveDay || isRouteRefreshing) {
       setTimeAdjustmentSaveError(hasRemoteLeaseOnActiveDay
         ? "本日有卡片正在其他裝置編輯，請先等待釋放後再調整時間。"
         : "目前無法確認卡片編輯鎖定狀態；請稍後重試。");
@@ -1786,7 +1791,8 @@ export const ItineraryPage = ({
     resetOrder();
     setShowOrderSaved(false);
     setTimeAdjustmentSaveNotice(null);
-    setTimeAdjustmentSourceItems(currentDayEvents.map((item) => ({ ...item })));
+    const stableItems = ensureItineraryDaysDataIds(trip.content.daysData)[String(activeDay)] ?? [];
+    setTimeAdjustmentSourceItems(stableItems.map((item) => ({ ...item })));
     setIsTimeAdjustmentMode(true);
     setTimeAdjustmentStartIndex(null);
     setTimeAdjustmentArrival("");
@@ -1796,7 +1802,7 @@ export const ItineraryPage = ({
   };
 
   const startOrderAdjustment = () => {
-    if (!canManageItinerary || !isManageMode || !hasManagedTripLease || managedLeaseTripIdRef.current !== trip.id || isFormOpen || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || editLeaseStatus !== "ready" || hasRemoteLeaseOnActiveDay) {
+    if (!canManageItinerary || !isManageMode || !hasManagedTripLease || managedLeaseTripIdRef.current !== trip.id || isFormOpen || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || isRouteRefreshing || editLeaseStatus !== "ready" || hasRemoteLeaseOnActiveDay) {
       setOrderSaveError(hasRemoteLeaseOnActiveDay
         ? "本日有卡片正在其他裝置編輯，請先等待釋放後再調整順序。"
         : "目前無法確認卡片編輯鎖定狀態，或其他編輯作業尚未結束；請稍後重試。");
@@ -1820,7 +1826,7 @@ export const ItineraryPage = ({
 
   const saveOrder = async () => {
     if (isOrderSaving) return;
-    if (!canManageItinerary || !isManageMode || !hasManagedTripLease || managedLeaseTripIdRef.current !== trip.id || editLeaseStatus !== "ready" || hasRemoteLeaseOnActiveDay) {
+    if (!canManageItinerary || !isManageMode || !hasManagedTripLease || managedLeaseTripIdRef.current !== trip.id || editLeaseStatus !== "ready" || hasRemoteLeaseOnActiveDay || isRouteRefreshing) {
       setOrderSaveError(hasRemoteLeaseOnActiveDay
         ? "本日有卡片正在其他裝置編輯，請先等待釋放後再儲存順序。"
         : "目前無法確認卡片編輯鎖定狀態；請稍後重試。");
@@ -2036,6 +2042,8 @@ export const ItineraryPage = ({
     setTimeAdjustmentArrival(event.time);
     setTimeAdjustmentDeparture(event.departureTime || event.time);
     setTimeAdjustmentResult(null);
+    setAcceptedTimeAdjustmentValues(new Map());
+    setManualTimeAdjustmentValues(new Map());
     setTimeAdjustmentSaveError(null);
     requestAnimationFrame(() => focusAndRevealControl("time-adjustment-arrival"));
   };
@@ -2071,6 +2079,28 @@ export const ItineraryPage = ({
         ),
       );
       return;
+    }
+    const fixedTimeById = new Map(manualTimeAdjustmentValues);
+    for (const [id, value] of acceptedTimeAdjustmentValues) fixedTimeById.set(id, value);
+    const acceptedStartItem = remainingEvents[startIndex];
+    const acceptedStartTime = acceptedStartItem?.id
+      ? fixedTimeById.get(acceptedStartItem.id)
+      : undefined;
+    if (acceptedStartItem?.id && acceptedStartTime && (
+      acceptedStartTime.time !== timeRange.arrivalTime ||
+      acceptedStartTime.departureTime !== timeRange.departureTime
+    )) {
+      fixedTimeById.delete(acceptedStartItem.id);
+      setAcceptedTimeAdjustmentValues((accepted) => {
+        const next = new Map(accepted);
+        next.delete(acceptedStartItem.id!);
+        return next;
+      });
+      setManualTimeAdjustmentValues((manual) => {
+        const next = new Map(manual);
+        next.delete(acceptedStartItem.id!);
+        return next;
+      });
     }
     const nodeIndexes = getTravelNodeIndexes(remainingEvents)
       .filter((index) => index >= startIndex);
@@ -2115,6 +2145,7 @@ export const ItineraryPage = ({
             { source: "time-adjustment" },
           );
         },
+        fixedTimeById,
       );
       if (requestId !== timeAdjustmentRequestIdRef.current) {
         for (const segment of result.segments) {
@@ -2154,22 +2185,30 @@ export const ItineraryPage = ({
       timeAdjustmentResult,
       manualTimeAdjustmentIndex,
       manualTimeAdjustmentArrival,
+      new Map([...manualTimeAdjustmentValues, ...acceptedTimeAdjustmentValues]),
     );
     if (adjusted.blocker) {
       setTimeAdjustmentSaveError(adjusted.blocker.message);
       return;
     }
-    const changedIndexes = new Set(adjusted.items.flatMap((item, index) => {
-      const previous = timeAdjustmentResult.items[index];
-      return previous && (previous.time !== item.time ||
-        (previous.departureTime || previous.time) !== (item.departureTime || item.time))
-        ? [index]
-        : [];
-    }));
+    const previousTarget = timeAdjustmentResult.items[manualTimeAdjustmentIndex];
+    const nextTarget = adjusted.items[manualTimeAdjustmentIndex];
+    const targetTimeChanged = Boolean(previousTarget && nextTarget && (
+      previousTarget.time !== nextTarget.time ||
+      (previousTarget.departureTime || previousTarget.time) !== (nextTarget.departureTime || nextTarget.time)
+    ));
     setTimeAdjustmentResult(adjusted);
-    setAcceptedTimeAdjustmentIndexes((accepted) =>
-      new Set([...accepted].filter((index) => !changedIndexes.has(index))),
-    );
+    if (targetTimeChanged && nextTarget?.id) {
+      setManualTimeAdjustmentValues((manual) => new Map(manual).set(nextTarget.id!, {
+        time: nextTarget.time,
+        departureTime: nextTarget.departureTime || nextTarget.time,
+      }));
+      setAcceptedTimeAdjustmentValues((accepted) => {
+        const next = new Map(accepted);
+        next.delete(nextTarget.id!);
+        return next;
+      });
+    }
     setManualTimeAdjustmentIndex(null);
     setManualTimeAdjustmentArrival("");
     setTimeAdjustmentSaveError(null);
@@ -2186,7 +2225,7 @@ export const ItineraryPage = ({
       const changed = original && (original.time !== item.time ||
         (original.departureTime || original.time) !== (item.departureTime || item.time));
       return changed && isIncludedInTravelCalculation(item) &&
-        !acceptedTimeAdjustmentIndexes.has(index) ? [index] : [];
+        (!item.id || !acceptedTimeAdjustmentValues.has(item.id)) ? [index] : [];
     });
     if (unacceptedIndexes.length > 0) {
       setTimeAdjustmentSaveError(`還有 ${unacceptedIndexes.length} 個變更站點尚未接受，請逐站確認後再套用。`);
@@ -2804,6 +2843,119 @@ export const ItineraryPage = ({
       refs: { estimateRef: diagnostic.estimateRef, correlationId: traceId ?? diagnostic.correlationId },
       data: { source: source === "unspecified" ? "unknown" : source, disposition, resultPresent: true },
     });
+  };
+
+  const refreshCurrentDayRoutes = async () => {
+    if (isRouteRefreshing) return;
+    if (
+      !canManageItinerary ||
+      !isManageMode ||
+      !hasManagedTripLease ||
+      managedLeaseTripIdRef.current !== trip.id ||
+      editLeaseStatus !== "ready" ||
+      hasRemoteLeaseOnActiveDay ||
+      isFormOpen ||
+      isItemSaving ||
+      isOrderSaving ||
+      isTimeAdjustmentSaving ||
+      isCopySaving ||
+      editingIndex !== null ||
+      activeTravelSegment
+    ) {
+      setRouteRefreshNotice(null);
+      setAutoRouteError(hasRemoteLeaseOnActiveDay
+        ? "本日有卡片正在其他裝置編輯，請先等待釋放後再重整路線。"
+        : "目前無法確認行程編輯權限，或其他編輯作業尚未結束；請稍後重試。");
+      return;
+    }
+
+    const dayKey = String(activeDay);
+    const stableDaysData = ensureItineraryDaysDataIds(trip.content.daysData);
+    const sourceItems = stableDaysData[dayKey] ?? [];
+    if (sourceItems.length < 2) {
+      setRouteRefreshNotice("本日沒有足夠的行程站點可重整路線。");
+      setAutoRouteError(null);
+      return;
+    }
+
+    setIsRouteRefreshing(true);
+    setAutoRouteError(null);
+    setRouteRefreshNotice(null);
+    const routeEstimateSaveOperationRef = createRouteDiagnosticOperationRef();
+    let pendingRouteEstimateDispositions: SavedTravelEstimate[] = [];
+    try {
+      const refreshed = await refreshItineraryRoutes(sourceItems, {
+        isOnline,
+        resolveEstimate: (origin, destination, mode) =>
+          requestTravelEstimate(origin, destination, mode, activeDay, { source: "route-refresh" }),
+      });
+      pendingRouteEstimateDispositions = refreshed.refreshedSegments.map(({ estimate }) => estimate);
+      const failedRouteLabels = refreshed.failedSegments.map(({ originIndex, destinationIndex }) =>
+        `${refreshed.items[originIndex]?.title || `第 ${originIndex + 1} 站`} → ${refreshed.items[destinationIndex]?.title || `第 ${destinationIndex + 1} 站`}`,
+      ).join("、");
+
+      if (refreshed.eligibleSegments === 0) {
+        setRouteRefreshNotice("本日沒有符合條件的相鄰路線區段，未發出查詢。");
+        return;
+      }
+
+      if (!refreshed.changed) {
+        if (refreshed.failedSegments.length > 0) {
+          setAutoRouteError(`重整路線失敗路段：${failedRouteLabels}。可再次重整。`);
+        } else {
+          setRouteRefreshNotice(
+            `Day ${activeDay} 路線已核對：有效快取 ${refreshed.cacheHits} 段、人工估算 ${refreshed.manualSegments} 段，無需重新查詢。`,
+          );
+        }
+        return;
+      }
+
+      const routeEstimateDiagnostics = refreshed.refreshedSegments.flatMap(({ originIndex, destinationIndex, estimate }) => {
+        const diagnostic = createRouteEstimateSaveDiagnostic(
+          estimate,
+          refreshed.items[originIndex],
+          refreshed.items[destinationIndex],
+          "route-refresh",
+          routeEstimateSaveOperationRef,
+        );
+        return diagnostic ? [diagnostic] : [];
+      });
+      const saveResult = await onSaveTripDetail({
+        ...trip,
+        content: {
+          ...trip.content,
+          daysData: {
+            ...stableDaysData,
+            [dayKey]: refreshed.items,
+          },
+        },
+      }, stableDaysData, { routeEstimateDiagnostics });
+
+      if (!saveResult.localSaved) {
+        throw new Error("本機行程資料未成功保存，路線結果未套用；請重試。");
+      }
+
+      for (const { estimate } of refreshed.refreshedSegments) {
+        recordRouteEstimateDisposition(estimate, "adopted", "route-refresh");
+      }
+      pendingRouteEstimateDispositions = [];
+      const failedText = refreshed.failedSegments.length > 0
+        ? `；未取得：${failedRouteLabels}，可再次重整`
+        : "";
+      setRouteRefreshNotice(
+        `Day ${activeDay} 路線重整已保存：更新 ${refreshed.refreshedSegments.length} 段、沿用有效快取 ${refreshed.cacheHits} 段、沿用人工估算 ${refreshed.manualSegments} 段${failedText}。` +
+        (saveResult.cloudSynced ? " 已同步雲端。" : " 已保存本機，雲端待同步。"),
+      );
+    } catch (error) {
+      for (const estimate of pendingRouteEstimateDispositions) {
+        recordRouteEstimateDisposition(estimate, "ignored", "route-refresh");
+      }
+      setAutoRouteError(error instanceof Error
+        ? `重整路線失敗：${error.message}`
+        : "重整路線失敗，原行程資料已保留；請稍後重試。");
+    } finally {
+      setIsRouteRefreshing(false);
+    }
   };
 
   const queryTravelMode = async (mode: TravelMode) => {
@@ -3756,6 +3908,11 @@ export const ItineraryPage = ({
           {autoRouteError}
         </p>
       )}
+      {routeRefreshNotice && (
+        <p className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800" role="status">
+          {routeRefreshNotice}
+        </p>
+      )}
 
       {((hasRemoteLeaseOnActiveDay && showRemoteLeaseAttemptNotice && !isRemoteLeaseNoticeDismissed) || releasedWaitingCardIds.length > 0) && (
         <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-xs leading-relaxed text-amber-900" role="status">
@@ -3786,8 +3943,16 @@ export const ItineraryPage = ({
             <div className="flex shrink-0 flex-wrap justify-end gap-2">
               <button
                 type="button"
+                onClick={() => void refreshCurrentDayRoutes()}
+                disabled={!canManageItinerary || !isManageMode || !hasManagedTripLease || isClaimingManagedLease || hasRemoteLeaseOnActiveDay || isFormOpen || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || isRouteRefreshing || editingIndex !== null || Boolean(activeTravelSegment) || isTimeAdjustmentMode || isOrderMode || currentDayEvents.length < 2}
+                className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-800 hover:bg-violet-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isRouteRefreshing ? "正在重整…" : "重整路線"}
+              </button>
+              <button
+                type="button"
                 onClick={startOrderAdjustment}
-                disabled={!canManageItinerary || !hasManagedTripLease || isClaimingManagedLease || hasRemoteLeaseOnActiveDay || isFormOpen || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || editingIndex !== null || isTimeAdjustmentMode || isOrderMode || currentDayEvents.length < 2}
+                disabled={!canManageItinerary || !hasManagedTripLease || isClaimingManagedLease || hasRemoteLeaseOnActiveDay || isFormOpen || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || isRouteRefreshing || editingIndex !== null || isTimeAdjustmentMode || isOrderMode || currentDayEvents.length < 2}
                 className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 調整順序
@@ -3795,7 +3960,7 @@ export const ItineraryPage = ({
               <button
                 type="button"
                 onClick={startTimeAdjustment}
-                disabled={!canAdjustItineraryTime || !hasManagedTripLease || isClaimingManagedLease || hasRemoteLeaseOnActiveDay || isFormOpen || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || editingIndex !== null || isTimeAdjustmentMode || isOrderMode}
+                disabled={!canAdjustItineraryTime || !hasManagedTripLease || isClaimingManagedLease || hasRemoteLeaseOnActiveDay || isFormOpen || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || isRouteRefreshing || editingIndex !== null || isTimeAdjustmentMode || isOrderMode}
                 className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 調整時間
@@ -3803,7 +3968,7 @@ export const ItineraryPage = ({
               <button
                 type="button"
                 onClick={isFormOpen && editingIndex === null ? resetForm : startCreateItem}
-                disabled={!canManageItinerary || !hasManagedTripLease || isClaimingManagedLease || hasRemoteLeaseOnActiveDay || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || (editingIndex !== null && !isFormOpen) || isTimeAdjustmentMode || isOrderMode}
+                disabled={!canManageItinerary || !hasManagedTripLease || isClaimingManagedLease || hasRemoteLeaseOnActiveDay || isItemSaving || isOrderSaving || isTimeAdjustmentSaving || isCopySaving || isRouteRefreshing || (editingIndex !== null && !isFormOpen) || isTimeAdjustmentMode || isOrderMode}
                 className={`rounded-lg border px-3 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50 ${
                   isFormOpen && editingIndex === null
                     ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
@@ -3982,7 +4147,43 @@ export const ItineraryPage = ({
               {timeAdjustmentResult && (
                 <div id="time-adjustment-result" tabIndex={-1} className="mt-3 rounded-lg border border-emerald-100 bg-white p-3 outline-none focus:ring-2 focus:ring-emerald-500">
                   {timeAdjustmentResult.blocker ? (
-                    <p className="text-xs leading-relaxed text-rose-700" role="alert">⚠️ {timeAdjustmentResult.blocker.message}</p>
+                    <div className="space-y-3">
+                      <p className="text-xs leading-relaxed text-rose-700" role="alert">⚠️ {timeAdjustmentResult.blocker.message}</p>
+                      {[...timeAdjustmentSourceItems].map((acceptedEvent) => {
+                        const acceptedTime = acceptedEvent.id
+                          ? acceptedTimeAdjustmentValues.get(acceptedEvent.id)
+                          : undefined;
+                        const manualTime = acceptedEvent.id
+                          ? manualTimeAdjustmentValues.get(acceptedEvent.id)
+                          : undefined;
+                        const fixedTime = acceptedTime ?? manualTime;
+                        if (!acceptedEvent.id || !fixedTime) return null;
+                        return (
+                          <div key={acceptedEvent.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                            <span>{acceptedEvent.title}｜{acceptedTime ? "已接受" : "手動保留"}：到達 {fixedTime.time} → 離開 {fixedTime.departureTime}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAcceptedTimeAdjustmentValues((accepted) => {
+                                  const next = new Map(accepted);
+                                  next.delete(acceptedEvent.id!);
+                                  return next;
+                                });
+                                setManualTimeAdjustmentValues((manual) => {
+                                  const next = new Map(manual);
+                                  next.delete(acceptedEvent.id!);
+                                  return next;
+                                });
+                                setTimeAdjustmentResult(null);
+                              }}
+                              className="rounded-md border border-amber-300 bg-white px-2 py-1 font-bold"
+                            >
+                              取消固定時間
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   ) : (
                     <div className="space-y-3 text-sm text-slate-700">
                       {timeAdjustmentResult.items.slice(timeAdjustmentStartIndex ?? 0).map((event, index) => {
@@ -4014,18 +4215,39 @@ export const ItineraryPage = ({
                                     <p className="mt-0.5 text-xs font-semibold text-emerald-700">建議：到達 {event.time || "—"} → 離開 {event.departureTime || event.time || "—"}</p>
                                   </>
                                 ) : (
-                                  <p className="mt-1 text-xs text-slate-500">時間不變</p>
+                                  <p className="mt-1 text-xs text-slate-500">維持不變｜到達 {originalEvent?.time || "—"} → 離開 {originalEvent?.departureTime || originalEvent?.time || "—"}</p>
                                 )}
                               </div>
                               {isIncluded && changed && (
                                 <div className="flex flex-wrap justify-end gap-2">
                                   <button
                                     type="button"
-                                    onClick={() => setAcceptedTimeAdjustmentIndexes((accepted) => new Set(accepted).add(absoluteIndex))}
-                                    className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${acceptedTimeAdjustmentIndexes.has(absoluteIndex) ? "bg-emerald-700 text-white" : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"}`}
+                                    onClick={() => {
+                                      if (!event.id) return;
+                                      setAcceptedTimeAdjustmentValues((accepted) => {
+                                        const next = new Map(accepted);
+                                        if (next.has(event.id!)) next.delete(event.id!);
+                                        else next.set(event.id!, { time: event.time, departureTime: event.departureTime || event.time });
+                                        return next;
+                                      });
+                                    }}
+                                    className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${event.id && acceptedTimeAdjustmentValues.has(event.id) ? "bg-emerald-700 text-white" : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"}`}
                                   >
-                                    {acceptedTimeAdjustmentIndexes.has(absoluteIndex) ? "已接受" : "接受"}
+                                    {event.id && acceptedTimeAdjustmentValues.has(event.id) ? "取消接受" : "接受"}
                                   </button>
+                                  {event.id && manualTimeAdjustmentValues.has(event.id) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setManualTimeAdjustmentValues((manual) => {
+                                        const next = new Map(manual);
+                                        next.delete(event.id!);
+                                        return next;
+                                      })}
+                                      className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                                    >
+                                      取消手動保留
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => {

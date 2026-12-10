@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.27",
+    date: "2026-12-10",
+    isMandatoryRelease: false,
+    notes: [
+      "移除排序後「預覽新時間」入口；排序只保存順序，保留獨立 Time Adjustment。",
+      "Android／手機實機回歸列正式部署後待驗。",
+    ],
+  },
+  {
     version: "3.11.26",
     date: "2026-12-10",
     isMandatoryRelease: false,

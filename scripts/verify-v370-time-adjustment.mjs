@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import {
   adjustTimePreviewArrival,
@@ -245,7 +247,7 @@ const missingPlaceManual = adjustTimePreviewArrival(
 assert.equal(missingPlaceManual.blocker, null);
 assert.deepEqual(
   missingPlaceManual.items.map(({ time, departureTime }) => [time, departureTime]),
-  [["08:00", "09:00"], ["11:30", "12:00"], ["12:30", "13:00"]],
+  [["08:00", "10:00"], ["11:30", "12:00"], ["12:30", "13:00"]],
 );
 
 const minuteSource = [
@@ -291,6 +293,97 @@ assert.deepEqual(
   [secondManual.items[1].time, secondManual.items[1].departureTime, secondManual.items[2].time, secondManual.items[2].departureTime],
   ["10:30", "11:30", "12:00", "13:00"],
 );
+
+const acceptedSource = [
+  withPlace({ ...item("A", "09:00", "10:00"), id: "accepted-a" }, "accepted-a"),
+  withPlace({ ...item("B", "10:30", "11:30"), id: "accepted-b" }, "accepted-b"),
+  withPlace({ ...item("C", "12:00", "13:00"), id: "accepted-c" }, "accepted-c"),
+];
+const acceptedInitial = await calculateTimeAdjustment(
+  acceptedSource,
+  0,
+  "09:00",
+  "10:00",
+  async () => estimate(10),
+);
+const acceptedAtB = adjustTimePreviewArrival(acceptedSource, acceptedInitial, 1, "11:00");
+assert.equal(acceptedAtB.blocker, null);
+const acceptedTimeById = new Map([["accepted-b", { time: "11:00", departureTime: "12:00" }]]);
+const upstreamKeepsAcceptedB = adjustTimePreviewArrival(
+  acceptedSource,
+  acceptedAtB,
+  0,
+  "09:30",
+  acceptedTimeById,
+);
+assert.equal(upstreamKeepsAcceptedB.blocker, null);
+assert.deepEqual(
+  [upstreamKeepsAcceptedB.items[1].time, upstreamKeepsAcceptedB.items[1].departureTime],
+  ["11:00", "12:00"],
+  "上游提早時仍須保留已接受站點時間",
+);
+const upstreamAdjustedFirst = adjustTimePreviewArrival(
+  acceptedSource,
+  acceptedInitial,
+  0,
+  "09:30",
+);
+const acceptedAfterUpstream = new Map([[
+  "accepted-b",
+  {
+    time: upstreamAdjustedFirst.items[1].time,
+    departureTime: upstreamAdjustedFirst.items[1].departureTime,
+  },
+]]);
+const upstreamAdjustedAgain = adjustTimePreviewArrival(
+  acceptedSource,
+  upstreamAdjustedFirst,
+  0,
+  "09:45",
+  acceptedAfterUpstream,
+);
+assert.equal(upstreamAdjustedAgain.blocker, null);
+assert.deepEqual(
+  [upstreamAdjustedAgain.items[1].time, upstreamAdjustedAgain.items[1].departureTime],
+  [upstreamAdjustedFirst.items[1].time, upstreamAdjustedFirst.items[1].departureTime],
+  "先調整前站、再接受後站後，後站時間仍須固定",
+);
+const upstreamConflictsWithAcceptedB = adjustTimePreviewArrival(
+  acceptedSource,
+  acceptedAtB,
+  0,
+  "10:00",
+  acceptedTimeById,
+);
+assert.match(upstreamConflictsWithAcceptedB.blocker?.message ?? "", /已接受/);
+assert.deepEqual(
+  [upstreamConflictsWithAcceptedB.items[1].time, upstreamConflictsWithAcceptedB.items[1].departureTime],
+  ["11:00", "12:00"],
+  "上游變更不可靜默覆蓋已接受站點時間",
+);
+const repreviewKeepsAcceptedB = await calculateTimeAdjustment(
+  acceptedSource,
+  0,
+  "09:30",
+  "10:30",
+  async () => estimate(10),
+  acceptedTimeById,
+);
+assert.equal(repreviewKeepsAcceptedB.blocker, null);
+assert.deepEqual(
+  [repreviewKeepsAcceptedB.items[1].time, repreviewKeepsAcceptedB.items[1].departureTime],
+  ["11:00", "12:00"],
+  "重新預覽也必須保留已接受站點時間",
+);
+const repreviewConflictsWithAcceptedB = await calculateTimeAdjustment(
+  acceptedSource,
+  0,
+  "10:00",
+  "11:00",
+  async () => estimate(10),
+  acceptedTimeById,
+);
+assert.match(repreviewConflictsWithAcceptedB.blocker?.message ?? "", /已接受/);
 
 const validDriveEstimate = {
   mode: "drive",
@@ -354,5 +447,14 @@ assert.equal(getLunarDateLabel("2026-09-08"), "七月廿七");
 assert.equal(getLunarDateLabel("2026-09-09"), "七月廿八");
 assert.equal(getLunarDateLabel("2026-02-29"), null);
 assert.equal(getLunarDateLabel("invalid"), null);
+
+const itineraryPage = readFileSync(
+  resolve(import.meta.dirname, "../src/components/ItineraryPage.tsx"),
+  "utf8",
+);
+assert.match(itineraryPage, /acceptedTimeAdjustmentValues/);
+assert.match(itineraryPage, /manualTimeAdjustmentValues/);
+assert.match(itineraryPage, /fixedTimeById/);
+assert.match(itineraryPage, /維持不變｜到達 \{originalEvent\?\.time/);
 
 console.log("V3.11.4 批次時間連動與交通估算沿用驗證通過。");
