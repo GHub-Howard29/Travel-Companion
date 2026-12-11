@@ -14,9 +14,13 @@ const exchange = fs.readFileSync("src/components/ExchangeRatePage.tsx", "utf8");
 const crop = fs.readFileSync("src/components/CoverPhotoCropEditor.tsx", "utf8");
 const update = fs.readFileSync("src/components/UpdatePrompt.tsx", "utf8");
 
-assert.match(itinerary, /D\{activeDay\}/);
+const activeHeadingStart = itinerary.indexOf('<h2 className="truncate text-lg font-bold text-slate-900">', itinerary.indexOf("activeDayWeekday ="));
+const activeHeadingEnd = itinerary.indexOf("</h2>", activeHeadingStart);
+const activeHeading = itinerary.slice(activeHeadingStart, activeHeadingEnd);
+assert.ok(activeHeadingStart >= 0 && activeHeadingEnd > activeHeadingStart);
+assert.doesNotMatch(activeHeading, /D\{activeDay\}/);
 assert.match(itinerary, /replace\("\-", "\/"\)|replace\("-", "\/"\)/);
-assert.match(itinerary, /replace\(\/\^星期\//);
+assert.ok(itinerary.includes("activeDayWeekday && `（${activeDayWeekday}）`"));
 assert.match(itinerary, /text-slate-400/);
 assert.match(itinerary, /line-clamp-3/);
 assert.match(itinerary, /aria-expanded=\{isExpanded\}/);

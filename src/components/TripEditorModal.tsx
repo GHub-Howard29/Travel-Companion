@@ -1153,7 +1153,10 @@ export const TripEditorModal = ({
           </label>
         </div>
 
-        <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
+        <details className="rounded-lg border border-slate-200 px-3 py-2.5">
+          <summary className="cursor-pointer list-none text-sm font-bold text-slate-700">其他設定</summary>
+          <div className="mt-3 space-y-3">
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
           <span>
             <span className="block text-sm font-bold text-slate-700">顯示農曆日期</span>
             <span className="mt-0.5 block text-xs text-slate-500">
@@ -1196,6 +1199,8 @@ export const TripEditorModal = ({
             <input type="checkbox" role="switch" checked={isPublic} onChange={(event) => setIsPublic(event.target.checked)} className="h-5 w-9 shrink-0 accent-emerald-700" aria-label="公開行程" />
           </label>
         )}
+          </div>
+        </details>
 
         <label className="block">
           <span className="text-xs font-bold text-slate-500">旅程型態</span>

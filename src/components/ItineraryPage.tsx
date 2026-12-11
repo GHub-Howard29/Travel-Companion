@@ -79,7 +79,8 @@ import {
   materializeTimeAdjustmentEstimates,
   type TimeAdjustmentResult,
 } from "../utils/itineraryTimeAdjustment";
-import { getItineraryDayDate, getJapaneseWeekdayLabel, getLunarDateLabel, getWeekdayLabel } from "../utils/itineraryDate";
+import { getItineraryDayDate, getJapaneseWeekdayLabel, getLunarDateLabel } from "../utils/itineraryDate";
+import { getGregorianWeekdayLabel } from "../utils/itineraryWeekday";
 import { refreshItineraryRoutes } from "../utils/itineraryRouteRefresh";
 import { getItineraryDayButtonClasses } from "../utils/itineraryDayStyle";
 import {
@@ -1774,10 +1775,7 @@ export const ItineraryPage = ({
   const getCoverPublicUrl = (path: string) => coverUrls[path] ?? "";
 
   const activeDayDate = getItineraryDayDate(trip.departureDate, activeDay);
-  const activeDayWeekday = activeDayDate ? getWeekdayLabel(activeDayDate) : null;
-  const activeDayJapaneseWeekday = trip.content.showJapaneseWeekday === true && activeDayDate
-    ? getJapaneseWeekdayLabel(activeDayDate)
-    : null;
+  const activeDayWeekday = activeDayDate ? getGregorianWeekdayLabel(activeDayDate) : null;
   const activeDayLunarDate = trip.content.showLunarDate !== false && activeDayDate
     ? getLunarDateLabel(activeDayDate)
     : null;
@@ -3885,11 +3883,10 @@ export const ItineraryPage = ({
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="truncate text-lg font-bold text-slate-900">
-              D{activeDay}{activeDayDate && (
+              {activeDayDate && (
                 <>
-                  {" · "}{activeDayDate.slice(5).replace("-", "/")}
-                  {activeDayWeekday && `（${activeDayWeekday.replace(/^星期/, "")}）`}
-                  {activeDayJapaneseWeekday && `（${activeDayJapaneseWeekday}）`}
+                  {activeDayDate.slice(5).replace("-", "/")}
+                  {activeDayWeekday && `（${activeDayWeekday}）`}
                   {activeDayLunarDate && <span className="text-slate-400">{`（${activeDayLunarDate}）`}</span>}
                 </>
               )}
