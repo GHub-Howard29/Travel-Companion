@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { ItineraryCoverPhoto } from "../types";
+import type { ItineraryCoverPhoto, TripCoverPhoto } from "../types";
 import type { CommonsPhotoCandidate } from "./travelRouteService";
 import {
   ITINERARY_COVER_BUCKET,
@@ -8,7 +8,22 @@ import {
 } from "../constants/appConstants";
 import { clampItineraryCoverCrop, getItineraryCoverCropMaxZoom, type ItineraryCoverCropTransform } from "../utils/itineraryCoverCrop";
 import { drawItineraryCover } from "../utils/itineraryCoverRenderer";
-import { scheduleStorageDeletion } from "./deferredStorageDeletionService";
+import {
+  clampTripCoverCrop,
+  TRIP_COVER_MAX_BYTES,
+  TRIP_COVER_OUTPUT_HEIGHT,
+  TRIP_COVER_OUTPUT_WIDTH,
+  type TripCoverCropTransform,
+} from "../utils/tripCoverCrop";
+import { drawTripCover } from "../utils/tripCoverRenderer";
+
+const STORAGE_REMOVE_BATCH_SIZE = 1_000;
+
+interface ImageCleanupIntent {
+  intent_id: string;
+  status: "pending" | "blocked";
+}
+
 
 const MAX_SOURCE_PHOTO_BYTES = 2 * 1024 * 1024;
 export const MAX_USER_COVER_SOURCE_BYTES = 20 * 1024 * 1024;
@@ -78,7 +93,7 @@ export const compressCommonsPhoto = async (
 
 export const compressUserCoverPhoto = async (
   source: Blob,
-  crop: ItineraryCoverCropTransform,
+  crop: TripCoverCropTransform,
 ): Promise<{ blob: Blob; width: number; height: number }> => {
   if (source.type && !source.type.startsWith("image/")) throw new Error("請選擇照片檔案。");
   if (source.size <= 0 || source.size > MAX_USER_COVER_SOURCE_BYTES) throw new Error("照片必須小於 20 MiB，請改選其他照片。");
@@ -89,24 +104,24 @@ export const compressUserCoverPhoto = async (
     throw new Error("無法讀取這張照片，請改選 JPG、PNG 或 WebP。");
   }
   const canvas = document.createElement("canvas");
-  canvas.width = MAX_ITINERARY_COVER_EDGE;
-  canvas.height = MAX_ITINERARY_COVER_EDGE;
+  canvas.width = TRIP_COVER_OUTPUT_WIDTH;
+  canvas.height = TRIP_COVER_OUTPUT_HEIGHT;
   const context = canvas.getContext("2d");
   if (!context) {
     bitmap.close();
     throw new Error("目前裝置無法處理照片。");
   }
-  drawItineraryCover(
+  drawTripCover(
     context,
     bitmap,
     bitmap.width,
     bitmap.height,
-    clampItineraryCoverCrop(crop, getItineraryCoverCropMaxZoom(bitmap.width, bitmap.height)),
+    clampTripCoverCrop(crop),
   );
   bitmap.close();
   for (const quality of [0.82, 0.72, 0.62, 0.52, 0.42]) {
     const blob = await canvasToBlob(canvas, quality);
-    if (blob.size <= MAX_ITINERARY_COVER_BYTES) return { blob, width: canvas.width, height: canvas.height };
+    if (blob.size <= TRIP_COVER_MAX_BYTES) return { blob, width: canvas.width, height: canvas.height };
   }
   throw new Error("照片壓縮後仍超過 120 KiB，請改選其他照片。");
 };
@@ -152,8 +167,8 @@ export const uploadUserItineraryCoverPhoto = async (
   tripId: string,
   itemId: string,
   source: Blob,
-  crop: ItineraryCoverCropTransform,
-): Promise<ItineraryCoverPhoto> => {
+  crop: TripCoverCropTransform,
+): Promise<TripCoverPhoto> => {
   const compressed = await compressUserCoverPhoto(source, crop);
   const storagePath = `${encodeScope(tripId)}/${encodeScope(itemId)}/${crypto.randomUUID()}.webp`;
   const { error } = await supabase.storage
@@ -173,9 +188,108 @@ export const uploadUserItineraryCoverPhoto = async (
   };
 };
 
+const removeItineraryCoverBatch = async (
+  supabase: SupabaseClient,
+  paths: string[],
+): Promise<string[]> => {
+  const { data, error } = await supabase.storage.from(ITINERARY_COVER_BUCKET).remove(paths);
+  if (error) throw error;
+  const removed = new Set((data ?? []).map((item) => item.name));
+  const confirmed = paths.filter((path) => removed.has(path));
+  if (confirmed.length !== paths.length) {
+    throw new Error(`Storage 未能明確確認 ${paths.length - confirmed.length} 張舊照片已刪除；系統已保留待核對狀態。`);
+  }
+  return confirmed;
+};
+
+export const retryPendingItineraryCoverDeletion = async (
+  supabase: SupabaseClient,
+  tripId: string,
+  intentId?: string,
+): Promise<void> => {
+  const { data, error } = await supabase.rpc("tc_list_pending_itinerary_image_cleanup_intents", {
+    target_trip_id: tripId,
+  });
+  if (error) throw error;
+  const intents = Array.isArray(data) ? data as Array<{
+    intent_id: string;
+    object_name: string;
+    status: "pending" | "blocked" | "unknown";
+  }> : [];
+  if (intentId) {
+    const target = intents.find((intent) => intent.intent_id === intentId);
+    if (!target) {
+      // No outstanding intent means either it was completed, or the server could
+      // not expose it to this caller. Never infer success from a missing row.
+      const completed = await supabase.rpc("tc_get_itinerary_image_cleanup_intent", {
+        target_intent_id: intentId,
+        target_trip_id: tripId,
+      });
+      if (completed.error) throw completed.error;
+      if (completed.data !== "completed") {
+        throw new Error("找不到可核對的照片清理紀錄，不能把它視為已刪除。");
+      }
+      return;
+    }
+  }
+  const selected = intents.filter((intent) => (!intentId || intent.intent_id === intentId) && intent.status === "pending");
+  if (intentId && selected.length === 0) {
+    if (intents.some((intent) => intent.intent_id === intentId && intent.status === "blocked")) {
+      throw new Error("這張照片仍被其他旅程引用，系統已停止刪除並保留異常紀錄。");
+    }
+    if (intents.some((intent) => intent.intent_id === intentId && intent.status === "unknown")) {
+      throw new Error("這張照片的刪除結果尚未確認，不會自動重試或視為成功；請先核對 Storage 中的實際圖片狀態。");
+    }
+  }
+  if (!intentId && intents.some((intent) => intent.status === "unknown" || intent.status === "blocked")) {
+    throw new Error("部分舊照片的清理狀態需要核對，已停止批次重試以避免誤判刪除成功。");
+  }
+  const intentIds = [...new Set(selected.map((intent) => intent.intent_id))];
+  for (const currentIntentId of intentIds) {
+    const pendingPaths = selected.filter((intent) => intent.intent_id === currentIntentId).map((intent) => intent.object_name);
+    for (let offset = 0; offset < pendingPaths.length; offset += STORAGE_REMOVE_BATCH_SIZE) {
+      const batch = pendingPaths.slice(offset, offset + STORAGE_REMOVE_BATCH_SIZE);
+      let removed: string[];
+      try {
+        removed = await removeItineraryCoverBatch(supabase, batch);
+      } catch (error) {
+        await Promise.all(batch.map((path) => supabase.rpc("tc_mark_itinerary_image_cleanup_unknown", {
+          target_intent_id: currentIntentId,
+          target_object_name: path,
+          target_error_code: "storage_result_unknown",
+        })));
+        throw error;
+      }
+      for (const removedPath of removed) {
+        const { data: completed, error: completeError } = await supabase.rpc("tc_record_itinerary_image_cleanup_success", {
+          target_intent_id: currentIntentId,
+          target_object_name: removedPath,
+        });
+        if (completeError) throw completeError;
+        if (completed !== true) throw new Error("照片已從 Storage 移除，但清理紀錄尚未完成；請稍後重試。");
+      }
+    }
+  }
+};
+
 export const scheduleItineraryCoverDeletion = async (
   supabase: SupabaseClient,
+  tripId: string,
   paths: Iterable<string>,
 ): Promise<void> => {
-  await scheduleStorageDeletion(supabase, ITINERARY_COVER_BUCKET, paths);
+  const uniquePaths = [...new Set(paths)].filter((path) => typeof path === "string" && path.length > 0);
+  for (const path of uniquePaths) {
+    const { data, error } = await supabase.rpc("tc_create_itinerary_image_cleanup_intent", {
+      target_trip_id: tripId,
+      target_object_name: path,
+    });
+    if (error) throw error;
+    const intent = data as ImageCleanupIntent | null;
+    if (!intent?.intent_id) throw new Error("無法建立照片清理紀錄。");
+    if (intent.status === "blocked") {
+      throw new Error("這張照片仍被其他旅程引用，系統已停止刪除並保留異常紀錄。");
+    }
+
+    await retryPendingItineraryCoverDeletion(supabase, tripId, intent.intent_id);
+  }
 };

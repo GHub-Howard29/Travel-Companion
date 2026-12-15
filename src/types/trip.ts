@@ -31,6 +31,8 @@ export interface TripEditorInput {
   dayCount: number;
   showLunarDate: boolean;
   showJapaneseWeekday: boolean;
+  showMemorialCover: boolean;
+  tripCoverPhoto?: TripCoverPhoto | null;
   mode: TripMode;
   participants: string[];
   participantEmailMap: Record<string, string>;
@@ -100,6 +102,12 @@ export interface UserUploadItineraryCoverPhoto extends ItineraryCoverPhotoBase {
 }
 
 export type ItineraryCoverPhoto = WikimediaItineraryCoverPhoto | UserUploadItineraryCoverPhoto;
+
+/** Dedicated 4:5 portrait photo metadata for the trip intro / memorial cover. */
+export interface TripCoverPhoto extends ItineraryCoverPhotoBase {
+  source: "user-upload";
+  transformation: "blurred-background-resized-and-webp-transcoded";
+}
 
 // 2. 對應詳細行程中的單一時間軸項目
 export interface ItineraryItem {
@@ -180,6 +188,10 @@ export interface TripDetail {
     showLunarDate?: boolean;
     /** 依西曆日期計算星期，並以日本常用一字星期代號顯示。舊旅程預設不顯示。 */
     showJapaneseWeekday?: boolean;
+    /** 旅程結束後是否顯示紀念封面；舊旅程預設關閉。 */
+    showMemorialCover?: boolean;
+    /** 旅程封面圖片的 Storage 物件中繼資料；二進位內容只存於 Storage。 */
+    tripCoverPhoto?: TripCoverPhoto;
     days: number[];
     custom_tab_1: CustomTabConfig;
     checklistData: ChecklistItem[];

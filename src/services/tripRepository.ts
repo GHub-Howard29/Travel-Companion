@@ -21,6 +21,8 @@ import {
   cloudTripExists,
   cloudTripTombstoneExists,
   deleteCloudTripRecord,
+  getTripItineraryImageDeletion,
+  prepareTripItineraryImageDeletion,
   getCloudTripRecord,
   getCloudTripRecords,
   insertCloudTripRecord,
@@ -567,6 +569,10 @@ export const createTripRecord = (
       mode,
       showLunarDate: input.showLunarDate,
       showJapaneseWeekday: input.showJapaneseWeekday,
+      showMemorialCover: input.showMemorialCover,
+      ...(input.tripCoverPhoto !== undefined
+        ? { tripCoverPhoto: input.tripCoverPhoto ?? undefined }
+        : {}),
       days,
       custom_tab_1: {
         subtitle: "旅程備忘錄",
@@ -714,6 +720,10 @@ export const updateTripRecord = (
       mode,
       showLunarDate: input.showLunarDate,
       showJapaneseWeekday: input.showJapaneseWeekday,
+      showMemorialCover: input.showMemorialCover,
+      ...(input.tripCoverPhoto !== undefined
+        ? { tripCoverPhoto: input.tripCoverPhoto ?? undefined }
+        : {}),
       days,
       participantEmailMap,
       otherInfoItems: ensureSpecialInfoItems(
@@ -778,6 +788,10 @@ export const createTripRecordFromExisting = (
       mode,
       showLunarDate: input.showLunarDate,
       showJapaneseWeekday: input.showJapaneseWeekday,
+      showMemorialCover: input.showMemorialCover,
+      ...(input.tripCoverPhoto !== undefined
+        ? { tripCoverPhoto: input.tripCoverPhoto ?? undefined }
+        : {}),
       days,
       participantEmailMap,
       otherInfoItems: ensureSpecialInfoItems(
@@ -906,6 +920,21 @@ export const saveTripRecordWithCloudSync = async (
   return true;
 };
 
+export const prepareTripDeletionWithCloudSync = async (
+  supabase: SupabaseClient,
+  tripId: string,
+) => {
+  if (isProtectedSeedTripId(tripId)) {
+    throw new Error("系統保留旅程不可刪除");
+  }
+  return prepareTripItineraryImageDeletion(supabase, tripId);
+};
+
+export const getTripDeletionTaskWithCloudSync = async (
+  supabase: SupabaseClient,
+  tripId: string,
+) => getTripItineraryImageDeletion(supabase, tripId);
+
 export const deleteTripRecordWithCloudSync = async (
   supabase: SupabaseClient,
   tripId: string,
@@ -915,7 +944,7 @@ export const deleteTripRecordWithCloudSync = async (
   }
   const didDeleteCloudRecord = await deleteCloudTripRecord(supabase, tripId);
   if (!didDeleteCloudRecord) {
-    throw new Error("附件清理或刪除確認未完成，Trip 資料庫交易尚未執行");
+    throw new Error("旅程圖片清理或旅程刪除確認未完成；旅程資料尚未刪除");
   }
 
   deleteStoredTripRecord(tripId);

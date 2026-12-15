@@ -13,6 +13,7 @@ import {
   type ParsedTripExcel,
   type TripExcelValidationIssue,
 } from "../services/tripExcelImport";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   AdminProfile,
   TripDetail,
@@ -23,9 +24,21 @@ import type {
 import { releaseFocusedControl } from "../utils/viewportUtils";
 import {
   getRemovedDayImpacts,
+  isHistoricalTrip,
   type RemovedDayImpact,
 } from "../utils/tripHelpers";
 import { isProtectedSeedTripId } from "../constants/appConstants";
+import { CoverPhotoCropEditor, type CoverPhotoCropSource } from "./CoverPhotoCropEditor";
+import { DEFAULT_TRIP_COVER_CROP, type TripCoverCropTransform } from "../utils/tripCoverCrop";
+import { retryPendingItineraryCoverDeletion, uploadUserItineraryCoverPhoto } from "../services/itineraryCoverPhotoService";
+import { getTripDeletionTaskWithCloudSync, prepareTripDeletionWithCloudSync } from "../services/tripRepository";
+import {
+  cancelPreparedTripItineraryImageDeletion,
+  confirmTripItineraryImageDeletion,
+  executeTripItineraryImageDeletion,
+  getTripItineraryImageDeletion,
+  type TripItineraryImageDeletionTask,
+} from "../services/tripCloudService";
 import {
   createInitialTripExcelPendingRequest,
   getTripExcelRecoveryDelay,
@@ -35,6 +48,7 @@ import {
 } from "../services/tripExcelCreateRetry";
 
 interface TripEditorModalProps {
+  supabase: SupabaseClient;
   mode: "create" | "edit";
   defaultCurrencyCode: string;
   defaultCurrencySymbol: string;
@@ -47,7 +61,7 @@ interface TripEditorModalProps {
   userId: string | null;
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (input: TripEditorInput) => Promise<void>;
+  onSubmit: (input: TripEditorInput, tripCoverSelection?: { file: File; crop: TripCoverCropTransform }) => Promise<void>;
   onDiagnosticSubmitStart?: () => string | null;
   onDiagnosticEvent?: (operationRef: string, event: string, data: Record<string, unknown>) => void;
   onDiagnosticSubmitEnd?: (operationRef: string) => void;
@@ -60,6 +74,7 @@ interface TripEditorModalProps {
     lookupOnly?: boolean,
   ) => Promise<void>;
   onDelete?: () => Promise<void>;
+  onBeforeDelete?: () => Promise<boolean>;
   historicalTripEndDate?: string;
 }
 
@@ -219,6 +234,7 @@ const getInitialTripMode = (
 };
 
 export const TripEditorModal = ({
+  supabase,
   mode,
   defaultCurrencyCode,
   defaultCurrencySymbol,
@@ -238,6 +254,7 @@ export const TripEditorModal = ({
   onDiagnosticValidation,
   onCreateFromExcel,
   onDelete,
+  onBeforeDelete,
   historicalTripEndDate,
 }: TripEditorModalProps) => {
   const isDeleteProtected = Boolean(trip && isProtectedSeedTripId(trip.id));
@@ -252,6 +269,45 @@ export const TripEditorModal = ({
   const [showJapaneseWeekday, setShowJapaneseWeekday] = useState(
     mode === "create" ? false : tripDetail?.content.showJapaneseWeekday === true,
   );
+  const [showMemorialCover, setShowMemorialCover] = useState(
+    mode === "edit" && trip ? tripDetail?.content.showMemorialCover === true : false,
+  );
+  const canConfigureMemorialCover = mode === "edit" && trip !== null && isHistoricalTrip(trip);
+  const [tripCoverFile, setTripCoverFile] = useState<File | null>(null);
+  const [tripCoverCrop, setTripCoverCrop] = useState<TripCoverCropTransform>(DEFAULT_TRIP_COVER_CROP);
+  const [tripCoverSource, setTripCoverSource] = useState<CoverPhotoCropSource | null>(null);
+  const [removeTripCoverPhoto, setRemoveTripCoverPhoto] = useState(false);
+  const [existingTripCoverUrl, setExistingTripCoverUrl] = useState("");
+  useEffect(() => {
+    let active = true;
+    const path = tripDetail?.content.tripCoverPhoto?.storagePath;
+    if (!path) return;
+    void supabase.storage.from("itinerary-covers").createSignedUrl(path, 3600)
+      .then(({ data, error }) => {
+        if (active) setExistingTripCoverUrl(!error && data?.signedUrl ? data.signedUrl : "");
+      })
+      .catch(() => { if (active) setExistingTripCoverUrl(""); });
+    return () => { active = false; };
+  }, [supabase, tripDetail?.content.tripCoverPhoto?.storagePath]);
+  useEffect(() => () => {
+    if (tripCoverSource?.url.startsWith("blob:")) URL.revokeObjectURL(tripCoverSource.url);
+  }, [tripCoverSource?.url]);
+  const handleTripCoverFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const bitmap = await createImageBitmap(file);
+      const source = { url: URL.createObjectURL(file), width: bitmap.width, height: bitmap.height };
+      bitmap.close();
+      setTripCoverFile(file);
+      setTripCoverSource(source);
+      setTripCoverCrop(DEFAULT_TRIP_COVER_CROP);
+      setRemoveTripCoverPhoto(false);
+    } catch {
+      setFormError("無法讀取這張照片，請改選 JPG、PNG 或 WebP。");
+    }
+  };
   const [tripMode, setTripMode] = useState<TripMode>(() =>
     getInitialTripMode(trip, tripDetail),
   );
@@ -275,6 +331,14 @@ export const TripEditorModal = ({
   const [formError, setFormError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [tripImageDeletionTask, setTripImageDeletionTask] = useState<TripItineraryImageDeletionTask | null>(null);
+  const [tripImageDeletionLoadError, setTripImageDeletionLoadError] = useState("");
+  const [hasLoadedTripDeletionState, setHasLoadedTripDeletionState] = useState(false);
+  const [pendingPhotoCleanupCount, setPendingPhotoCleanupCount] = useState(0);
+  const [blockedPhotoCleanupCount, setBlockedPhotoCleanupCount] = useState(0);
+  const [unknownPhotoCleanupCount, setUnknownPhotoCleanupCount] = useState(0);
+  const [photoCleanupLoadError, setPhotoCleanupLoadError] = useState("");
+  const [isRetryingPhotoCleanup, setIsRetryingPhotoCleanup] = useState(false);
   const [pendingShrink, setPendingShrink] = useState<{
     input: TripEditorInput;
     impacts: RemovedDayImpact[];
@@ -319,6 +383,38 @@ export const TripEditorModal = ({
       window.clearTimeout(excelRecoveryTimerRef.current);
     }
   }, []);
+
+  useEffect(() => {
+    if (!isOpen || mode !== "edit" || !trip || !canManageEditors) return;
+    let active = true;
+    void getTripDeletionTaskWithCloudSync(supabase, trip.id)
+      .then((task) => {
+        if (active) {
+          setTripImageDeletionTask(task);
+          setTripImageDeletionLoadError("");
+          setHasLoadedTripDeletionState(true);
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setTripImageDeletionLoadError(error instanceof Error ? error.message : "無法讀取旅程圖片清理狀態。");
+          setHasLoadedTripDeletionState(false);
+        }
+      });
+    void supabase.rpc("tc_list_pending_itinerary_image_cleanup_intents", { target_trip_id: trip.id })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setPhotoCleanupLoadError(error.message);
+          return;
+        }
+        setPendingPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "pending").length : 0);
+        setBlockedPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "blocked").length : 0);
+        setUnknownPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "unknown").length : 0);
+        setPhotoCleanupLoadError("");
+      });
+    return () => { active = false; };
+  }, [canManageEditors, isOpen, mode, supabase, trip]);
 
   const scheduleExcelRecoveryLookup = (
     pending: TripExcelPendingRequest,
@@ -594,6 +690,38 @@ export const TripEditorModal = ({
     handleExcelCreateRef.current = handleExcelCreate;
   });
 
+  const saveTripInput = async (input: TripEditorInput) => {
+    setIsSaving(true);
+    try {
+      const nextInput: TripEditorInput = { ...input };
+      if (removeTripCoverPhoto) {
+        nextInput.tripCoverPhoto = null;
+      } else if (tripCoverFile && mode === "edit" && trip) {
+        nextInput.tripCoverPhoto = await uploadUserItineraryCoverPhoto(
+          supabase,
+          trip.id,
+          "trip-cover",
+          tripCoverFile,
+          tripCoverCrop,
+        );
+      }
+      await onSubmit(
+        nextInput,
+        mode === "create" && tripCoverFile
+          ? { file: tripCoverFile, crop: tripCoverCrop }
+          : undefined,
+      );
+      setTripCoverFile(null);
+      setTripCoverSource(null);
+      setRemoveTripCoverPhoto(false);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "旅程封面儲存失敗，請稍後再試。");
+    } finally {
+      setIsSaving(false);
+      endDiagnosticSubmit();
+    }
+  };
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (mode === "edit") startDiagnosticSubmit();
@@ -679,6 +807,7 @@ export const TripEditorModal = ({
       dayCount,
       showLunarDate,
       showJapaneseWeekday,
+      showMemorialCover: canConfigureMemorialCover && showMemorialCover,
       mode: tripMode,
       participants: nextParticipants,
       participantEmailMap,
@@ -702,26 +831,54 @@ export const TripEditorModal = ({
     }
 
     recordDiagnosticSubmit("trip_editor.submit.confirmation_result", { stage: "submit", decision: "confirmed", result: "success" });
-    setIsSaving(true);
-    try {
-      await onSubmit(input);
-    } finally {
-      setIsSaving(false);
-      endDiagnosticSubmit();
-    }
+    await saveTripInput(input);
   };
 
   const confirmShrink = async () => {
     if (!pendingShrink) return;
 
     recordDiagnosticSubmit("trip_editor.submit.confirmation_result", { stage: "submit", decision: "confirmed", result: "success" });
-    setIsSaving(true);
-    try {
-      await onSubmit(pendingShrink.input);
-    } finally {
-      setIsSaving(false);
-      endDiagnosticSubmit();
+    await saveTripInput(pendingShrink.input);
+  };
+
+  const runTripDeletion = async (task: TripItineraryImageDeletionTask): Promise<void> => {
+    if (!onDelete || !trip) return;
+    if (task.status === "completed") {
+      setTripImageDeletionTask(null);
+      await onDelete();
+      return;
     }
+    if (task.status === "blocked") {
+      throw new Error("清單中有圖片仍被其他旅程引用，已停止刪除；請先處理資料異常。");
+    }
+    if (task.status === "prepared") {
+      const confirmation = await confirmTripItineraryImageDeletion(supabase, task);
+      if (!confirmation.started) {
+        setTripImageDeletionTask(confirmation.task);
+        throw new Error("兩次確認期間圖片清單有變動。請重新核對更新後的圖片清單，再次確認。");
+      }
+      if (confirmation.task.status === "blocked") {
+        setTripImageDeletionTask(confirmation.task);
+        throw new Error("更新後的清單仍有其他旅程引用圖片，已停止刪除。");
+      }
+      task = confirmation.task;
+      setTripImageDeletionTask(task);
+    }
+    if (task.status === "deleting") {
+      await executeTripItineraryImageDeletion(supabase, task);
+      task = await getTripItineraryImageDeletion(supabase, trip.id) ?? task;
+      setTripImageDeletionTask(task);
+    }
+    if (task.status === "db_pending") {
+      setTripImageDeletionTask(null);
+      await onDelete();
+      return;
+    }
+    if (task.status !== "completed") {
+      throw new Error("旅程圖片尚未全部確認清理完成，旅程資料仍保留。");
+    }
+    setTripImageDeletionTask(null);
+    await onDelete();
   };
 
   const handleDelete = async () => {
@@ -732,19 +889,101 @@ export const TripEditorModal = ({
       !canManageEditors ||
       isDeleteProtected
     ) return;
+    if (!hasLoadedTripDeletionState) {
+      setFormError("尚未成功確認旅程刪除狀態，請重新載入後再試。");
+      return;
+    }
 
-    const firstConfirm = confirm(`確定要刪除「${trip.title}」整個旅程？`);
+    const firstConfirm = confirm(`確定要刪除「${trip.title}」整個旅程？\n\n系統會先整理這趟旅程的景點照片與旅程封面，並顯示待清理數量；目前不會刪除任何資料。`);
     if (!firstConfirm) return;
-
-    const secondConfirm = confirm(
-      "刪除後會移除此旅程資料、可編輯者權限、清單與共用記帳資料。請再次確認是否刪除？",
-    );
-    if (!secondConfirm) return;
 
     setIsDeleting(true);
     releaseFocusedControl();
-    await onDelete();
-    setIsDeleting(false);
+    try {
+      if (onBeforeDelete && !(await onBeforeDelete())) return;
+      const task = await prepareTripDeletionWithCloudSync(supabase, trip.id);
+      setTripImageDeletionTask(task);
+      await requestTripDeletionConfirmation(task);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "無法準備旅程圖片清理。");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const requestTripDeletionConfirmation = async (
+    task: TripItineraryImageDeletionTask,
+  ): Promise<void> => {
+    if (!trip) return;
+    if (task.status === "blocked") {
+      setFormError("圖片清單發現其他旅程引用，已停止刪除；旅程資料未刪除。");
+      return;
+    }
+    if (task.status !== "prepared") {
+      await runTripDeletion(task);
+      return;
+    }
+    const blockedItems = task.items.filter((item) => item.status === "blocked");
+    if (blockedItems.length > 0) {
+      setFormError("圖片清單發現其他旅程引用，已停止刪除；旅程資料未刪除。");
+      return;
+    }
+    const unresolvedItems = task.items.filter((item) => item.status === "unknown");
+    if (unresolvedItems.length > 0) {
+      setFormError("部分圖片的刪除狀態尚未確認，需先核對 Storage 狀態。");
+      return;
+    }
+    const imagePaths = task.items.map((item) => item.object_name);
+    const summary = imagePaths.length > 0
+      ? imagePaths.join("\n")
+      : "這趟旅程目前沒有需要清理的景點照片或封面。";
+    const secondConfirm = confirm(
+      `【第二次確認】\n\n旅程：${trip.title}\n立即清理圖片：${imagePaths.length} 張\n\n${summary}\n\n確認後將立即清理以上圖片。只有全部成功後才會刪除旅程；支出憑證仍維持八天排程。此步驟開始後不可取消。`,
+    );
+    if (!secondConfirm) {
+      await cancelPreparedTripItineraryImageDeletion(supabase, task.task_id);
+      setTripImageDeletionTask(null);
+      return;
+    }
+    await runTripDeletion(task);
+  };
+
+  const retryPendingPhotoCleanup = async (): Promise<void> => {
+    if (!trip) return;
+    setIsRetryingPhotoCleanup(true);
+    setPhotoCleanupLoadError("");
+    try {
+      await retryPendingItineraryCoverDeletion(supabase, trip.id);
+      const { data, error } = await supabase.rpc("tc_list_pending_itinerary_image_cleanup_intents", { target_trip_id: trip.id });
+      if (error) throw error;
+      setPendingPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "pending").length : 0);
+      setBlockedPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "blocked").length : 0);
+      setUnknownPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "unknown").length : 0);
+      if (Array.isArray(data) && data.some((item: { status?: string }) => item.status === "blocked" || item.status === "unknown")) {
+        setPhotoCleanupLoadError("仍有照片因其他旅程引用而無法刪除，請先處理資料異常。");
+      }
+    } catch (error) {
+      setPhotoCleanupLoadError(error instanceof Error ? error.message : "照片清理尚未完成。");
+    } finally {
+      setIsRetryingPhotoCleanup(false);
+    }
+  };
+
+  const resumeTripDeletion = async (): Promise<void> => {
+    if (!trip || !tripImageDeletionTask) return;
+    setIsDeleting(true);
+    setFormError("");
+    try {
+      if (tripImageDeletionTask.status === "prepared") {
+        await requestTripDeletionConfirmation(tripImageDeletionTask);
+      } else {
+        await runTripDeletion(tripImageDeletionTask);
+      }
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "旅程圖片清理尚未完成。");
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   if (!isOpen) return null;
@@ -1156,6 +1395,41 @@ export const TripEditorModal = ({
         <details className="rounded-lg border border-slate-200 px-3 py-2.5">
           <summary className="cursor-pointer list-none text-sm font-bold text-slate-700">其他設定</summary>
           <div className="mt-3 space-y-3">
+            {(mode === "create" || (mode === "edit" && trip)) && (
+              <section className="rounded-xl border border-slate-200 p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-slate-700">旅程封面</p>
+                    <p className="mt-0.5 text-xs text-slate-500">選擇一張照片作為這趟旅程的封面；圖片會存放在受旅程權限保護的 Storage。</p>
+                  </div>
+                  <label className="shrink-0 cursor-pointer rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
+                    選擇照片
+                    <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { void handleTripCoverFileChange(event); }} className="sr-only" aria-label="選擇旅程封面照片" />
+                  </label>
+                </div>
+                {tripCoverSource ? (
+                  <div className="mt-3">
+                    <CoverPhotoCropEditor source={tripCoverSource} value={tripCoverCrop} onChange={setTripCoverCrop} />
+                    <button type="button" onClick={() => { setTripCoverFile(null); setTripCoverSource(null); }} className="mt-2 text-xs font-semibold text-slate-600 underline">取消選取</button>
+                  </div>
+                ) : mode === "edit" && tripDetail?.content.tripCoverPhoto?.storagePath && existingTripCoverUrl && !removeTripCoverPhoto ? (
+                  <div className="mt-3">
+                    <div className="mx-auto aspect-[9/19.5] max-h-[40dvh] w-full max-w-[min(100%,22dvh)] overflow-hidden rounded-xl bg-slate-900">
+                      <img src={existingTripCoverUrl} alt="目前旅程封面" className="h-full w-full object-contain" />
+                    </div>
+                    <button type="button" onClick={() => setRemoveTripCoverPhoto(true)} className="mt-2 text-xs font-semibold text-rose-700 underline">移除封面</button>
+                  </div>
+                ) : (
+                  <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-5 text-center text-sm text-emerald-900">使用品牌預設封面</p>
+                )}
+                {removeTripCoverPhoto && (
+                  <div className="mt-2 flex items-center justify-between text-xs text-slate-600">
+                    <span>儲存後將移除目前封面。</span>
+                    <button type="button" onClick={() => setRemoveTripCoverPhoto(false)} className="font-semibold underline">復原</button>
+                  </div>
+                )}
+              </section>
+            )}
             <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
           <span>
             <span className="block text-sm font-bold text-slate-700">顯示農曆日期</span>
@@ -1189,6 +1463,16 @@ export const TripEditorModal = ({
             aria-label="顯示日本星期表示"
           />
         </label>
+
+        {canConfigureMemorialCover && (
+          <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
+            <span>
+              <span className="block text-sm font-bold text-slate-700">顯示旅程紀念封面</span>
+              <span className="mt-0.5 block text-xs text-slate-500">開啟後，每次啟動 PWA 首次進入這趟已結束旅程時，顯示圖片、名稱與起訖日期；不顯示倒數。</span>
+            </span>
+            <input type="checkbox" role="switch" checked={showMemorialCover} onChange={(event) => setShowMemorialCover(event.target.checked)} className="h-5 w-9 shrink-0 accent-emerald-700" aria-label="顯示旅程紀念封面" />
+          </label>
+        )}
 
         {canManageEditors && (
           <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
@@ -1317,6 +1601,53 @@ export const TripEditorModal = ({
                 此為系統保留旅程，無法刪除；仍可編輯旅程內容。
               </p>
             )}
+            {tripImageDeletionLoadError && (
+              <p role="alert" className="mt-2 text-xs text-rose-700">{tripImageDeletionLoadError}</p>
+            )}
+            {!hasLoadedTripDeletionState && (
+              <p className="mt-2 text-xs text-amber-800">正在核對旅程圖片清理狀態；核對完成前不會開始刪除。</p>
+            )}
+            {tripImageDeletionTask && (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                <p className="text-sm font-bold text-amber-900">
+                  {tripImageDeletionTask.status === "prepared"
+                    ? "旅程圖片清單已準備，尚未開始刪除。"
+                    : tripImageDeletionTask.status === "deleting"
+                      ? "旅程圖片清理尚未完成。旅程資料仍保留。"
+                      : tripImageDeletionTask.status === "db_pending"
+                        ? "圖片已清理完成，等待完成旅程刪除。"
+                        : tripImageDeletionTask.status === "blocked"
+                          ? "圖片仍被其他旅程引用，已停止刪除。"
+                          : "旅程圖片清理遇到資料異常，已停止。"}
+                </p>
+                <p className="mt-1 text-xs text-amber-800">
+                  共 {tripImageDeletionTask.items.length} 張；已完成 {tripImageDeletionTask.items.filter((item) => item.status === "succeeded").length} 張。
+                  {tripImageDeletionTask.items.some((item) => item.status === "unknown") && " 部分圖片結果未明，需先核對。"}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void resumeTripDeletion()}
+                  disabled={isDeleting || tripImageDeletionTask.status === "blocked" || tripImageDeletionTask.status === "completed"}
+                  className="mt-2 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-bold text-amber-900 disabled:opacity-60"
+                >
+                  {isDeleting ? "處理中..." : tripImageDeletionTask.status === "prepared" ? "再次檢視並確認圖片清單" : "繼續未完成的旅程刪除"}
+                </button>
+              </div>
+            )}
+            {(pendingPhotoCleanupCount > 0 || blockedPhotoCleanupCount > 0 || unknownPhotoCleanupCount > 0) && (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                {pendingPhotoCleanupCount > 0 && <p className="text-sm font-bold text-amber-900">有 {pendingPhotoCleanupCount} 張已更換／移除的照片尚未完成清理。</p>}
+                {blockedPhotoCleanupCount > 0 && <p className="mt-1 text-sm text-rose-800">有 {blockedPhotoCleanupCount} 張照片被其他旅程引用，已停止刪除。</p>}
+                {unknownPhotoCleanupCount > 0 && <p className="mt-1 text-sm text-rose-800">有 {unknownPhotoCleanupCount} 張照片的刪除結果未明，需先核對 Storage 狀態；系統不會把找不到圖片直接當成成功。</p>}
+                {pendingPhotoCleanupCount > 0 && (
+                  <button type="button" onClick={() => void retryPendingPhotoCleanup()} disabled={isRetryingPhotoCleanup || isDeleting} className="mt-2 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-bold text-amber-900 disabled:opacity-60">
+                    {isRetryingPhotoCleanup ? "清理中..." : "重試清理舊照片"}
+                  </button>
+                )}
+              </div>
+            )}
+            {photoCleanupLoadError && <p role="alert" className="mt-2 text-xs text-rose-700">{photoCleanupLoadError}</p>}
+            {formError && <p role="alert" className="mt-2 text-sm text-rose-700">{formError}</p>}
           </div>
         )}
           </>

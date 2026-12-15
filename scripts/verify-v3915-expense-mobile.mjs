@@ -38,8 +38,9 @@ assert.match(itinerary, /window\.scrollTo\(\{ top: scrollY, left: 0, behavior: "
 assert.match(itinerary, /h-dvh w-full overflow-y-auto overscroll-contain/);
 assert.match(itinerary, /sticky bottom-0/);
 
-assert.match(cropEditor, /max-w-\[50dvh\]/);
+assert.match(cropEditor, /aspect-\[9\/19\.5\]/);
 assert.match(cropEditor, /grid-cols-\[auto_minmax\(0,1fr\)_auto\]/);
-assert.match(cropEditor, /hidden items-center gap-3 rounded-xl bg-slate-50 p-3 sm:flex/);
+// The trip-cover editor no longer embeds the attraction-card square preview.
+assert.doesNotMatch(cropEditor, /hidden items-center gap-3 rounded-xl bg-slate-50 p-3 sm:flex/);
 
 console.log("V3.9.15 Realtime、帳本文案、手機裁切與背景捲動鎖定驗證通過。");

@@ -60,7 +60,10 @@ assert.match(page, /從裝置或圖庫選擇/);
 assert.match(page, /const selectedCoverCropSource = coverPhotoSource === "wikimedia-commons" && selectedCommonsPhoto/);
 assert.match(page, /userCoverObjectUrlRef\.current !== objectUrl/);
 assert.doesNotMatch(page, /\["Pexels", "Pixabay"\]/);
-assert.match(editor, /76×76 卡片預覽/);
+// The crop editor belongs to trip-level cover photos; attraction-card preview is separate.
+assert.doesNotMatch(editor, /76×76 卡片預覽/);
+assert.match(editor, /9 比 19\.5 直式裁切區/);
+assert.match(editor, /drawTripCover/);
 assert.match(editor, /100%～250%/);
 assert.match(renderer, /context\.filter = `blur/);
 assert.match(renderer, /getItineraryCoverPlacement/);

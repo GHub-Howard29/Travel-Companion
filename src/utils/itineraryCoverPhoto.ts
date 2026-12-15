@@ -1,4 +1,4 @@
-import type { ItineraryCoverPhoto, TripDetail } from "../types";
+import type { ItineraryCoverPhoto, TripCoverPhoto, TripDetail } from "../types";
 import {
   ITINERARY_COVER_BUCKET,
   MAX_ITINERARY_COVER_BYTES,
@@ -39,10 +39,34 @@ export const isItineraryCoverPhoto = (
     ));
 };
 
+export const isTripCoverPhoto = (
+  value: unknown,
+): value is TripCoverPhoto => {
+  if (!value || typeof value !== "object") return false;
+  const photo = value as Partial<TripCoverPhoto>;
+  const legacyPortraitSquare = photo.width === 512 && photo.height === 640;
+  const legacySquare = photo.width === 640 && photo.height === 640;
+  const immersiveCover = Number.isSafeInteger(photo.width) && Number(photo.width) > 0 && Number(photo.width) <= 540 &&
+    Number.isSafeInteger(photo.height) && Number(photo.height) > 0 && Number(photo.height) <= 1170 &&
+    Math.abs(Number(photo.width) / Number(photo.height) - 540 / 1170) < 0.001;
+  return typeof photo.storagePath === "string" && STORAGE_PATH.test(photo.storagePath) &&
+    typeof photo.selectedAt === "string" && !Number.isNaN(Date.parse(photo.selectedAt)) &&
+    photo.modified === true &&
+    (legacyPortraitSquare || legacySquare || immersiveCover) &&
+    photo.mime === "image/webp" &&
+    Number.isSafeInteger(photo.size) && Number(photo.size) > 0 && Number(photo.size) <= MAX_ITINERARY_COVER_BYTES &&
+    photo.source === "user-upload" &&
+    photo.transformation === "blurred-background-resized-and-webp-transcoded";
+};
+
 export const sanitizeItineraryCoverPhotos = (
   content: TripDetail["content"],
 ): TripDetail["content"] => {
   let changed = false;
+  const tripCoverPhoto = content.tripCoverPhoto === undefined || isTripCoverPhoto(content.tripCoverPhoto)
+    ? content.tripCoverPhoto
+    : undefined;
+  if (content.tripCoverPhoto !== undefined && tripCoverPhoto === undefined) changed = true;
   const declaredDays = new Set(Array.isArray(content.days) ? content.days.map(String) : []);
   const daysData = Object.fromEntries(
     Object.entries(content.daysData).map(([day, items]) => {
@@ -59,16 +83,17 @@ export const sanitizeItineraryCoverPhotos = (
       ];
     }),
   );
-  return changed ? { ...content, daysData } : content;
+  return changed ? { ...content, daysData, tripCoverPhoto } : content;
 };
 
 export const getItineraryCoverPaths = (trip: TripDetail): Set<string> =>
-  new Set(
-    Object.values(trip.content.daysData)
+  new Set([
+    ...(trip.content.tripCoverPhoto?.storagePath ? [trip.content.tripCoverPhoto.storagePath] : []),
+    ...Object.values(trip.content.daysData)
       .flat()
       .map((item) => item.coverPhoto?.storagePath)
       .filter((path): path is string => Boolean(path)),
-  );
+  ]);
 
 export const getUnusedItineraryCoverPaths = (
   previous: TripDetail,

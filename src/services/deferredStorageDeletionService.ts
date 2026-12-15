@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const scheduleStorageDeletion = async (
   supabase: SupabaseClient,
-  bucketId: "expense-attachments" | "itinerary-covers",
+  bucketId: "expense-attachments",
   paths: Iterable<string | null | undefined>,
 ): Promise<void> => {
   const uniquePaths = [...new Set(paths)].filter(

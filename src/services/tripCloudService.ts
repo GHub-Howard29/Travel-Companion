@@ -1,12 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { SidebarItemConfig, TripDetail, TripMeta, TripMode } from "../types";
 import type { StoredTripRecord } from "../storage/tripStorage";
-import { ATTACHMENT_BUCKET } from "../constants/appConstants";
 import { ITINERARY_COVER_BUCKET } from "../constants/appConstants";
-import { isExpenseAttachmentPathForTrip } from "../utils/attachmentUtils";
 import { removeExpiredTravelEstimates } from "../utils/itineraryTravel";
 import { sanitizeItineraryCoverPhotos } from "../utils/itineraryCoverPhoto";
-import { scheduleStorageDeletion } from "./deferredStorageDeletionService";
 import {
   saveNonItineraryTripCloudFields,
   type NonItineraryTripContentPatch,
@@ -63,56 +60,149 @@ export class TripVersionConflictError extends Error {
 
 const STORAGE_REMOVE_BATCH_SIZE = 1_000;
 
-const getCloudPaths = async (
-  supabase: SupabaseClient,
-  bucket: string,
-  folderPath: string,
-): Promise<string[]> => {
-  const entries: Array<{ id: string | null; name: string }> = [];
-  let offset = 0;
 
-  while (true) {
-    const { data, error } = await supabase.storage
-      .from(bucket)
-      .list(folderPath, { limit: STORAGE_REMOVE_BATCH_SIZE, offset });
-    if (error) throw error;
 
-    const page = data ?? [];
-    entries.push(...page);
-    if (page.length < STORAGE_REMOVE_BATCH_SIZE) break;
-    offset += page.length;
+export interface TripItineraryImageDeletionItem {
+  object_name: string;
+  status: "pending" | "succeeded" | "blocked" | "unknown";
+}
+
+export interface TripItineraryImageDeletionTask {
+  task_id: string;
+  trip_id: string;
+  status: "prepared" | "cancelled" | "deleting" | "db_pending" | "completed" | "blocked";
+  manifest_revision: number;
+  items: TripItineraryImageDeletionItem[];
+}
+
+const parseTripItineraryImageDeletionTask = (value: unknown): TripItineraryImageDeletionTask => {
+  if (!value || typeof value !== "object") throw new Error("無法讀取旅程圖片清理清單。");
+  const task = value as Record<string, unknown>;
+  if (typeof task.task_id !== "string" || typeof task.trip_id !== "string" ||
+      typeof task.manifest_revision !== "number" || !Array.isArray(task.items)) {
+    throw new Error("旅程圖片清理清單格式不正確。");
   }
-
-  const files = entries
-    .filter((entry) => entry.id !== null)
-    .map((entry) => `${folderPath}/${entry.name}`);
-  const nestedPaths = await Promise.all(
-    entries
-      .filter((entry) => entry.id === null)
-      .map((entry) => getCloudPaths(supabase, bucket, `${folderPath}/${entry.name}`)),
-  );
-
-  return [...files, ...nestedPaths.flat()];
+  return task as unknown as TripItineraryImageDeletionTask;
 };
 
-const scheduleCloudAttachmentsForTripDeletion = async (
+export const prepareTripItineraryImageDeletion = async (
   supabase: SupabaseClient,
   tripId: string,
-): Promise<void> => {
-  const paths = (await getCloudPaths(supabase, ATTACHMENT_BUCKET, tripId)).filter(
-    (path) => isExpenseAttachmentPathForTrip(path, tripId),
-  );
-
-  await scheduleStorageDeletion(supabase, ATTACHMENT_BUCKET, paths);
+): Promise<TripItineraryImageDeletionTask> => {
+  const { data, error } = await supabase.rpc("tc_prepare_trip_itinerary_image_deletion", {
+    target_trip_id: tripId,
+  });
+  if (error) throw error;
+  return parseTripItineraryImageDeletionTask(data);
 };
 
-const scheduleCloudItineraryCoversForTripDeletion = async (
+export const getTripItineraryImageDeletion = async (
   supabase: SupabaseClient,
   tripId: string,
+): Promise<TripItineraryImageDeletionTask | null> => {
+  const { data, error } = await supabase.rpc("tc_get_trip_itinerary_image_deletion", {
+    target_trip_id: tripId,
+  });
+  if (error) throw error;
+  return data ? parseTripItineraryImageDeletionTask(data) : null;
+};
+
+export const cancelPreparedTripItineraryImageDeletion = async (
+  supabase: SupabaseClient,
+  taskId: string,
 ): Promise<void> => {
-  const folderPath = `s_${Array.from(new TextEncoder().encode(tripId), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-  const paths = await getCloudPaths(supabase, ITINERARY_COVER_BUCKET, folderPath);
-  await scheduleStorageDeletion(supabase, ITINERARY_COVER_BUCKET, paths);
+  const { error } = await supabase.rpc("tc_cancel_trip_itinerary_image_deletion", {
+    target_task_id: taskId,
+  });
+  if (error) throw error;
+};
+
+export const confirmTripItineraryImageDeletion = async (
+  supabase: SupabaseClient,
+  task: TripItineraryImageDeletionTask,
+): Promise<{ started: boolean; task: TripItineraryImageDeletionTask }> => {
+  const { data, error } = await supabase.rpc("tc_confirm_trip_itinerary_image_deletion", {
+    target_task_id: task.task_id,
+    expected_manifest_revision: task.manifest_revision,
+  });
+  if (error) throw error;
+  if (!data || typeof data !== "object") throw new Error("無法確認旅程圖片清理狀態。");
+  const result = data as Record<string, unknown>;
+  return {
+    started: result.started === true,
+    task: parseTripItineraryImageDeletionTask(result),
+  };
+};
+
+const deleteTripItineraryImageTaskItems = async (
+  supabase: SupabaseClient,
+  task: TripItineraryImageDeletionTask,
+): Promise<void> => {
+  if (task.items.some((item) => item.status === "blocked")) {
+    throw new Error("部分圖片仍被其他旅程引用，已停止刪除。");
+  }
+  // An unknown result means the previous Storage request may have failed before
+  // deleting the object, or its response was lost. Retry the same manifest path
+  // through Storage API; only an explicit returned object name can be persisted
+  // as success by the database RPC. A missing/empty result remains unknown.
+  const pendingPaths = task.items
+    .filter((item) => item.status === "pending" || item.status === "unknown")
+    .map((item) => item.object_name);
+
+  for (let offset = 0; offset < pendingPaths.length; offset += STORAGE_REMOVE_BATCH_SIZE) {
+    const batch = pendingPaths.slice(offset, offset + STORAGE_REMOVE_BATCH_SIZE);
+    let removed: Set<string>;
+    try {
+      const response = await supabase.storage.from(ITINERARY_COVER_BUCKET).remove(batch);
+      if (response.error) throw response.error;
+      removed = new Set((response.data ?? []).map((item) => item.name));
+    } catch (error) {
+      await Promise.all(batch.map((path) => supabase.rpc("tc_mark_trip_itinerary_image_deletion_pending", {
+        target_task_id: task.task_id,
+        target_object_name: path,
+        target_status: "unknown",
+      })));
+      throw error;
+    }
+    for (const path of batch) {
+      if (!removed.has(path)) {
+        const { error: markError } = await supabase.rpc("tc_mark_trip_itinerary_image_deletion_pending", {
+          target_task_id: task.task_id,
+          target_object_name: path,
+          target_status: "unknown",
+        });
+        if (markError) throw markError;
+        throw new Error("Storage 未能明確確認其中部分照片已刪除；旅程資料尚未刪除，請由管理者稍後續行。");
+      }
+      const { data: recorded, error: recordError } = await supabase.rpc("tc_record_trip_itinerary_image_deletion_success", {
+        target_task_id: task.task_id,
+        target_object_name: path,
+      });
+      if (recordError) throw recordError;
+      if (recorded !== true) throw new Error("照片刪除已執行，但發現其他旅程引用，已阻止旅程刪除。");
+    }
+  }
+};
+
+export const executeTripItineraryImageDeletion = async (
+  supabase: SupabaseClient,
+  task: TripItineraryImageDeletionTask,
+): Promise<void> => {
+  const currentTask = task;
+
+  if (currentTask.status === "blocked") {
+    throw new Error("發現其他旅程仍引用清單中的圖片，已停止刪除；請先處理資料異常。");
+  }
+  if (currentTask.status === "deleting") {
+    await deleteTripItineraryImageTaskItems(supabase, currentTask);
+    const { error: completeError } = await supabase.rpc("tc_complete_trip_itinerary_image_deletion", {
+      target_task_id: currentTask.task_id,
+    });
+    if (completeError) throw completeError;
+  }
+  if (currentTask.status === "db_pending" || currentTask.status === "deleting") {
+    return;
+  }
 };
 
 const isCurrencyConfig = (
@@ -636,26 +726,15 @@ export const deleteCloudTripRecord = async (
   // durable proof that the Trip was removed and must never be recreated.
   if (await cloudTripTombstoneExists(supabase, tripId)) return true;
 
-  try {
-    // Keep editor permission until all files have been queued. The RPC checks
-    // the path scope before placing the eight-day deferred-cleanup request.
-    await scheduleCloudAttachmentsForTripDeletion(supabase, tripId);
-    await scheduleCloudItineraryCoversForTripDeletion(supabase, tripId);
-  } catch (error) {
-    throw new TripDeletionError(
-      "attachments",
-      "Trip attachments could not be queued for deletion",
-      error,
-    );
-  }
-
+  // ADR-007: trip deletion must not create, refresh, or retry expense receipt
+  // cleanup requests. Existing eight-day requests remain untouched.
   const { data, error } = await supabase.rpc("tc_delete_trip", {
     target_trip_id: tripId,
   });
   if (error) {
     // The request may have committed on the server even if the client received
-    // an error or retried after losing the response. Only the error path needs
-    // a recovery lookup; successful RPCs are already authoritative.
+    // an error or retried after losing the response. A committed tombstone is
+    // authoritative and makes a retry idempotent.
     try {
       if (await cloudTripTombstoneExists(supabase, tripId)) return true;
     } catch (verificationError) {

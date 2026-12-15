@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Minus, Plus } from "lucide-react";
 
 import {
-  clampItineraryCoverCrop,
-  getItineraryCoverCropMaxZoom,
-  type ItineraryCoverCropTransform,
-} from "../utils/itineraryCoverCrop";
-import { drawItineraryCover } from "../utils/itineraryCoverRenderer";
+  clampTripCoverCrop,
+  TRIP_COVER_CROP_MAX_ZOOM,
+  TRIP_COVER_OUTPUT_HEIGHT,
+  TRIP_COVER_OUTPUT_WIDTH,
+  type TripCoverCropTransform,
+} from "../utils/tripCoverCrop";
+import { drawTripCover } from "../utils/tripCoverRenderer";
 
 export interface CoverPhotoCropSource {
   url: string;
@@ -16,30 +18,29 @@ export interface CoverPhotoCropSource {
 
 interface CoverPhotoCropEditorProps {
   source: CoverPhotoCropSource;
-  value: ItineraryCoverCropTransform;
-  onChange: (value: ItineraryCoverCropTransform) => void;
+  value: TripCoverCropTransform;
+  onChange: (value: TripCoverCropTransform) => void;
 }
 
 const drawPreview = (
   canvas: HTMLCanvasElement,
   image: HTMLImageElement,
-  transform: ItineraryCoverCropTransform,
+  transform: TripCoverCropTransform,
 ) => {
   const context = canvas.getContext("2d");
   if (!context) return;
-  drawItineraryCover(context, image, image.naturalWidth, image.naturalHeight, transform);
+  drawTripCover(context, image, image.naturalWidth, image.naturalHeight, transform);
 };
 
 export const CoverPhotoCropEditor = ({ source, value, onChange }: CoverPhotoCropEditorProps) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const cardPreviewRef = useRef<HTMLCanvasElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const valueRef = useRef(value);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const gestureRef = useRef<{ distance: number; zoom: number } | null>(null);
   const dragRef = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
   const [loadedUrl, setLoadedUrl] = useState("");
-  const maxZoom = useMemo(() => getItineraryCoverCropMaxZoom(source.width, source.height), [source.height, source.width]);
+  const maxZoom = TRIP_COVER_CROP_MAX_ZOOM;
 
   useEffect(() => {
     valueRef.current = value;
@@ -53,7 +54,6 @@ export const CoverPhotoCropEditor = ({ source, value, onChange }: CoverPhotoCrop
       imageRef.current = image;
       setLoadedUrl(source.url);
       if (canvasRef.current) drawPreview(canvasRef.current, image, valueRef.current);
-      if (cardPreviewRef.current) drawPreview(cardPreviewRef.current, image, valueRef.current);
     };
     image.src = source.url;
     return () => {
@@ -64,10 +64,9 @@ export const CoverPhotoCropEditor = ({ source, value, onChange }: CoverPhotoCrop
 
   useEffect(() => {
     if (canvasRef.current && imageRef.current) drawPreview(canvasRef.current, imageRef.current, value);
-    if (cardPreviewRef.current && imageRef.current) drawPreview(cardPreviewRef.current, imageRef.current, value);
   }, [value]);
 
-  const update = (next: ItineraryCoverCropTransform) => onChange(clampItineraryCoverCrop(next, maxZoom));
+  const update = (next: TripCoverCropTransform) => onChange(clampTripCoverCrop(next));
   const nudgeZoom = (delta: number) => update({ ...value, zoom: value.zoom + delta });
 
   const handleKeyDown = (event: KeyboardEvent<HTMLCanvasElement>) => {
@@ -125,20 +124,21 @@ export const CoverPhotoCropEditor = ({ source, value, onChange }: CoverPhotoCrop
     <div className="min-w-0">
       <canvas
         ref={canvasRef}
-        width={640}
-        height={640}
+        width={TRIP_COVER_OUTPUT_WIDTH}
+        height={TRIP_COVER_OUTPUT_HEIGHT}
         autoFocus
         tabIndex={0}
         role="img"
-        aria-label="正方形照片裁切區；可拖曳或使用方向鍵平移，並以加減鍵縮放"
+        aria-label="旅程封面 9 比 19.5 直式裁切區；可拖曳或使用方向鍵平移，並以加減鍵縮放"
         onKeyDown={handleKeyDown}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
-        className="mx-auto aspect-square w-full max-w-[50dvh] touch-none rounded-xl bg-slate-100 object-cover outline-none ring-emerald-500 focus:ring-2 sm:max-w-none"
+        className="mx-auto aspect-[9/19.5] max-h-[65dvh] w-full max-w-[min(100%,34dvh)] touch-none rounded-xl bg-slate-100 object-contain outline-none ring-emerald-500 focus:ring-2 sm:max-w-none"
+        style={{ maxWidth: "min(100%, 34dvh)" }}
       />
-      {loadedUrl !== source.url && <p className="mt-2 text-xs text-slate-500" aria-live="polite">正在載入裁切預覽…</p>}
+      {loadedUrl !== source.url && <p className="mt-2 text-xs text-slate-500" aria-live="polite">正在載入封面裁切預覽…</p>}
       <div className="mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
         <button type="button" onClick={() => nudgeZoom(-0.1)} disabled={value.zoom <= 1} className="rounded-lg border border-slate-200 p-2 disabled:opacity-40" aria-label="縮小照片">
           <Minus size={16} />
@@ -159,10 +159,6 @@ export const CoverPhotoCropEditor = ({ source, value, onChange }: CoverPhotoCrop
         <button type="button" onClick={() => nudgeZoom(0.1)} disabled={value.zoom >= maxZoom} className="rounded-lg border border-slate-200 p-2 disabled:opacity-40" aria-label="放大照片">
           <Plus size={16} />
         </button>
-      </div>
-      <div className="mt-3 hidden items-center gap-3 rounded-xl bg-slate-50 p-3 sm:flex">
-        <canvas ref={cardPreviewRef} width={76} height={76} className="h-[76px] w-[76px] rounded-lg" aria-label="76×76 卡片預覽" role="img" />
-        <p className="text-xs leading-relaxed text-slate-600"><strong className="block text-slate-800">76×76 卡片預覽</strong>100% 顯示完整原圖，非正方形空間使用同一照片的模糊背景。</p>
       </div>
       <p className="mt-2 text-xs text-slate-500">拖曳調整位置；使用縮放控制。</p>
       <details className="mt-2 text-xs text-slate-500">

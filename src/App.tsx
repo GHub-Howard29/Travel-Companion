@@ -20,6 +20,9 @@ import {
 // 抽出的畫面元件
 import AppSidebar from "./components/layout/AppSidebar";
 import AppHeader from "./components/layout/AppHeader";
+import { TripIntroCover } from "./components/TripIntroCover";
+import { getTripCoverState } from "./utils/tripCoverLifecycle";
+import type { ItineraryCoverCropTransform } from "./utils/itineraryCoverCrop";
 import { TextInfoPage } from "./components/TextInfoPage";
 import { TripDataRevisionNotice } from "./components/TripDataRevisionNotice";
 import { clearExchangePurchases } from "./storage/exchangeRateStorage";
@@ -441,6 +444,19 @@ function ConfiguredApp({
   const canEditTripMaster = canEditSharedTrip && !isTripMasterLocked;
   const [tripEditorMode, setTripEditorMode] = useState<"create" | "edit">("create");
   const [isTripEditorOpen, setIsTripEditorOpen] = useState(false);
+  const [shownTripCoverIds, setShownTripCoverIds] = useState<Set<string>>(() => new Set());
+  const tripCoverId = selectedTripMeta &&
+    currentTrip?.id === selectedTripId &&
+    !isLoading &&
+    !isTripEditorOpen &&
+    !shownTripCoverIds.has(selectedTripId) &&
+    getTripCoverState(
+      selectedTripMeta,
+      currentTrip.content.showMemorialCover === true,
+      historicalEvaluationTime,
+    ).kind !== "hidden"
+      ? selectedTripId
+      : null;
   const [tripEditorTargetTripId, setTripEditorTargetTripId] = useState<string | null>(null);
   const [tripEditorLeaseStatus, setTripEditorLeaseStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const tripEditorLeaseHeartbeatRef = useRef<number | null>(null);
@@ -1005,7 +1021,10 @@ function ConfiguredApp({
       alert("無法取得旅程編輯權，請確認網路後重試。");
     }
   };
-  const handleTripEditorSubmit = (input: TripEditorInput) => {
+  const handleTripEditorSubmit = (
+    input: TripEditorInput,
+    tripCoverSelection?: { file: File; crop: ItineraryCoverCropTransform },
+  ) => {
     const submit = (async () => {
     const operationRef = getCurrentDiagnosticOperationRef() ?? createRouteDiagnosticOperationRef();
     setCurrentDiagnosticOperationRef(operationRef);
@@ -1072,7 +1091,10 @@ function ConfiguredApp({
 
     try {
       if (tripEditorMode === "create") {
-        await createTrip(nextInput, canManageEditors);
+        const coverUploadError = await createTrip(nextInput, canManageEditors, tripCoverSelection);
+        if (coverUploadError) {
+          alert(`旅程已建立，但封面未能完成儲存：${coverUploadError}\n可稍後從「編輯旅程」的「其他設定」再次設定。`);
+        }
       } else {
         await updateTrip(nextInput, canManageEditors, operationRef ?? undefined);
       }
@@ -1098,6 +1120,7 @@ function ConfiguredApp({
         alert("無法儲存旅程，請確認網路連線後再試一次。");
       }
       setIsLoading(false);
+      throw error;
     }
     })();
     void submit.finally(() => {
@@ -1157,13 +1180,17 @@ function ConfiguredApp({
     }
   };
 
-  const handleTripDelete = async () => {
-    if (!selectedTripId || !canEditTripMaster) return;
-
+  const handleTripDeletePreflight = async (): Promise<boolean> => {
+    if (!selectedTripId || !canEditTripMaster) return false;
     if (await checkForRemoteTripChange()) {
       await closeTripEditor();
-      return;
+      return false;
     }
+    return true;
+  };
+
+  const handleTripDelete = async () => {
+    if (!selectedTripId || !canEditTripMaster) return;
 
     setIsLoading(true);
     try {
@@ -1744,6 +1771,7 @@ function ConfiguredApp({
         <Suspense fallback={null}>
         <TripEditorModal
           key={`${tripEditorMode}-${selectedTripId || "new"}`}
+          supabase={supabase}
           mode={tripEditorMode}
           defaultCurrencyCode={DEFAULT_TRIP_CURRENCY.code}
           defaultCurrencySymbol={DEFAULT_TRIP_CURRENCY.symbol}
@@ -1777,6 +1805,11 @@ function ConfiguredApp({
               ? handleTripDelete
               : undefined
           }
+          onBeforeDelete={
+            tripEditorMode === "edit" && adminProfile?.role === ROLE.SUPER_ADMIN
+              ? handleTripDeletePreflight
+              : undefined
+          }
           historicalTripEndDate={
             tripEditorMode === "edit" &&
             isCurrentTripHistorical &&
@@ -1797,6 +1830,19 @@ function ConfiguredApp({
         onOpenMenu={() => setIsMenuOpen(true)}
         headerBgClassName={getTravelToolHeaderBgClassName(currentScreenType)}
       />
+      {tripCoverId && selectedTripMeta?.id === tripCoverId && currentTrip?.id === tripCoverId && (
+        <TripIntroCover
+          key={`${tripCoverId}:${currentTrip.content.tripCoverPhoto?.storagePath ?? "default"}`}
+          trip={selectedTripMeta}
+          memorial={isCurrentTripHistorical}
+          supabase={supabase}
+          coverStoragePath={currentTrip.content.tripCoverPhoto?.storagePath}
+          onEnter={() => {
+            setShownTripCoverIds((current) => new Set(current).add(tripCoverId));
+            setCurrentScreen("itinerary");
+          }}
+        />
+      )}
 
       <TripDataRevisionNotice kind={updateAvailable ? null : tripDataNoticeKind} onReload={reloadForTripDataChange} />
       {/* 主內容呈現區 */}

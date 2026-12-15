@@ -61,6 +61,8 @@ import {
 } from "../storage/tripStorage";
 import { removeRestrictedStoredOtherInfoItems } from "../storage/otherInfoStorage";
 import { upsertCloudOtherInfoItems } from "../services/otherInfoCloudService";
+import { uploadUserItineraryCoverPhoto } from "../services/itineraryCoverPhotoService";
+import type { ItineraryCoverCropTransform } from "../utils/itineraryCoverCrop";
 import {
   getCloudTripRecord,
   getCloudTripRecordsStrict,
@@ -853,7 +855,11 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
     : selectedTripId ? readItinerarySyncState(selectedTripId) : null;
 
   const createTrip = useCallback(
-    async (input: TripEditorInput, syncEditors = true) => {
+    async (
+      input: TripEditorInput,
+      syncEditors = true,
+      coverSelection?: { file: File; crop: ItineraryCoverCropTransform },
+    ): Promise<string | null> => {
       let record = createTripRecord(input);
       const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
       const localTestPurpose =
@@ -885,6 +891,33 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
           tripOptions.map((trip) => trip.id),
         );
       }
+      let coverUploadError: string | null = null;
+      if (coverSelection) {
+        try {
+          const tripCoverPhoto = await uploadUserItineraryCoverPhoto(
+            supabase,
+            record.meta.id,
+            "trip-cover",
+            coverSelection.file,
+            coverSelection.crop,
+          );
+          const recordWithCover = updateTripRecord(
+            record.meta.id,
+            { ...input, tripCoverPhoto },
+            record,
+          );
+          if (!recordWithCover) throw new Error("無法更新新旅程的封面資料。");
+          const synced = await saveTripRecordWithCloudSync(
+            supabase,
+            recordWithCover,
+            record.cloudUpdatedAt ?? record.updatedAt,
+          );
+          if (!synced) throw new Error("封面已上傳，但雲端尚未確認封面資料保存。");
+          record = readStoredTripRecords().find((item) => item.meta.id === record.meta.id) ?? recordWithCover;
+        } catch (error) {
+          coverUploadError = error instanceof Error ? error.message : "旅程已建立，但封面未能完成儲存。";
+        }
+      }
       if (syncEditors) {
         await syncTripEditorEmails(supabase, record.meta.id, record.editorEmails);
       }
@@ -901,6 +934,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
       setCurrentScreen("itinerary");
       setActiveDay(getDefaultActiveDay(record.detail.departureDate, record.detail.content.days));
       setIsLoading(false);
+      return coverUploadError;
     },
     [getBasePath, supabase, tripOptions],
   );
@@ -1286,7 +1320,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
       }
       const coverCleanupStartedAt = Date.now();
       try {
-        await scheduleItineraryCoverDeletion(supabase, getUnusedItineraryCoverPaths(currentTrip, finalRecord.detail));
+        await scheduleItineraryCoverDeletion(supabase, finalRecord.meta.id, getUnusedItineraryCoverPaths(currentTrip, finalRecord.detail));
         recordTripEvent("trip_editor.post_save.cover_cleanup", { stage: "post_save", cleanupSucceeded: true, durationMs: Date.now() - coverCleanupStartedAt, result: "success" });
       } catch (error) {
         recordTripEvent("trip_editor.post_save.cover_cleanup", { stage: "post_save", cleanupSucceeded: false, durationMs: Date.now() - coverCleanupStartedAt, result: "warning", errorCode: "unknown" });
@@ -1424,9 +1458,10 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
       setCurrentTrip(savedDetail);
       setIsLoading(false);
 
-      if (currentTrip) {
+      if (didSync && currentTrip) {
         void scheduleItineraryCoverDeletion(
           supabase,
+          record.meta.id,
           getUnusedItineraryCoverPaths(currentTrip, savedDetail),
         ).catch((error) => {
           console.warn("Failed to remove unused itinerary covers", error);
@@ -1929,6 +1964,29 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
             setCurrentTrip((current) => current?.id === tripId
               ? { ...current, content: { ...current.content, daysData: cloudRecord.detail.content.daysData } }
               : current);
+            try {
+              const previousDetail: TripDetail = {
+                ...storedRecord.detail,
+                content: {
+                  ...storedRecord.detail.content,
+                  daysData: storedRecord.detail.content.daysData,
+                },
+              };
+              const confirmedDetail: TripDetail = {
+                ...cloudRecord.detail,
+                content: {
+                  ...cloudRecord.detail.content,
+                  tripCoverPhoto: storedRecord.detail.content.tripCoverPhoto,
+                },
+              };
+              await scheduleItineraryCoverDeletion(
+                supabase,
+                tripId,
+                getUnusedItineraryCoverPaths(previousDetail, confirmedDetail),
+              );
+            } catch (cleanupError) {
+              console.warn("Failed to remove unused itinerary covers after confirmed card save", cleanupError);
+            }
             recordRouteEstimateSaveEvent("route_estimate_save_cloud_result", {
               saveStage: "cloud_save",
               localSaved: true,
@@ -1996,6 +2054,29 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
           refreshItinerarySyncState(tripId);
           const savedTrip = readStoredTripRecords().find((item) => item.meta.id === tripId)?.detail ?? mergedRecord.detail;
           setCurrentTrip((current) => current?.id === tripId ? savedTrip : current);
+          try {
+            const previousDetail: TripDetail = {
+              ...storedRecord.detail,
+              content: {
+                ...storedRecord.detail.content,
+                daysData: storedRecord.detail.content.daysData,
+              },
+            };
+            const confirmedDetail: TripDetail = {
+              ...savedTrip,
+              content: {
+                ...savedTrip.content,
+                tripCoverPhoto: storedRecord.detail.content.tripCoverPhoto,
+              },
+            };
+            await scheduleItineraryCoverDeletion(
+              supabase,
+              tripId,
+              getUnusedItineraryCoverPaths(previousDetail, confirmedDetail),
+            );
+          } catch (cleanupError) {
+            console.warn("Failed to remove unused itinerary covers after confirmed card save", cleanupError);
+          }
           recordRouteEstimateSaveEvent("route_estimate_save_cloud_result", {
             saveStage: "cloud_save",
             localSaved: true,
