@@ -1,7 +1,7 @@
 # ADR-007：行程圖片更換、移除與旅程刪除後立即清理
 
 - **ID：** ADR-007
-- **狀態：** Accepted；2026-12-13 計劃審查通過並授權實作；2026-12-14 本機 ADR-007 以四筆向前 migration 對齊旅程／單張照片 RPC 與 Storage RLS helper 權限，13 項 SQL regression、旅程封面生命週期測試及 lint/build 通過；`test photos` 封面已透過 Storage API 實際刪除並核對 Storage 物件為 0，正式部署未執行
+- **狀態：** Accepted；2026-12-13 計劃審查通過並授權實作；2026-12-15 八筆 ADR-007 Migration 已正式部署，正式三個 system-developer wrapper 原有 `service_role EXECUTE` 權限依最終結論保留；SQL regression 18/18、旅程封面生命週期測試、lint/build 通過。一般 USER／參與者 UI 與 Android standalone 實機驗收仍待補
 - **核准日期：** 2026-12-11（原決策）；2026-12-12、2026-12-13（修訂）
 - **範圍：** Supabase Storage private bucket `itinerary-covers`，包含每日行程卡片景點照片（`daysData.*.coverPhoto`）及旅程封面（`tripCoverPhoto`）。
 - **排除：** `expense-attachments` 支出憑證、僅存在瀏覽器本機的附件、外部網站圖片 URL，以及其他非 `itinerary-covers` 物件。
@@ -140,9 +140,11 @@
 - **ADR-007 Storage 權限：PASS（exposure boundary 已確認）。** 本機 cleanup intent/task/item tables 未啟用 RLS，但 `private` 未列入本機 `supabase/config.toml` 的 PostgREST exposed schemas；本機以 anon REST 請求 `private` schema 回 HTTP 406。使用者提供的正式 Supabase Dashboard「Integrations → Data API → Settings」截圖顯示 `2 of 3 schemas exposed`，勾選項為 `graphql_public`、`public`，`private` 未勾選；因此正式 Data API 不暴露 private cleanup metadata。新增的 anon SELECT 權限是 Storage RLS policy 讀取 cleanup 關聯所需的 SQL ACL，僅 SELECT，沒有 INSERT／UPDATE／DELETE；Storage itinerary cover INSERT／DELETE policy 仍限 authenticated，delete_many 仍受 intent/task 狀態與角色 helper 約束。截圖亦顯示「Automatically expose new tables」為 ON；此設定不會把未加入 Exposed schemas 的 `private` schema 自動變成 exposed schema，但未來若調整 exposed schemas，仍須重新核對其 table grants。
 - **尚存 ACL 差異：** production 的三個 public system-developer wrappers（`tc_is_system_developer()`、`tc_record_usage_session()`、`tc_get_usage_summary()`；正式 DB 查得三者 identity arguments 均為空）均有 `service_role EXECUTE`；本機只有 authenticated EXECUTE。三個 private core functions 均拒絕 service_role EXECUTE，因此目前 wrapper grant 不構成實際 capability bypass，但不符合 migration 註解所述的 authenticated-only wrapper contract；現有 7 筆 pending migrations 未明確 revoke service_role，套用後不會自動清除此遠端 ACL。若要達到 ACL parity，需另有 migration 明確 revoke 這三個 wrapper 的 service_role EXECUTE；本次僅確認差異，未新增 migration。
 - **Migration 狀態（2026-12-15 本次修正前快照）：** production 最新 `20261127120000`；當時本機最新 `20261215113000`；原列 7 筆本機 migration 尚未部署：`20261213090000`、`20261213213000`、`20261214120000`、`20261214123000`、`20261214130000`、`20261214131500`、`20261215113000`。後續 migration 與現況以本節日期較新的追加紀錄為準。
-- **結論／退出條件：** 四級 app role 核心授權邏輯未發現擴權，且正式 Data API 已由使用者提供的 Dashboard 截圖確認未暴露 `private`；ADR-007 Storage cleanup metadata 的 schema exposure 阻擋已解除。但 production/local 仍存在三個 public system-developer wrapper 的 `service_role EXECUTE` ACL 差異，因此目前不能判定整批本機 schema 與原始 ACL contract 完全一致。若要求嚴格 ACL parity，須先決定是否新增明確 revoke migration，將三個 wrapper 的 service_role EXECUTE 收斂為 authenticated-only。未處理該差異前，不建議直接部署整批 7 筆 migration；正式部署仍須另行明確授權。
-- **Git／安全狀態：** 2026-12-15 後續整理第七筆更新，僅修改 `20261215113000_adr007_public_signed_url_anon_rls.sql`：移除重複的 `private` schema USAGE 授權，以及 `private.tc_is_trip_editor(text)`、`public.tc_is_trip_editor(text)` 兩項 anon EXECUTE 授權；保留三張 cleanup metadata tables 的 anon SELECT，沒有新增或撤銷正式環境既有 ACL。另更新 `supabase/tests/adr007_image_cleanup_regression.sql`，新增檢查 anon 保留必要 SELECT、且不具有兩個 helper EXECUTE 的回歸測試，測試數由 13 增至 14。使用本機測試資料庫暫時撤銷兩個 helper 的 anon EXECUTE，14/14 SQL regression PASS；`npm run test:trip-cover-lifecycle` PASS。正式 DB 未寫入，未部署，未 commit／push。工作樹另有與本次無關的既存修改，均予保留。
+- **結論／退出條件（當時核對）：** 四級 app role 核心授權邏輯未發現擴權，正式 Data API 未暴露 `private`；三個 public system-developer wrapper 的 `service_role EXECUTE` 與本機 ACL 不同，但 private core functions 仍拒絕 service_role，未構成實際 capability bypass。此差異後續經釐清函式實際用途後，最終決策為維持正式環境原有設計，不新增 REVOKE Migration；正式部署時保留原有三項 grant。
+- **Git／安全狀態：** 2026-12-15 後續整理第七筆更新，僅修改 `20261215113000_adr007_public_signed_url_anon_rls.sql`：移除重複的 `private` schema USAGE 授權，以及 `private.tc_is_trip_editor(text)`、`public.tc_is_trip_editor(text)` 兩項 anon EXECUTE 授權；保留三張 cleanup metadata tables 的 anon SELECT，沒有新增或撤銷正式環境既有 ACL。另更新 `supabase/tests/adr007_image_cleanup_regression.sql`，新增檢查 anon 保留必要 SELECT、且不具有兩個 helper EXECUTE 的回歸測試。使用本機測試資料庫驗證 anon 權限邊界，完整 SQL regression 最終 18/18 PASS；`npm run test:trip-cover-lifecycle` PASS。
 - **2026-12-15 Dashboard 證據補充：** 使用者提供的 Data API Settings 截圖顯示 exposed schemas 僅勾選 `graphql_public` 與 `public`（2 of 3），`private` 未勾選；此為正式平台設定的直接畫面證據，優先於先前無法透過 Management API 取得設定的狀態。`Automatically expose new tables` 為 ON，但 private schema 仍未列入 exposed schemas。正式 DB 唯讀 SQL 對 `pg_db_role_setting`／`current_setting('pgrst.db_schemas', true)` 的查詢結果為 NULL，僅記為輔助證據，不用來推論平台 exposed schema 設定。本輪沒有呼叫 PATCH／設定修改 API，未變更正式環境。
+
+
 
 ## 9. 2026-12-15 匿名公開旅程／封面可見性修正
 
@@ -152,4 +154,12 @@
 - **本機實際驗證：** loopback migration 已套用。以資料庫 anon role 查詢可讀 3 筆公開旅程、0 筆私人旅程；本機 PostgREST anon GET 成功回傳公開 TEST fixture 1 筆；公開 TEST fixture 的封面 object 在 `storage.object.sign` 情境可見 1 筆，且 anon 的 `public.tc_is_trip_editor(text)` EXECUTE 仍為 false。以 anon publishable key 呼叫本機 Storage Signed URL API 成功，圖片 GET 回 HTTP 200、`image/webp`、107204 bytes。另在 transaction 內暫時將 TEST fixture 改為 private（停用 trigger 僅限該交易），anon 查詢該旅程及簽名封面均為 0；交易已 rollback，原 fixture 公開狀態未變。
 - **驗證：** `npm run lint` PASS；完整 `npm run build` PASS（含 build-chain、TypeScript、PWA、browser-security 及 weather bundle checks）；SQL regression 18/18 PASS。Migration list 已確認新 migration 套用於本機 loopback。
 - **未登入 UI 驗收（2026-12-15）：PASS。** 使用獨立 `http://localhost:5173/Travel-Companion/` 瀏覽器來源，確認沒有 Auth Session；旅程選單可見 `TEMP 公開封面權限測試`。選取後封面介紹頁正常呈現旅程名稱與日期；瀏覽器 Resource Timing 確認實際呼叫本機 Storage `object/sign/itinerary-covers/...` Signed URL，封面 `<img>` `complete=true`、原始尺寸 `540×1170`，無圖片載入錯誤。此為未登入 UI 與實際 Signed URL／圖片載入證據，不只依賴 SQL／API 測試。
-- **尚未完成／安全界線：** 一般 USER 與旅程參與者登入後的 UI 回歸尚未驗收；目前可用的登入瀏覽器 Session 是 Super Admin，未重設既有帳號密碼、未新增測試帳號，也未偽造登入 Session。正式 Supabase 尚未部署、正式 DB 未修改。相關程式、8 筆 migration、SQL regression 與 ADR 已於 2026-12-15 提交並推送至 `develop`（`2df6252`、`a54649d`）。正式部署前仍須處理 §8 所記錄的三個 public system-developer wrapper `service_role EXECUTE` ACL 差異；不得在差異未決時逕自套用整批 migration。
+- **尚未完成／安全界線：** 一般 USER 與旅程參與者登入後的 UI 回歸尚未驗收；目前可用的登入瀏覽器 Session 是 Super Admin，未重設既有帳號密碼、未新增測試帳號，也未偽造登入 Session。正式 Supabase 尚未部署、正式 DB 未修改。相關程式、8 筆 migration、SQL regression 與 ADR 已於 2026-12-15 提交並推送至 `develop`（`2df6252`、`a54649d`）。此處描述的是正式部署前狀態；最終 ACL 決策及實際部署結果見 §10。
+
+## 10. 2026-12-15 最終決策與正式部署結果
+
+- **ACL 最終決策：** 經逐一說明三個 public system-developer wrapper 的實際用途及 private core function 的限制後，決定維持正式環境原有設計；保留 `tc_is_system_developer()`、`tc_record_usage_session()`、`tc_get_usage_summary()` 的 `service_role EXECUTE`，不新增 REVOKE Migration。此決策不是以追求 local／production ACL parity 為目標，而是保留既有正式功能入口；private core functions 仍拒絕 `service_role EXECUTE`。
+- **正式部署前備份：** 已建立 private schema data dump `tmp/release-backup/v3.11.32-private-data.sql`（3,785,627 bytes）及 private／public／storage schema dump `tmp/release-backup/v3.11.32-schema.sql`（292,380 bytes）。檔案保留於部署主機本機 `tmp/`，未納入 Git；本次未進行還原演練。
+- **Migration 部署：** 2026-12-15 依序成功套用八筆 migration：`20261213090000`、`20261213213000`、`20261214120000`、`20261214123000`、`20261214130000`、`20261214131500`、`20261215113000`、`20261215190000`。部署後 `supabase migration list --linked` 確認 local／remote 八筆版本全數一致。
+- **正式 ACL readback：** 唯讀 SQL 再次確認三個 wrapper 的 `service_role EXECUTE=true`、`authenticated EXECUTE=true`，與最終決策一致。
+- **驗證界線：** 本機 SQL regression 18/18 PASS、旅程封面生命週期 regression、全專案 lint 與 production build PASS。一般 USER／參與者登入 UI 與 Android standalone 實機驗收仍待補；本節不將未完成項目標示為 PASS。

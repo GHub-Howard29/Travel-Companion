@@ -253,6 +253,13 @@
 - **瀏覽器驗收限制：** 本機瀏覽器已確認既有四國封面原圖 metadata 為 512×640，編輯器容器採 9:19.5；尚未實際選取新的 9:19.5 原始圖片或開啟封面介紹頁完成預覽／正式顯示視覺比對，因此尚不能宣稱所見即所得已完成驗收。未按儲存，未上傳或更換旅程照片。
 - **Git／資料安全：** 未修改旅程資料／Storage／資料庫，未 commit、push 或部署；既有未提交變更保留。
 
+### 2026-12-15 V3.11.32 正式發布與待驗項目
+
+- **正式部署：** V3.11.32 已完成正式 Supabase 八筆 ADR-007 migration、Git source／annotated tag 與 GitHub Pages 部署。公開 `app-version.json` 已回傳 `3.11.32`，Pages API status `built`。
+- **權限決策：** 正式環境三個 public system-developer wrapper 原有 `service_role EXECUTE` 依最終決策保留；未新增 REVOKE Migration。細節與正式 ACL readback 見 [ADR-007 §10](ADR-007-immediate-itinerary-image-cleanup.md)。
+- **已完成驗證：** 本機 anon 公開旅程／Signed URL／540×1170 封面 UI PASS；SQL regression 18/18、封面生命週期 regression、lint、完整 production build PASS。
+- **仍待驗收：** 一般 USER／旅程參與者登入後的封面及權限 UI、Android standalone 真機封面視覺與觸控操作。未重設既有帳號密碼、未新增測試帳號、未偽造登入 Session；上述項目未驗收前不標示 UI-02 整體完成。
+
 ### 2026-12-14 封面介紹頁未顯示已上傳照片：根因確認與修復
 
 - **使用者回報：** 封面介紹頁未載入已上傳的旅程封面，畫面直接顯示品牌預設底圖。
