@@ -14,6 +14,16 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.31",
+    date: "2026-12-11",
+    isMandatoryRelease: false,
+    notes: [
+      "每日行程日期標題移除重複的 Day 代號，保留西曆星期及農曆日期。",
+      "編輯旅程的顯示農曆、日本星期及公開行程選項收合至「其他設定」。",
+      "Android standalone／手機實機驗收待補。",
+    ],
+  },
+  {
     version: "3.11.30",
     date: "2026-12-11",
     isMandatoryRelease: false,
