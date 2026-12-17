@@ -260,6 +260,24 @@
 - **已完成驗證：** 本機 anon 公開旅程／Signed URL／540×1170 封面 UI PASS；SQL regression 18/18、封面生命週期 regression、lint、完整 production build PASS。
 - **仍待驗收：** 一般 USER／旅程參與者登入後的封面及權限 UI、Android standalone 真機封面視覺與觸控操作。未重設既有帳號密碼、未新增測試帳號、未偽造登入 Session；上述項目未驗收前不標示 UI-02 整體完成。
 
+### 2026-12-16 行程介面、天氣提醒與封面離線回退調整
+
+- **使用者核准範圍：** (1) 地圖地點欄下方的操作說明與「帶入活動標題」按鈕整合為同一列、相同高度，使表單更緊湊；(2) 長期預報提醒納入額外天氣提醒清單，顯示規則修訂為僅 1 項直接顯示，超過 1 項（2 項以上）全部收縮並顯示「還有多項提醒」，展開後顯示完整提醒；(3) 旅程封面沿用現有 Cache Storage，不另建快取系統，雲端封面讀取失敗時也嘗試讀取已下載的本機封面。
+- **實作：** `src/components/ItineraryPage.tsx` 將地點操作說明與「帶入活動標題」按鈕放在同列，保留不同地點狀態下的原說明文字與手動帶入行為。長期預報文字由獨立段落移入 `getWeatherReminders`；提醒清單只有 `length === 1` 時直接顯示，`length >= 2` 全部收縮，展開內容含所有提醒。系統狀態提示（離線、等待、預報未開放、更新異常等）仍維持原位置及規則。 `src/services/weatherForecastService.ts` 擴充提醒組合器以納入長期預報提醒。 `src/components/TripIntroCover.tsx` 改為先嘗試 Signed URL，若離線、簽名失敗或網路請求失敗則使用既有 `travel-companion-itinerary-covers-v1` 快取；圖片／完成狀態以 Storage path 標記，避免封面切換時誤用上一張圖片結果，並移除 Effect 開始時同步清空狀態的寫法。
+- **回歸測試：** 更新 `scripts/verify-ui-02-itinerary-controls.mjs` 檢查說明與按鈕同列；更新 `scripts/verify-v3101-weather-forecast.mjs` 檢查長期提醒整合及單項顯示門檻；更新 `scripts/test-trip-cover-lifecycle.mjs` 檢查雲端失敗後本機快取回退及封面狀態不在 Effect 起始同步清空。以下腳本均 PASS：`verify-ui-02-itinerary-controls`、`verify-v31012-itinerary-sync`、`verify-v3101-weather-forecast`、`test-trip-cover-lifecycle`、`verify-v3916-offline-cover-cache`。
+- **驗證：** 本次修改檔案 ESLint PASS；App／Node TypeScript PASS；完整 `npm run build` PASS（全部既有 regression chain、PWA precache 68 entries、postbuild browser-security 與 weather bundle checks）。
+- **後續瀏覽器註解修正（12/16）：** 將「顯示天氣」核取欄位移至地點候選確認區塊下方，維持僅在已確認地點時顯示及原本儲存行為；移除「還有多項提醒」外層容器與 details 額外的上方 margin，讓提醒列與上、下資訊列使用父層一致的 gap 間距。已更新 `scripts/verify-ui-02-itinerary-controls.mjs`，先確認舊位置測試失敗，再完成移動與間距修正；回歸腳本、目標 ESLint、App／Node TypeScript 與完整 `npm run build` 均 PASS。
+- **安全邊界：** 僅修改本機前端、對應回歸腳本及本文件；未修改旅程資料、Storage 物件、資料庫、Secrets，未 commit、push 或部署。上述兩項瀏覽器註解及前述三項變更仍待本機瀏覽器視覺驗收；Android standalone 驗收須待後續正式部署後進行。
+
+### 2026-12-17 旅程封面快取優先載入改善
+
+- **使用者回報：** 封面照片載入仍有延遲，要求評估能否改善。
+- **確認的延遲路徑：** 原本線上載入先等待 Supabase Signed URL，只有簽名失敗／離線時才查詢既有 Cache Storage；即使照片已快取，仍會被雲端簽名請求延遲。取得圖片 URL 後仍需載入圖片並產生 540×1170 Canvas 輸出。
+- **最小改善：** `src/components/TripIntroCover.tsx` 改為先查詢既有 `travel-companion-itinerary-covers-v1` 快取，有命中即先顯示；同時背景取得 Signed URL，取得成功後再以雲端來源更新。雲端簽名失敗時保留已顯示快取；離線仍使用本機快取。沒有新增快取機制，也沒有變更 Storage／資料庫。
+- **回歸驗證：** 更新 `scripts/test-trip-cover-lifecycle.mjs`，確認載入順序為 cache-first、接續 Signed URL，且線上存取失敗時保留快取。`test:trip-cover-lifecycle`、`verify:v3101-weather-forecast`、`verify:v31012-itinerary-sync`、`verify:v3916-offline-cover-cache`、`verify-ui-02-itinerary-controls`、目標 ESLint、App／Node TypeScript 及完整 `npm run build` 均 PASS。
+- **驗收界線：** 已確認程式路徑不再等待 Signed URL 才顯示已快取照片，但尚未量測真實裝置載入時間；本次改善效果仍須以本機瀏覽器視覺／載入驗收確認。一般 USER／參與者登入後的封面權限 UI，以及 Android standalone 真機封面視覺與觸控操作仍待驗收；Android 項目須待正式部署後執行。
+- **安全邊界：** 僅修改前端封面載入及其 regression、更新本文件；未讀寫旅程內容、Storage 物件、資料庫或 Secrets，未部署。
+
 ### 2026-12-14 封面介紹頁未顯示已上傳照片：根因確認與修復
 
 - **使用者回報：** 封面介紹頁未載入已上傳的旅程封面，畫面直接顯示品牌預設底圖。

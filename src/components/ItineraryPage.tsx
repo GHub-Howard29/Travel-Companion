@@ -3629,11 +3629,6 @@ export const ItineraryPage = ({
         <div className="flex items-stretch gap-2">
           <input
             value={placeInputDraft}
-            onFocus={() => {
-              if (editingIndex === null && !isConfirmedPlace(draft.place) && !placeInputDraft.trim() && draft.title.trim()) {
-                setPlaceInputDraft(draft.title.trim());
-              }
-            }}
             onChange={(event) => {
               const location = event.target.value;
               setPlaceInputDraft(location);
@@ -3660,49 +3655,29 @@ export const ItineraryPage = ({
             確認地點
           </button>
         </div>
-
-        <p className={`rounded-lg px-3 py-2 text-xs leading-relaxed ${
-          isPlaceDecisionPending
-            ? "bg-amber-50 text-amber-800"
-            : "bg-slate-50 text-slate-500"
-        }`}>
-          {isConfirmedPlace(draft.place)
-            ? "已確認可供路線服務識別的地點。"
-            : isPlaceDecisionPending
-              ? "地點已變更，請確認正確地點，或明確選擇保留原文字。"
-              : draft.location.trim()
-                ? "已選擇保留原文字；可查看地圖，但不會建立交通區段。"
-                : "可輸入地點並確認，讓系統自動建立交通區段。"}
-        </p>
-
-        {isConfirmedPlace(draft.place) && (
-          <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600">
-            <input
-              type="checkbox"
-              checked={draft.showWeather === true}
-              onChange={(event) => {
-                const showWeather = event.target.checked;
-                const previousShowWeather = draft.showWeather === true;
-                const operationRef = isRouteDiagnosticsActive() ? createRouteDiagnosticOperationRef() : null;
-                if (operationRef && draft.id) weatherCardOperationRefsRef.current.set(`${trip.id}:${draft.id}`, operationRef);
-                if (operationRef) recordDiagnosticEvent({
-                  domain: "weather",
-                  event: "weather_show_weather_changed",
-                  refs: {
-                    operationRef,
-                    tripRef: getRouteDiagnosticTripRef(trip.id) ?? undefined,
-                    cardRef: getRouteDiagnosticCardRef(draft.id) ?? undefined,
-                    placeRef: getRouteDiagnosticPlaceRef(draft.place?.placeId) ?? undefined,
-                  },
-                  data: { source: "itinerary-card-render", previousShowWeather, showWeather, reason: "manual_toggle" },
-                });
-                updateDraft({ showWeather });
-              }}
-            />
-            顯示天氣
-            <span className="text-xs text-slate-400">儲存卡片後才生效</span>
-          </label>
-        )}
+        <div className="mt-1 flex min-h-8 items-center justify-between gap-2">
+          <p className={`min-w-0 flex-1 text-xs leading-relaxed ${
+            isPlaceDecisionPending
+              ? "text-amber-800"
+              : "text-slate-500"
+          }`}>
+            {isConfirmedPlace(draft.place)
+              ? "已確認可供路線服務識別的地點。"
+              : isPlaceDecisionPending
+                ? "地點已變更，請確認正確地點，或明確選擇保留原文字。"
+                : draft.location.trim()
+                  ? "已選擇保留原文字；可查看地圖，但不會建立交通區段。"
+                  : "可輸入地點並確認，讓系統自動建立交通區段。"}
+          </p>
+          <button
+            type="button"
+            onClick={() => setPlaceInputDraft(draft.title.trim())}
+            disabled={!draft.title.trim()}
+            className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-sky-700 underline underline-offset-2 hover:bg-sky-50 disabled:opacity-40"
+          >
+            帶入活動標題
+          </button>
+        </div>
 
         {isPlaceSearchOpen && (
           <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm" aria-label="確認地點">
@@ -3790,6 +3765,35 @@ export const ItineraryPage = ({
               找不到正確地點，保留原文字
             </button>
           </section>
+        )}
+
+        {isConfirmedPlace(draft.place) && (
+          <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600">
+            <input
+              type="checkbox"
+              checked={draft.showWeather === true}
+              onChange={(event) => {
+                const showWeather = event.target.checked;
+                const previousShowWeather = draft.showWeather === true;
+                const operationRef = isRouteDiagnosticsActive() ? createRouteDiagnosticOperationRef() : null;
+                if (operationRef && draft.id) weatherCardOperationRefsRef.current.set(`${trip.id}:${draft.id}`, operationRef);
+                if (operationRef) recordDiagnosticEvent({
+                  domain: "weather",
+                  event: "weather_show_weather_changed",
+                  refs: {
+                    operationRef,
+                    tripRef: getRouteDiagnosticTripRef(trip.id) ?? undefined,
+                    cardRef: getRouteDiagnosticCardRef(draft.id) ?? undefined,
+                    placeRef: getRouteDiagnosticPlaceRef(draft.place?.placeId) ?? undefined,
+                  },
+                  data: { source: "itinerary-card-render", previousShowWeather, showWeather, reason: "manual_toggle" },
+                });
+                updateDraft({ showWeather });
+              }}
+            />
+            顯示天氣
+            <span className="text-xs text-slate-400">儲存卡片後才生效</span>
+          </label>
         )}
 
         <div className="flex gap-2 pt-1">
@@ -4430,13 +4434,10 @@ export const ItineraryPage = ({
                       storedWeather.forecast_date === activeDayDate ? storedWeather : undefined;
                     const forecast = weather?.weather;
                     const description = getWeatherDescription(forecast?.weather_code);
-                    const reminders = getWeatherReminders(forecast);
                     const isLongRangeForecastWithWeather = Boolean(
                       forecast && weather && isLongRangeForecast(weather.forecast_date, weather.timezone),
                     );
-                    const forecastMessage = isLongRangeForecastWithWeather
-                      ? "目前為長期預報，請於出發前再次確認天氣"
-                      : weather?.message;
+                    const reminders = getWeatherReminders(forecast, isLongRangeForecastWithWeather);
                     let statusMessage = weather?.message ?? "天氣預報系統異常，請通知系統管理員處理";
                     if (!isOnline) {
                       statusMessage = weather?.weather ? "網路離線中，目前顯示的是歷史資料" : "網路離線中，恢復網路後將嘗試自動更新";
@@ -4486,41 +4487,45 @@ export const ItineraryPage = ({
                               }).format(new Date(weather.fetched_at))}（{getWeatherTimezoneLabel(weather.timezone)}）
                             </span>
                           )}
-                          {forecastMessage && forecast && <p className="mt-1 w-full">{forecastMessage}</p>}
-                          {(() => {
-                            const weathernewsUrl = getWeathernewsForecastUrl(weather);
-                            return weathernewsUrl && (
-                              <a
-                                href={weathernewsUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-sky-700 underline underline-offset-2"
-                              >
-                                Weathernews 預報
-                              </a>
-                            );
-                          })()}
                           {reminders.length > 0 && (
-                            <div className="mt-1 w-full font-medium text-amber-800">
-                              <p>{reminders[0]}</p>
-                              {reminders.length > 1 && (
-                                <details className="mt-1">
-                                  <summary className="cursor-pointer">還有 {reminders.length - 1} 項提醒</summary>
-                                  <ul className="mt-1 list-inside list-disc">{reminders.slice(1).map((reminder) => <li key={reminder}>{reminder}</li>)}</ul>
+                            <div className="w-full font-medium text-amber-800">
+                              {reminders.length === 1 ? (
+                                <ul className="list-inside list-disc">
+                                  {reminders.map((reminder) => <li key={reminder}>{reminder}</li>)}
+                                </ul>
+                              ) : (
+                                <details>
+                                  <summary className="cursor-pointer">還有多項提醒</summary>
+                                  <ul className="mt-1 list-inside list-disc">
+                                    {reminders.map((reminder) => <li key={reminder}>{reminder}</li>)}
+                                  </ul>
                                 </details>
                               )}
                             </div>
                           )}
-                          {forecast && (
-  <details className="weather-source-disclosure relative" data-weather-source-disclosure>
-    <summary className="cursor-pointer list-none font-semibold text-emerald-700 underline underline-offset-2">資料來源</summary>
-    <div className="absolute left-0 right-auto z-20 mt-1 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 break-words rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg sm:left-auto sm:right-0">
-      <a href="https://open-meteo.com/?utm_source=chatgpt.com" target="_blank" rel="noreferrer" className="text-emerald-700 underline underline-offset-2">天氣資料來源：Open-Meteo.com</a>
-      <p>依 <a href="https://creativecommons.org/licenses/by/4.0/?utm_source=chatgpt.com" target="_blank" rel="noreferrer" className="text-emerald-700 underline underline-offset-2">CC BY 4.0 國際授權條款</a> 授權使用。</p>
-      <span>資料已經過整理、翻譯及格式調整。</span>
-    </div>
-  </details>
-)}
+                          {(() => {
+                            const weathernewsUrl = getWeathernewsForecastUrl(weather);
+                            if (!forecast && !weathernewsUrl) return null;
+                            return (
+                              <div className="flex items-center gap-3">
+                                {forecast && (
+                                  <details className="weather-source-disclosure relative" data-weather-source-disclosure>
+                                    <summary className="cursor-pointer list-none font-semibold text-emerald-700 underline underline-offset-2">資料來源</summary>
+                                    <div className="absolute left-0 right-auto z-20 mt-1 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 break-words rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg sm:left-auto sm:right-0">
+                                      <a href="https://open-meteo.com/?utm_source=chatgpt.com" target="_blank" rel="noreferrer" className="text-emerald-700 underline underline-offset-2">天氣資料來源：Open-Meteo.com</a>
+                                      <p>依 <a href="https://creativecommons.org/licenses/by/4.0/?utm_source=chatgpt.com" target="_blank" rel="noreferrer" className="text-emerald-700 underline underline-offset-2">CC BY 4.0 國際授權條款</a> 授權使用。</p>
+                                      <span>資料已經過整理、翻譯及格式調整。</span>
+                                    </div>
+                                  </details>
+                                )}
+                                {weathernewsUrl && (
+                                  <a href={weathernewsUrl} target="_blank" rel="noopener noreferrer" className="text-sky-700 underline underline-offset-2">
+                                    Weathernews 預報
+                                  </a>
+                                )}
+                              </div>
+                            );
+                          })()}
                           </div>
                       </>
                     );

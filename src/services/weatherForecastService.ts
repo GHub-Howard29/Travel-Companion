@@ -171,9 +171,13 @@ export const isLongRangeForecast = (forecastDate: string, timezone?: string): bo
   return daysAhead >= 8 && daysAhead <= 10;
 };
 
-export const getWeatherReminders = (weather: WeatherForecastItem["weather"]): string[] => {
+export const getWeatherReminders = (
+  weather: WeatherForecastItem["weather"],
+  isLongRangeForecast = false,
+): string[] => {
   if (!weather) return [];
   const reminders: string[] = [];
+  if (isLongRangeForecast) reminders.push("目前為長期預報，請於出發前再次確認天氣");
   const rain = weather.precipitation_probability_max;
   if (typeof rain === "number" && rain >= 60) reminders.push("降雨機率高，建議評估戶外行程");
   else if (typeof rain === "number" && rain >= 40) reminders.push("可能降雨，建議攜帶雨具");

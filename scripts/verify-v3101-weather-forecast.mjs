@@ -85,8 +85,12 @@ assert.match(edgeFunction, /cachedEligibility === "long_range"[\s\S]*?尚未開�
 assert.match(edgeFunction, /refresh_stopped: true/);
 assert.match(edgeFunction, /目前為長期預報，請於出發前再次確認天氣/);
 assert.doesNotMatch(edgeFunction, /目前不更新天氣；顯示上次成功取得的資料/);
-assert.match(itinerary, /const forecastMessage = isLongRangeForecastWithWeather/);
-assert.match(itinerary, /目前為長期預報，請於出發前再次確認天氣/);
+assert.match(itinerary, /isLongRangeForecastWithWeather/);
+assert.match(weatherService, /目前為長期預報，請於出發前再次確認天氣/);
+assert.match(itinerary, /getWeatherReminders\(forecast, isLongRangeForecastWithWeather\)/);
+assert.match(itinerary, /reminders\.length === 1/);
+assert.match(itinerary, /還有多項提醒/);
+assert.doesNotMatch(itinerary, /forecastMessage/);
 assert.doesNotMatch(itinerary, /長期預報，仍可能變動/);
 assert.match(edgeFunction, /utcDaysAhead > 11/);
 assert.match(edgeFunction, /utcDaysAhead >= -1 && utcDaysAhead <= 11/);

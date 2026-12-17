@@ -108,6 +108,15 @@ assert.match(tripTypesSource, /tripCoverPhoto\?: TripCoverPhoto/);
 assert.match(tripTypesSource, /coverPhoto\?: ItineraryCoverPhoto/);
 assert.match(introSource, /drawTripCover\(context, image, image\.naturalWidth, image\.naturalHeight, DEFAULT_TRIP_COVER_CROP\)/);
 assert.match(introSource, /coverRenderUrl/);
+assert.match(introSource, /coverLoadComplete/);
+assert.match(introSource, /setCoverLoadCompletePath/);
+assert.doesNotMatch(introSource, /setCoverImageUrl|setCoverRenderUrl|setCoverLoadComplete\(/);
+assert.match(introSource, /createSignedUrl\(coverStoragePath, 3600\)/);
+assert.match(introSource, /loadCachedCover/);
+assert.match(introSource, /cachedUrl = await loadCachedCover\(\)[\s\S]*?if \(cachedUrl\) setLoadedSource\(cachedUrl\)[\s\S]*?createSignedUrl/);
+assert.match(introSource, /Keep the cached cover visible when online access fails/);
+assert.match(introSource, /\{coverStoragePath \? \(/);
+assert.match(introSource, /aria-label="正在載入旅程封面"/);
 assert.match(introSource, /TRIP_COVER_OUTPUT_WIDTH/);
 assert.match(introSource, /TRIP_COVER_OUTPUT_HEIGHT/);
 assert.doesNotMatch(introSource, /object-contain.*opacity-100/);
@@ -122,6 +131,11 @@ const coverEntry = modalSource.indexOf("旅程封面", settingsStart);
 const settingsEnd = modalSource.indexOf("</details>", settingsStart);
 assert.ok(settingsStart >= 0 && coverEntry > settingsStart && coverEntry < settingsEnd,
   "Trip cover entry must be inside Other Settings.");
+const accountingEntry = modalSource.indexOf("記帳代號設定", settingsStart);
+const editorsEntry = modalSource.indexOf("可編輯者 Google Email", settingsStart);
+const publicEntry = modalSource.indexOf("公開行程", settingsStart);
+assert.ok(accountingEntry > publicEntry && editorsEntry > accountingEntry && editorsEntry < settingsEnd,
+  "Accounting aliases and trip editors must be the final entries inside Other Settings.");
 assert.match(modalSource, /aspect-\[9\/19\.5\]/, "Saved cover preview must use the same portrait aspect ratio.");
 assert.match(modalSource, /mode === "create" \|\| \(mode === "edit" && trip\)/,
   "Trip cover entry must render for both create and edit modes.");

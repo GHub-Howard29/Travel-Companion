@@ -16,30 +16,55 @@ interface TripIntroCoverProps {
 }
 
 export const TripIntroCover = ({ trip, memorial, coverStoragePath, supabase, onEnter }: TripIntroCoverProps) => {
-  const [coverImageUrl, setCoverImageUrl] = useState("");
-  const [coverRenderUrl, setCoverRenderUrl] = useState("");
+  const [coverSource, setCoverSource] = useState<{ path: string; url: string } | null>(null);
+  const [coverRender, setCoverRender] = useState<{ path: string; url: string } | null>(null);
+  const [coverLoadCompletePath, setCoverLoadCompletePath] = useState<string | null>(coverStoragePath ? null : "");
+  const coverImageUrl = coverSource && coverSource.path === coverStoragePath ? coverSource.url : "";
+  const coverRenderUrl = coverRender && coverRender.path === coverStoragePath ? coverRender.url : "";
+  const coverLoadComplete = !coverStoragePath || coverLoadCompletePath === coverStoragePath;
   useEffect(() => {
     let active = true;
     let cachedObjectUrl: string | null = null;
     if (!coverStoragePath) return;
-    if (!navigator.onLine && "caches" in window) {
+    const setLoadedSource = (url: string) => {
+      if (active) {
+        setCoverSource({ path: coverStoragePath, url });
+        if (!url) setCoverLoadCompletePath(coverStoragePath);
+      }
+    };
+    const loadCachedCover = async (): Promise<string> => {
+      if (!("caches" in window)) return "";
       const cacheUrl = supabase.storage.from("itinerary-covers").getPublicUrl(coverStoragePath).data.publicUrl;
-      void caches.open(ITINERARY_COVER_CACHE_NAME)
-        .then((cache) => cache.match(cacheUrl))
-        .then(async (response) => {
-          if (!response) return;
-          cachedObjectUrl = URL.createObjectURL(await response.blob());
-          if (active) setCoverImageUrl(cachedObjectUrl);
-          else URL.revokeObjectURL(cachedObjectUrl);
-        })
-        .catch(() => undefined);
-    } else {
-      void supabase.storage.from("itinerary-covers").createSignedUrl(coverStoragePath, 3600)
-        .then(({ data, error }) => {
-          if (active) setCoverImageUrl(!error && data?.signedUrl ? data.signedUrl : "");
-        })
-        .catch(() => { if (active) setCoverImageUrl(""); });
-    }
+      const cache = await caches.open(ITINERARY_COVER_CACHE_NAME);
+      const response = await cache.match(cacheUrl);
+      if (!response) return "";
+      cachedObjectUrl = URL.createObjectURL(await response.blob());
+      return cachedObjectUrl;
+    };
+    const loadCover = async () => {
+      let cachedUrl = "";
+      try {
+        cachedUrl = await loadCachedCover();
+        if (cachedUrl) setLoadedSource(cachedUrl);
+      } catch {
+        // Continue with the signed URL when the local cache is unavailable.
+      }
+
+      if (!navigator.onLine) {
+        if (!cachedUrl) setLoadedSource("");
+        return;
+      }
+
+      try {
+        const { data, error } = await supabase.storage.from("itinerary-covers").createSignedUrl(coverStoragePath, 3600);
+        if (!error && data?.signedUrl) setLoadedSource(data.signedUrl);
+        else if (!cachedUrl) setLoadedSource("");
+      } catch {
+        // Keep the cached cover visible when online access fails.
+        if (!cachedUrl) setLoadedSource("");
+      }
+    };
+    void loadCover();
     return () => {
       active = false;
       if (cachedObjectUrl) URL.revokeObjectURL(cachedObjectUrl);
@@ -48,25 +73,37 @@ export const TripIntroCover = ({ trip, memorial, coverStoragePath, supabase, onE
   useEffect(() => {
     let active = true;
     if (!coverImageUrl) return;
+    const renderPath = coverStoragePath ?? "";
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.onload = () => {
       if (!active) return;
-      const canvas = document.createElement("canvas");
-      canvas.width = TRIP_COVER_OUTPUT_WIDTH;
-      canvas.height = TRIP_COVER_OUTPUT_HEIGHT;
-      const context = canvas.getContext("2d");
-      if (!context) {
-        setCoverRenderUrl(coverImageUrl);
-        return;
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = TRIP_COVER_OUTPUT_WIDTH;
+        canvas.height = TRIP_COVER_OUTPUT_HEIGHT;
+        const context = canvas.getContext("2d");
+        let renderUrl = coverImageUrl;
+        if (context) {
+          drawTripCover(context, image, image.naturalWidth, image.naturalHeight, DEFAULT_TRIP_COVER_CROP);
+          renderUrl = canvas.toDataURL("image/webp", 0.88);
+        }
+        setCoverRender({ path: renderPath, url: renderUrl });
+      } catch {
+        setCoverRender({ path: renderPath, url: coverImageUrl });
+      } finally {
+        setCoverLoadCompletePath(renderPath);
       }
-      drawTripCover(context, image, image.naturalWidth, image.naturalHeight, DEFAULT_TRIP_COVER_CROP);
-      setCoverRenderUrl(canvas.toDataURL("image/webp", 0.88));
     };
-    image.onerror = () => { if (active) setCoverRenderUrl(coverImageUrl); };
+    image.onerror = () => {
+      if (active) {
+        setCoverRender({ path: renderPath, url: "" });
+        setCoverLoadCompletePath(renderPath);
+      }
+    };
     image.src = coverImageUrl;
     return () => { active = false; image.src = ""; };
-  }, [coverImageUrl]);
+  }, [coverImageUrl, coverStoragePath]);
   const dateLabel = getTripCoverDateLabel(trip, memorial);
   const titleLines = Array.from(trip.title).reduce<string[]>((lines, character, index) => {
     const lineIndex = Math.floor(index / 8);
@@ -79,8 +116,14 @@ export const TripIntroCover = ({ trip, memorial, coverStoragePath, supabase, onE
       className="fixed inset-0 z-[100] flex min-h-[100dvh] items-end justify-center overflow-y-auto bg-slate-950"
       aria-label={memorial ? "旅程紀念封面" : "旅程出發介紹"}
     >
-      {coverRenderUrl ? (
-        <img src={coverRenderUrl} alt="" className="absolute inset-0 h-full w-full object-cover opacity-100" />
+      {coverStoragePath ? (
+        coverRenderUrl ? (
+          <img src={coverRenderUrl} alt="" className="absolute inset-0 h-full w-full object-cover opacity-100" />
+        ) : coverLoadComplete ? (
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_25%,rgba(16,185,129,0.38),transparent_58%),linear-gradient(145deg,#064e3b_0%,#0f2f2a_52%,#020617_100%)]" />
+        ) : (
+          <div className="absolute inset-0 bg-slate-950" aria-label="正在載入旅程封面" />
+        )
       ) : (
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_25%,rgba(16,185,129,0.38),transparent_58%),linear-gradient(145deg,#064e3b_0%,#0f2f2a_52%,#020617_100%)]" />
       )}

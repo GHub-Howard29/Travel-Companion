@@ -56,4 +56,39 @@ assert.doesNotMatch(activeHeading, /D\\{activeDay\\}/, "day heading should not r
 assert.match(editor, /<details className="rounded-lg border border-slate-200 px-3 py-2.5">[\s\S]*?<summary className="cursor-pointer list-none text-sm font-bold text-slate-700">其他設定<\/summary>[\s\S]*?顯示農曆日期[\s\S]*?顯示日本星期表示[\s\S]*?公開行程/);
 assert.doesNotMatch(itinerary, /activeDayJapaneseWeekday/);
 
+const placeFieldValueIndex = itinerary.indexOf("value={placeInputDraft}");
+const placeFieldStart = itinerary.lastIndexOf("<input", placeFieldValueIndex);
+const placeFieldEnd = itinerary.indexOf('className="mt-1 flex min-h-8 items-center justify-between gap-2"', placeFieldStart);
+assert.ok(placeFieldStart >= 0 && placeFieldEnd > placeFieldStart, "place search input controls should exist");
+const placeField = itinerary.slice(placeFieldStart, placeFieldEnd);
+assert.ok(!placeField.includes("onFocus="), "activity title must not automatically populate the place query on focus");
+assert.ok(itinerary.includes("帶入活動標題"));
+assert.ok(itinerary.includes("onClick={() => setPlaceInputDraft(draft.title.trim())}"));
+assert.ok(itinerary.includes("disabled={!draft.title.trim()}"));
+assert.ok(itinerary.includes("onClick={openPlaceSearch}"), "title fill must remain separate from place search/confirmation");
+const placeHelperBlock = itinerary.slice(placeFieldEnd, itinerary.indexOf("{isConfirmedPlace(draft.place)", placeFieldEnd) + 500);
+assert.match(placeHelperBlock, /flex min-h-8 items-center justify-between gap-2/);
+assert.ok(placeHelperBlock.includes("可輸入地點並確認"));
+const placeSearchSectionEnd = itinerary.indexOf("</section>\n        )}", placeFieldEnd);
+const weatherToggleStart = itinerary.indexOf('className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600"', placeFieldEnd);
+assert.ok(placeSearchSectionEnd >= 0 && weatherToggleStart > placeSearchSectionEnd,
+  "show-weather checkbox must appear below the confirmed place selection panel");
+
+const weatherReminderStart = itinerary.indexOf("{reminders.length > 0 && (");
+const weatherReminderEnd = itinerary.indexOf("{(() => {", weatherReminderStart);
+const weatherReminderBlock = itinerary.slice(weatherReminderStart, weatherReminderEnd);
+assert.ok(weatherReminderStart >= 0 && weatherReminderEnd > weatherReminderStart);
+assert.match(weatherReminderBlock, /<div className="w-full font-medium text-amber-800">/);
+assert.match(weatherReminderBlock, /<details>\s*<summary className="cursor-pointer">還有多項提醒/);
+assert.doesNotMatch(weatherReminderBlock, /<div className="mt-1 w-full|<details className="mt-1"/);
+
+const weatherSourceRowStart = itinerary.indexOf("const weathernewsUrl = getWeathernewsForecastUrl(weather);");
+const weatherSourceIndex = itinerary.indexOf('data-weather-source-disclosure', weatherSourceRowStart);
+const weatherLinkIndex = itinerary.indexOf("Weathernews 預報", weatherSourceIndex);
+assert.ok(weatherSourceRowStart >= 0 && weatherSourceIndex > weatherSourceRowStart && weatherLinkIndex > weatherSourceIndex,
+  "Weathernews link should be placed beside the data source disclosure");
+const weatherSourceRow = itinerary.slice(weatherSourceRowStart, itinerary.indexOf("})()}", weatherLinkIndex));
+assert.ok(weatherSourceRow.includes('className="flex items-center gap-3"') && weatherSourceRow.includes("if (!forecast && !weathernewsUrl) return null;"),
+  "Weathernews link should share a row with the source disclosure while remaining available when forecast data is absent");
+
 console.log("UI-02 itinerary controls and Japanese weekday regression checks passed.");

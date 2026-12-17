@@ -1483,25 +1483,8 @@ export const TripEditorModal = ({
             <input type="checkbox" role="switch" checked={isPublic} onChange={(event) => setIsPublic(event.target.checked)} className="h-5 w-9 shrink-0 accent-emerald-700" aria-label="公開行程" />
           </label>
         )}
-          </div>
-        </details>
-
         <label className="block">
-          <span className="text-xs font-bold text-slate-500">旅程型態</span>
-          <select
-            value={tripMode}
-            onChange={(event) => setTripMode(event.target.value as TripMode)}
-            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          >
-            <option value="guided">跟團</option>
-            <option value="selfGuided">自助 / 自駕</option>
-          </select>
-        </label>
-
-        <label className="block">
-          <span className="text-xs font-bold text-slate-500">
-            記帳代號設定（不授予本行程編輯權）
-          </span>
+          <span className="text-xs font-bold text-slate-500">記帳代號設定（不授予本行程編輯權）</span>
           <div className="mt-1 text-xs leading-relaxed text-slate-400">
             <p>每行一人，例如 Howard=howard@example.com。此處只設定記帳名稱，不授予編輯權。</p>
             <details className="mt-1">
@@ -1522,7 +1505,6 @@ export const TripEditorModal = ({
             required
           />
         </label>
-
         <label className="block">
           <span className="text-xs font-bold text-slate-500">可編輯者 Google Email</span>
           <p className="mt-1 text-xs leading-relaxed text-slate-400">
@@ -1536,6 +1518,19 @@ export const TripEditorModal = ({
             placeholder="howard@example.com&#10;carol@example.com"
             className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-slate-100 disabled:text-slate-500"
           />
+        </label>
+          </div>
+        </details>
+        <label className="block">
+          <span className="text-xs font-bold text-slate-500">旅程型態</span>
+          <select
+            value={tripMode}
+            onChange={(event) => setTripMode(event.target.value as TripMode)}
+            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          >
+            <option value="guided">跟團</option>
+            <option value="selfGuided">自助 / 自駕</option>
+          </select>
         </label>
 
         <div className="grid grid-cols-[1fr_84px] gap-3">
