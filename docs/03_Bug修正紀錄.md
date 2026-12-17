@@ -22,8 +22,8 @@
 - 錯誤辨識：對不存在 Trip 查詢 edit lease 所得的 `ADR001_TRIP_NOT_FOUND` 表示 Trip row 不存在，不是使用者帳號真的失去 Super Admin 權限。零圖片數量不是刪除失敗原因；本次 DB tombstone 與 completed task 已證明刪除完成。
 - 回歸驗證：`npm run verify:trip-lifecycle` PASS（含 tombstone fallback 決策、local-only 保留及清單排除）；`npm run verify:v364-trip-data-revision` PASS（含 Realtime 訂閱後補同步）；`node scripts/verify-v3923-state-resilience.mjs` PASS；`npm run build` PASS（全套既有 regression、TypeScript、Vite production build、PWA 與 postbuild security checks）；`npx tsc -p tsconfig.app.json --noEmit` PASS；本次修改檔案 ESLint PASS。瀏覽器本機驗證：人工放入一筆指向既有永久 tombstone 的 stale localStorage fixture，切換旅程觸發一般清單刷新後，該 fixture 已從 localStorage 移除，其他本機旅程仍保留，畫面正常切換且顯示 Super Admin 可編輯。
 - 未完成驗證：`scripts/verify-v381-supabase-deletion.mjs` 需要獨立的 V3.8.1 Supabase service-role 測試憑證；本輪未取得可安全使用的隔離憑證，因此未執行該整合腳本。未連線正式 Supabase，正式瀏覽器快取亦未直接讀取。
-- 範圍：程式修正及瀏覽器回歸只在本機工作樹／本機 App 執行；未修改資料庫 schema／migration、未寫入本機 DB、未操作正式 Supabase／Secrets、未部署、未 commit／push。
-- 狀態：**本機程式修正與回歸驗證完成；未部署。正式端因共用同一前端程式而具相同修正效益，但仍待發布後驗收。**
+- 範圍：未修改資料庫 schema／migration、未寫入正式資料、未操作正式 Supabase／Secrets、未部署 Edge Function。前端已隨 V3.11.34 正式發布；source commit `e8ffed1756c9e3258d7106d4a7341c34ab8f28dd`、annotated tag `v3.11.34`、GitHub Pages artifact commit `74096a787a63d416e93faf5d1f2125c7de8c31e3`。公開 metadata `3.11.34` 及首頁／Service Worker／manifest HTTP smoke 均通過。
+- 狀態：**本機程式修正與回歸驗證完成，已隨 V3.11.34 正式發布；正式瀏覽器中真實旅程刪除後的快取行為尚未直接驗收。**
 
 ### BUG040：手機版切換旅程時側邊欄延遲收合
 
@@ -53,7 +53,7 @@
 - 後續步驟：V3.11.14 已部署。若正式 Android PWA 仍觀察到成功快取重複 invoke，使用同一操作的前端 correlation events 與 Edge logs 核對前端 Edge invoke、Edge 後端 cache／Lease 及 Open-Meteo provider dispatch；目前沒有新異常樣本時不擴大調查。
 - 狀態：**程式修正、持續性 regression、本機 APP → Edge → DB integration acceptance 均 PASS；已隨 V3.11.14 正式部署，`weather-forecast` Edge Function ACTIVE v17。正式 Android PWA 請求層效益尚無新合資格樣本，未宣稱正式流量／費用已量化下降。**完整證據與剩餘觀察條件見《[117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄](117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)》。
 
-## 已修正但尚未發布
+## 已修正並發布（V3.11.34）
 
 ### BUG041：自行上傳照片無法顯示於景點卡片
 
@@ -63,7 +63,7 @@
 - 修正方向：分離景點照片與旅程封面的圖片處理及資料驗證；景點照片依其既有 640×640 規格處理，不再套用封面 9:19.5 規格。
 - 使用者驗收回報（2026-12-17）：**PASS**，自行上傳的照片已可顯示於景點卡片。
 - Storage 殘留驗證（2026-12-17）：本輪 TEST 旅程的景點照片替換／移除清理 intent 均為 `completed`，對應 Storage object 已不存在；本輪 TEST trip scope 無未清理殘留。另有 2026-12-14 既有旅程「天氣」留下的兩個歷史 orphan objects，詳見 `docs/decisions/active/ADR-007-immediate-itinerary-image-cleanup.md` §11，未擅自刪除。
-- 狀態：**自行上傳照片顯示問題已由使用者確認修復；本輪 TEST 圖片清理驗收 PASS，另有兩筆歷史 Storage 殘留待處理。**
+- 狀態：**修正已隨 V3.11.34 正式發布；自行上傳照片顯示及本輪 TEST 圖片清理驗收 PASS。另有兩筆歷史 Storage 殘留待處理，與本版無關。**
 
 ### BUG042：景點照片裁切預覽誤用旅程封面比例
 
@@ -71,7 +71,9 @@
 - 問題：景點照片裁切預覽誤用旅程封面 9:19.5 比例，造成景點照片與旅程封面的裁切規格混用。
 - 修正：景點照片使用獨立的正方形 640×640 裁切流程，不再共用旅程封面 9:19.5 裁切編輯器。
 - 使用者驗收回報（2026-12-17）：**已確認修復**。
-- 狀態：**已修正；本次不將此項擴大為新的設計或規格變更。**
+- 狀態：**修正已隨 V3.11.34 正式發布；使用者已確認景點照片裁切修復。**
+
+## 已修正但尚未發布
 
 ### BUG038：TRIP 清單讀取轉換失敗，導致本機旅程清單縮減
 
