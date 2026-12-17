@@ -584,12 +584,65 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
       userIdRef.current === expectedUserId;
 
     const loadStoredWorkspace = async () => {
-      const storedRecords = readStoredTripRecords();
-      const sortedTrips = storedRecords.length > 0
-        ? sortTripsByDateDesc(storedRecords.map((record) => record.meta))
-        : await getTripMetas(supabase, getBasePath(), []);
+      let sortedTrips: TripMeta[];
+      if (navigator.onLine) {
+        try {
+          const tombstones = await getTripDeletionTombstones(supabase);
+          const tombstoneIds = new Set(tombstones.map((tombstone) => tombstone.tripId));
+          const decision = decideTripReconciliation(
+            readStoredTripRecords(),
+            [],
+            tombstones,
+            readTripCacheState(),
+          );
+          replaceStoredTripRecords(decision.storedRecords);
+          writeTripCacheState(decision.nextState);
+          for (const tripId of decision.cleanupTripIds) {
+            if (!isActive || !isCurrentIdentity()) return;
+            await clearSharedTripDataAfterAccessLoss(
+              tripId,
+              userEmailRef.current ?? "",
+              true,
+            );
+          }
+          writeTripCacheState({
+            ...decision.nextState,
+            pendingCleanupTripIds: [],
+          });
+          sortedTrips = await getTripMetas(
+            supabase,
+            getBasePath(),
+            [],
+            tombstoneIds,
+          );
+        } catch (error) {
+          console.warn(
+            "Unable to confirm Trip deletion tombstones during cached workspace fallback; retaining remaining local Trips",
+            error,
+          );
+          sortedTrips = sortTripsByDateDesc(
+            readStoredTripRecords().map((record) => record.meta),
+          );
+        }
+      } else {
+        const storedRecords = readStoredTripRecords();
+        sortedTrips = storedRecords.length > 0
+          ? sortTripsByDateDesc(storedRecords.map((record) => record.meta))
+          : await getTripMetas(supabase, getBasePath(), []);
+      }
       if (!isActive || !isCurrentIdentity()) return;
 
+      const currentSelectedTripId = selectedTripIdRef.current;
+      if (
+        currentSelectedTripId &&
+        !sortedTrips.some((trip) => trip.id === currentSelectedTripId)
+      ) {
+        invalidateWorkspaceAccess();
+        setCurrentTrip(null);
+        setAdminProfile(null);
+        setHasEditPermission(false);
+        setCurrentTripEditorEmails([]);
+      }
       setTripOptions(sortedTrips);
       if (sortedTrips.length > 0) {
         const returnTripId = getExternalReturnTripId(sortedTrips.map((trip) => trip.id));
@@ -598,6 +651,8 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
         initialCloudRecordsRef.current = [];
         setSelectedTripId(defaultTrip.id);
       } else {
+        setCurrentTrip(null);
+        setSelectedTripId("");
         setIsLoading(false);
       }
     };
@@ -629,7 +684,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
     return () => {
       isActive = false;
     };
-  }, [getBasePath, isSessionReady, reconcileTripWorkspace, supabase, userId]);
+  }, [getBasePath, invalidateWorkspaceAccess, isSessionReady, reconcileTripWorkspace, supabase, userId]);
 
   useEffect(() => {
     if (!selectedTripId || !selectedTripMeta) return;
@@ -1391,6 +1446,13 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
       const nextTrip = preferredTrip ?? fallbackTrip;
 
       setTripOptions(mergedTrips);
+      if (nextTrip?.id !== selectedTripId) {
+        invalidateWorkspaceAccess();
+        setCurrentTrip(null);
+        setCurrentTripEditorEmails([]);
+        setAdminProfile(null);
+        setHasEditPermission(false);
+      }
       setSelectedTripId(nextTrip?.id ?? "");
       setCurrentScreen("itinerary");
       setActiveDay(1);
@@ -1409,7 +1471,7 @@ export default function useTripWorkspace({ supabase }: UseTripWorkspaceOptions) 
         selectedTrip: nextTrip,
       };
     },
-    [getBasePath, selectedTripId, supabase],
+    [getBasePath, invalidateWorkspaceAccess, selectedTripId, supabase],
   );
 
   const deleteTrip = useCallback(async (tripId: string) => {

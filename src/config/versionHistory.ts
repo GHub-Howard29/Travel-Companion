@@ -14,6 +14,17 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.33",
+    date: "2026-12-17",
+    isMandatoryRelease: false,
+    notes: [
+      "調整每日行程操作介面、地點操作說明及活動標題帶入配置。",
+      "整合長期天氣預報提醒，調整顯示天氣欄位與提醒呈現方式。",
+      "調整旅程封面載入流程，優先顯示本機快取並於背景更新雲端照片。",
+      "修正桌面瀏覽器捲軸造成的水平偏移。",
+    ],
+  },
+  {
     version: "3.11.32",
     date: "2026-12-15",
     isMandatoryRelease: false,

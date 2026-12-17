@@ -25,6 +25,7 @@ import {
   prepareTripItineraryImageDeletion,
   getCloudTripRecord,
   getCloudTripRecords,
+  getTripDeletionTombstones,
   insertCloudTripRecord,
   TripVersionConflictError,
   updateCloudTripRecord,
@@ -37,6 +38,7 @@ import { sortTripsByDateDesc } from "../utils/tripHelpers";
 import { readOtherInfoSyncState } from "../storage/otherInfoSyncStorage";
 import { normalizeOtherInfoItems } from "../utils/otherInfoUtils";
 import { loadInitialWorkspaceSnapshot } from "./tripInitialization";
+import { filterTripMetasByTombstoneIds } from "./tripReconciliation";
 import { isProtectedSeedTripId, isStaticSeedTripId } from "../constants/appConstants";
 import { createTripId } from "../utils/tripIdentity";
 import { updateTripWithVersionRecovery } from "../utils/tripVersionRecovery";
@@ -407,26 +409,36 @@ export const getTripMetas = async (
   supabase: SupabaseClient,
   basePath: string,
   initialCloudRecords?: StoredTripRecord[],
-  excludedTripIds: ReadonlySet<string> = new Set(),
+  excludedTripIds?: ReadonlySet<string>,
 ): Promise<TripMeta[]> => {
-  const seedUrl = `${basePath}trips/list.json`.replace(/\/+/g, "/");
-  const seedTrips = (await enrichSeedTripsWithDayCount(
-    basePath,
-    (await fetchJson<TripMeta[]>(seedUrl)) ?? [],
-  )).filter((trip) =>
-    isStaticSeedTripId(trip.id) || !excludedTripIds.has(trip.id),
+  const [seedList, cloudRecordsResult, fetchedTombstones] = await Promise.all([
+    fetchJson<TripMeta[]>(`${basePath}trips/list.json`.replace(/\/+/g, "/")),
+    initialCloudRecords ?? getCloudTripRecords(supabase),
+    excludedTripIds || !navigator.onLine
+      ? Promise.resolve([])
+      : getTripDeletionTombstones(supabase),
+  ]);
+  const tombstoneIds = new Set([
+    ...(excludedTripIds ?? []),
+    ...fetchedTombstones.map((tombstone) => tombstone.tripId),
+  ]);
+  const seedTrips = filterTripMetasByTombstoneIds(
+    await enrichSeedTripsWithDayCount(basePath, seedList ?? []),
+    tombstoneIds,
+    (trip) => isStaticSeedTripId(trip.id),
   );
-  const cloudRecords = (initialCloudRecords ?? await getCloudTripRecords(supabase))
-    .filter((record) =>
-      isStaticSeedTripId(record.meta.id) || !excludedTripIds.has(record.meta.id),
-    );
+  const cloudRecords = cloudRecordsResult.filter((record) =>
+    isStaticSeedTripId(record.meta.id) || !tombstoneIds.has(record.meta.id),
+  );
   const currentStoredRecords = readStoredTripRecords()
     .filter((record) =>
-      isStaticSeedTripId(record.meta.id) || !excludedTripIds.has(record.meta.id),
+      isStaticSeedTripId(record.meta.id) || !tombstoneIds.has(record.meta.id),
     );
   const storedRecords = (() => {
     if (cloudRecords.length === 0) {
-      return currentStoredRecords.filter((record) => !isStaticSeedTripId(record.meta.id));
+      return replaceStoredTripRecords(
+        currentStoredRecords.filter((record) => !isStaticSeedTripId(record.meta.id)),
+      );
     }
 
     const recordsById = new Map(

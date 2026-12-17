@@ -1,20 +1,19 @@
 /** App 發布版本設定；須與 public/app-version.json 保持一致。 */
-export const APP_VERSION = "3.11.33";
+export const APP_VERSION = "3.11.34";
 
 /**
  * 最近一次已發布版本；此版本必須存在於 versionHistory.ts。
  * production build 會驗證這個規則，避免升版後遺漏版本歷史。
  */
-export const PREVIOUS_RELEASE_VERSION = "3.11.32";
+export const PREVIOUS_RELEASE_VERSION = "3.11.33";
 
 export const RELEASE_DATE = "2026-12-17";
 
 export const RELEASE_NOTES = [
   "一般更新，不強制更新。",
-  "調整每日行程操作介面、地點操作說明及活動標題帶入配置。",
-  "整合長期天氣預報提醒，調整顯示天氣欄位與提醒呈現方式。",
-  "調整旅程封面載入流程，優先顯示本機快取並於背景更新雲端照片。",
-  "修正桌面瀏覽器捲軸造成的水平偏移。"
+  "修正旅程刪除後瀏覽器仍顯示舊旅程的快取同步問題。",
+  "修正自行上傳的景點照片無法顯示，並將景點照片裁切與輸出獨立為 640×640。",
+  "調整旅程封面顯示構圖：左右填滿，垂直留白以模糊背景補足。"
 ];
 
 /** 目前版本發布時保存的更新政策；不隨執行中客戶端是否已達最低版本而改變。 */

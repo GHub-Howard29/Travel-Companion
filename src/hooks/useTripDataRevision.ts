@@ -67,9 +67,15 @@ export const useTripDataRevision = ({ supabase, userId, userEmail, selectedTripI
   useEffect(()=>{
     if(!isOnline||!userId||!hasAnyManagementRole||noticeKind==="revoked")return;
     let checked=false; void supabase.realtime.setAuth();
-    const channel=supabase.channel(`travel-companion:data-revision:${userId}`,{config:{private:true}}).on("broadcast",{event:"revision_changed"},({payload})=>{const revision=toAppDataRevision(payload);if(revision)void acceptRevision(revision);}).subscribe(status=>{if(!checked&&(status==="CHANNEL_ERROR"||status==="TIMED_OUT")){checked=true;void checkForRemoteTripChange();}});
+    const channel=supabase.channel(`travel-companion:data-revision:${userId}`,{config:{private:true}}).on("broadcast",{event:"revision_changed"},({payload})=>{const revision=toAppDataRevision(payload);if(revision)void acceptRevision(revision);}).subscribe(status=>{
+      if(status==="SUBSCRIBED"){
+        void onReconcileTrips().catch(error=>console.warn("Failed to reconcile Trips after revision channel subscription",error));
+        return;
+      }
+      if(!checked&&(status==="CHANNEL_ERROR"||status==="TIMED_OUT")){checked=true;void checkForRemoteTripChange();}
+    });
     return()=>{void supabase.removeChannel(channel);};
-  },[acceptRevision,checkForRemoteTripChange,hasAnyManagementRole,isOnline,noticeKind,supabase,userId]);
+  },[acceptRevision,checkForRemoteTripChange,hasAnyManagementRole,isOnline,noticeKind,onReconcileTrips,supabase,userId]);
   useEffect(()=>{const visible=()=>{if(document.visibilityState==="visible")void checkForRemoteTripChange();};const focus=()=>void checkForRemoteTripChange();window.addEventListener("focus",focus);window.addEventListener("online",focus);document.addEventListener("visibilitychange",visible);return()=>{window.removeEventListener("focus",focus);window.removeEventListener("online",focus);document.removeEventListener("visibilitychange",visible);};},[checkForRemoteTripChange]);
   const showConflict=useCallback(()=>setNoticeKind("conflict"),[setNoticeKind]);
   const reload=useCallback(()=>window.location.reload(),[]);

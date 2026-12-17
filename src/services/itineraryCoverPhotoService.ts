@@ -162,6 +162,84 @@ export const uploadItineraryCoverPhoto = async (
   };
 };
 
+export const compressUserItineraryCardPhoto = async (
+  source: Blob,
+  crop: ItineraryCoverCropTransform,
+): Promise<{ blob: Blob; width: number; height: number }> => {
+  if (source.type && !ALLOWED_SOURCE_MIME.has(source.type)) {
+    throw new Error("請選擇 JPG、PNG 或 WebP 照片。");
+  }
+  if (source.size <= 0 || source.size > MAX_USER_COVER_SOURCE_BYTES) {
+    throw new Error("照片必須小於 20 MiB，請改選其他照片。");
+  }
+
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(source);
+  } catch {
+    throw new Error("無法讀取這張照片，請改選 JPG、PNG 或 WebP。");
+  }
+
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = MAX_ITINERARY_COVER_EDGE;
+    canvas.height = MAX_ITINERARY_COVER_EDGE;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("目前裝置無法處理照片。");
+
+    const safeCrop = clampItineraryCoverCrop(
+      crop,
+      getItineraryCoverCropMaxZoom(bitmap.width, bitmap.height),
+    );
+    drawItineraryCover(context, bitmap, bitmap.width, bitmap.height, safeCrop);
+
+    for (const quality of [0.82, 0.72, 0.62, 0.52, 0.42]) {
+      const blob = await canvasToBlob(canvas, quality);
+      if (blob.size <= MAX_ITINERARY_COVER_BYTES) {
+        return { blob, width: canvas.width, height: canvas.height };
+      }
+    }
+  } finally {
+    bitmap.close();
+  }
+
+  throw new Error("照片壓縮後仍超過 120 KiB，請改選其他照片。");
+};
+
+export const uploadUserItineraryCardPhoto = async (
+  supabase: SupabaseClient,
+  tripId: string,
+  itemId: string,
+  source: Blob,
+  crop: ItineraryCoverCropTransform,
+): Promise<ItineraryCoverPhoto> => {
+  const compressed = await compressUserItineraryCardPhoto(source, crop);
+  if (
+    compressed.width !== MAX_ITINERARY_COVER_EDGE ||
+    compressed.height !== MAX_ITINERARY_COVER_EDGE
+  ) {
+    throw new Error("景點照片輸出尺寸不符合 640×640 規格，未上傳照片。");
+  }
+
+  const storagePath = `${encodeScope(tripId)}/${encodeScope(itemId)}/${crypto.randomUUID()}.webp`;
+  const { error } = await supabase.storage
+    .from(ITINERARY_COVER_BUCKET)
+    .upload(storagePath, compressed.blob, { contentType: "image/webp", upsert: false });
+  if (error) throw error;
+
+  return {
+    source: "user-upload",
+    storagePath,
+    selectedAt: new Date().toISOString(),
+    modified: true,
+    transformation: "blurred-background-resized-and-webp-transcoded",
+    width: compressed.width,
+    height: compressed.height,
+    mime: "image/webp",
+    size: compressed.blob.size,
+  };
+};
+
 export const uploadUserItineraryCoverPhoto = async (
   supabase: SupabaseClient,
   tripId: string,

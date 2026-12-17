@@ -60,19 +60,20 @@ const [modalSource, workspaceSource, appSource, cloudSource, cropSource, rendere
   readFile(new URL("../src/utils/itineraryCoverPhoto.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/types/trip.ts", import.meta.url), "utf8"),
 ]);
-// Trip covers use an immersive 9:19.5 output. Matching phone-portrait images
-// remain intact; wider images crop horizontally and narrower images retain their
-// full composition with blurred vertical fill. Attraction-card images stay square.
+// Trip covers use an immersive 9:19.5 output. Foreground always fills by width;
+// vertical overflow is cropped, and any uncovered vertical space uses blurred fill.
+// Attraction-card images stay square.
 const cropModule = await import("../src/utils/tripCoverCrop.ts");
 const portraitCover = cropModule.getTripCoverPlacement(852, 1846, cropModule.DEFAULT_TRIP_COVER_CROP);
+assert.equal(portraitCover.mode, "blurred-vertical-fill");
 assert.deepEqual(
   { x: portraitCover.x, y: portraitCover.y, width: portraitCover.width, height: portraitCover.height },
   { x: 0, y: 0, width: 540, height: 1170 },
 );
 const wideCover = cropModule.getTripCoverPlacement(1600, 900, cropModule.DEFAULT_TRIP_COVER_CROP);
-assert.equal(wideCover.mode, "horizontal-crop");
-assert.equal(wideCover.height, cropModule.TRIP_COVER_OUTPUT_HEIGHT);
-assert.ok(wideCover.width > cropModule.TRIP_COVER_OUTPUT_WIDTH);
+assert.equal(wideCover.mode, "blurred-vertical-fill");
+assert.equal(wideCover.width, cropModule.TRIP_COVER_OUTPUT_WIDTH);
+assert.ok(wideCover.height < cropModule.TRIP_COVER_OUTPUT_HEIGHT);
 const shortCover = cropModule.getTripCoverPlacement(400, 1000, cropModule.DEFAULT_TRIP_COVER_CROP);
 assert.equal(shortCover.mode, "blurred-vertical-fill");
 assert.equal(shortCover.width, cropModule.TRIP_COVER_OUTPUT_WIDTH);

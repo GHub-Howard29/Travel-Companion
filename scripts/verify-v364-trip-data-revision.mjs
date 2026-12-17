@@ -95,8 +95,9 @@ assert.match(databaseValidation, /source_client_id is null/);
 
 assert.equal(APP_SOURCE_CLIENT_HEADER, "x-travel-companion-client-id");
 assert.match(app, /\[APP_SOURCE_CLIENT_HEADER\]: APP_SOURCE_CLIENT_ID/);
-assert.match(revisionHook, /config: \{ private: true \}/);
-assert.match(revisionHook, /window\.setTimeout\(\(\) => \{[\s\S]*?\}, 400\)/);
+assert.match(revisionHook, /config:\s*\{\s*private:\s*true\s*\}/);
+assert.match(revisionHook, /status==="SUBSCRIBED"[\s\S]*?onReconcileTrips\(\)/);
+assert.match(revisionHook, /window\.setTimeout\(\(\)=>void checkForRemoteTripChange\(\),0\)/);
 assert.match(revisionHook, /window\.location\.reload\(\)/);
 assert.match(app, /isHistoricalReadOnlyParticipant/);
 assert.match(app, /!isHistoricalReadOnlyParticipant/);

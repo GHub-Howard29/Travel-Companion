@@ -163,3 +163,20 @@
 - **Migration 部署：** 2026-12-15 依序成功套用八筆 migration：`20261213090000`、`20261213213000`、`20261214120000`、`20261214123000`、`20261214130000`、`20261214131500`、`20261215113000`、`20261215190000`。部署後 `supabase migration list --linked` 確認 local／remote 八筆版本全數一致。
 - **正式 ACL readback：** 唯讀 SQL 再次確認三個 wrapper 的 `service_role EXECUTE=true`、`authenticated EXECUTE=true`，與最終決策一致。
 - **驗證界線：** 本機 SQL regression 18/18 PASS、旅程封面生命週期 regression、全專案 lint 與 production build PASS。一般 USER／參與者登入 UI 與 Android standalone 實機驗收仍待補；本節不將未完成項目標示為 PASS。
+
+## 11. 2026-12-17 BUG041／BUG042 與 TEST 圖片生命週期驗收
+
+- **BUG041 使用者回報：PASS。** 自行上傳的照片已可顯示於景點卡片；BUG042 景點照片裁切預覽誤用封面 9:19.5 比例，使用者確認已修復。Bug 編號與修正摘要另記於 `docs/03_Bug修正紀錄.md`。
+- **本輪環境：** 僅使用本機 loopback Supabase（`127.0.0.1:54321`／PostgreSQL `127.0.0.1:54322`）；Docker DB、Storage、REST、Auth 均為 running／healthy。未連線或寫入正式 Supabase。
+- **測試旅程：** `TEST`，Trip ID `trip-171d45d1-5a41-4144-8272-ce4852f44756`，建立時間 `2026-12-17 08:58:39 UTC`。旅程及景點卡片仍存在；景點卡片 ID `e3445998-e82c-44b1-b152-f8f7986278b7`，地點 `台北市`，Place ID 已保存。執行照片刪除後，卡片 JSON 不含 `coverPhoto`／Storage path。
+- **步驟 1–3：** TEST 旅程建立、封面新增、景點卡片建立及 Commons 照片選取依使用者回報完成。依 `ItineraryItem.coverPhoto` 型別契約，Commons 選圖與自行上傳照片均保存至專案 Storage，兩者都應納入 `itinerary-covers` 路徑追蹤。
+- **步驟 4–5 景點照片路徑核對：** 該卡片 Storage prefix 下曾建立的兩個物件路徑均有對應清理意圖，狀態皆為 `completed`，且 PostgreSQL `storage.objects` 與 Storage API list 均查不到物件：
+  - `s_747269702d31373164343564312d356134312d343134342d383237322d636534383532663434373536/s_65333434353939382d653832632d343462312d623135322d663866373938363237386237/93d4d840-e29b-4c38-86f1-632e9d73e3eb.webp`；intent `f4b6e90e-c01a-4f9e-887a-b7803f1349d7`。
+  - `s_747269702d31373164343564312d356134312d343134342d383237322d636534383532663434373536/s_65333434353939382d653832632d343462312d623135322d663866373938363237386237/9f28649e-84be-40e2-9698-456f772749ae.webp`；intent `06f46e07-5f38-43b1-8d95-7a37ea6aa771`。
+- **步驟 2／6 封面路徑核對：** 原封面路徑 `s_747269702d31373164343564312d356134312d343134342d383237322d636534383532663434373536/s_747269702d636f766572/8e2d1b02-d8c3-4707-b024-70e40e3a4fbe.webp` 的 intent `f1478823-c2b8-410f-8ffa-70ddabe67e68` 為 `completed`，Storage object 已不存在。替換後新封面路徑 `s_747269702d31373164343564312d356134312d343134342d383237322d636534383532663434373536/s_747269702d636f766572/c93022d9-b255-4114-b5b6-5bddeee3510a.webp` 仍被 TEST 旅程 `content.tripCoverPhoto.storagePath` 引用；Storage API list 查得 1 個物件，大小 107,204 bytes，圖片 metadata 為 540×1170 WebP。
+- **本輪 TEST 結果：PASS（無未清理殘留）。** TEST trip scope 目前只有 1 個 Storage object，且為旅程目前使用中的封面；景點卡片 scope 為 0 個 Storage object；該 Trip 的 3 筆清理 intent 全部 `completed`，沒有 pending／failed intent。步驟 4–5 的舊景點照片與步驟 6 替換前封面均已從 Storage API list 消失。
+- **另外發現的歷史殘留（非本輪 TEST）：** 本機 bucket 仍有兩個 2026-12-14 建立的舊物件，屬於仍存在的 Trip `trip-2f0603c0-cf98-4fa5-b21a-f405467400d2`（旅程標題「天氣」）；兩者目前均無任何 Trip JSON 引用、無 cleanup intent，且 Storage API list 仍查得到：
+  - `s_747269702d32663036303363302d636639382d346661352d623231612d663430353436373430306432/s_35613134363637392d646264632d343262622d383465372d626537393066393166323264/a9c1b493-bb91-4aca-8502-dc4cd9329153.webp`（object id `f4904dd5-3c7f-4c92-9127-d9a0560f7253`，48,298 bytes）。
+  - `s_747269702d32663036303363302d636639382d346661352d623231612d663430353436373430306432/s_35613134363637392d646264632d343262622d383465372d626537393066393166323264/a6570a3f-0935-4bad-81b4-dcc4bf6e94f2.webp`（object id `f488d7a1-99f6-4a06-85b3-9a6720b4149e`，99,736 bytes）。
+- **處置（2026-12-17）：** 使用本機 Supabase Storage 官方 REST remove endpoint，針對上述兩個完整 object path 一次性刪除；Storage API 回傳兩筆被刪除物件及對應 object ID。隨後對兩個 prefix 分別重新呼叫 Storage API list，均回傳 `remaining=0`；另以本機 PostgreSQL 唯讀查詢 `storage.objects`，兩個指定 object ID 均為 0 rows、指定路徑總數為 0。**兩張歷史孤兒照片已確認清除。** 未刪除其他 Storage 物件。
+- **安全界線：** 僅刪除上述兩個本機 Storage objects；未刪除旅程、未改寫旅程 JSON／cleanup intent、未操作正式 Supabase、未執行 migration、未部署、未 commit／push。此盤點依 Storage metadata／API list；無 metadata 的歷史 orphaned binary 不在本次可見清單內。

@@ -45,9 +45,11 @@ const userUpload = {
 assert.equal(isItineraryCoverPhoto(userUpload), true);
 assert.equal(isItineraryCoverPhoto({ ...userUpload, transformation: "cropped-resized-and-webp-transcoded" }), false);
 assert.equal(isItineraryCoverPhoto({ ...userUpload, source: "pixabay" }), false);
+assert.equal(isItineraryCoverPhoto({ ...userUpload, width: 540, height: 1170 }), false);
 
 const page = read("src/components/ItineraryPage.tsx");
-const editor = read("src/components/CoverPhotoCropEditor.tsx");
+const tripCoverEditor = read("src/components/CoverPhotoCropEditor.tsx");
+const cardPhotoEditor = read("src/components/ItineraryCardPhotoCropEditor.tsx");
 const renderer = read("src/utils/itineraryCoverRenderer.ts");
 const service = read("src/services/itineraryCoverPhotoService.ts");
 const tripTypes = read("src/types/trip.ts");
@@ -60,16 +62,36 @@ assert.match(page, /從裝置或圖庫選擇/);
 assert.match(page, /const selectedCoverCropSource = coverPhotoSource === "wikimedia-commons" && selectedCommonsPhoto/);
 assert.match(page, /userCoverObjectUrlRef\.current !== objectUrl/);
 assert.doesNotMatch(page, /\["Pexels", "Pixabay"\]/);
-// The crop editor belongs to trip-level cover photos; attraction-card preview is separate.
-assert.doesNotMatch(editor, /76×76 卡片預覽/);
-assert.match(editor, /9 比 19\.5 直式裁切區/);
-assert.match(editor, /drawTripCover/);
-assert.match(editor, /100%～250%/);
+
+// Trip-level covers retain their dedicated portrait crop component.
+assert.match(tripCoverEditor, /9 比 19\.5 直式裁切區/);
+assert.match(tripCoverEditor, /drawTripCover/);
+assert.match(tripCoverEditor, /aspect-\[9\/19\.5\]/);
+assert.match(tripCoverEditor, /100%～250%/);
+
+// Attraction-card photos use an independent square crop/editor contract.
+assert.match(page, /import \{ ItineraryCardPhotoCropEditor \} from "\.\/ItineraryCardPhotoCropEditor"/);
+assert.doesNotMatch(page, /import \{ CoverPhotoCropEditor \} from "\.\/CoverPhotoCropEditor"/);
+assert.match(page, /<ItineraryCardPhotoCropEditor/);
+assert.match(page, /uploadUserItineraryCardPhoto/);
+assert.match(cardPhotoEditor, /aspect-square/);
+assert.match(cardPhotoEditor, /width=\{MAX_ITINERARY_COVER_EDGE\}/);
+assert.match(cardPhotoEditor, /height=\{MAX_ITINERARY_COVER_EDGE\}/);
+assert.match(cardPhotoEditor, /drawItineraryCover/);
+assert.match(cardPhotoEditor, /景點照片 1 比 1 正方形裁切區/);
+assert.doesNotMatch(cardPhotoEditor, /drawTripCover|TRIP_COVER_OUTPUT/);
+
+// User-uploaded card images must serialize the exact 640×640 metadata contract.
+assert.match(service, /compressUserItineraryCardPhoto/);
+assert.match(service, /uploadUserItineraryCardPhoto/);
+assert.match(service, /canvas\.width = MAX_ITINERARY_COVER_EDGE/);
+assert.match(service, /canvas\.height = MAX_ITINERARY_COVER_EDGE/);
+assert.match(service, /drawItineraryCover\(context, bitmap, bitmap\.width, bitmap\.height, safeCrop\)/);
+assert.match(service, /Promise<ItineraryCoverPhoto>/);
+assert.match(service, /uploadUserItineraryCoverPhoto/);
+assert.match(service, /source\.type && !ALLOWED_SOURCE_MIME\.has\(source\.type\)/);
 assert.match(renderer, /context\.filter = `blur/);
 assert.match(renderer, /getItineraryCoverPlacement/);
-assert.match(service, /uploadUserItineraryCoverPhoto/);
-assert.match(service, /upsert: false/);
-assert.match(service, /source\.type && !source\.type\.startsWith\("image\/"\)/);
 assert.match(tripTypes, /source: "user-upload"/);
 
-console.log("V3.9.4 自行上傳、同圖模糊背景與 100%～250% 縮放契約驗證通過。");
+console.log("景點照片與旅程封面裁切／上傳規格分離驗證通過。");

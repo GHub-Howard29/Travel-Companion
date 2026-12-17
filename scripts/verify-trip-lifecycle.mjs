@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 import { createTripId } from "../src/utils/tripIdentity.ts";
-import { decideTripReconciliation } from "../src/services/tripReconciliation.ts";
+import { decideTripReconciliation, filterTripMetasByTombstoneIds } from "../src/services/tripReconciliation.ts";
 import { isProtectedSeedTripId } from "../src/constants/appConstants.ts";
 import { writeItinerarySyncState, readItinerarySyncState, clearItinerarySyncState } from "../src/storage/itinerarySyncStorage.ts";
 
@@ -201,5 +201,66 @@ const revisionNotice = await readFile(
   "utf8",
 );
 assert.doesNotMatch(revisionNotice, /此行程已被刪除/);
+
+const fallbackStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+const fallbackStorage = new Map();
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: {
+    getItem: (key) => fallbackStorage.get(key) ?? null,
+    setItem: (key, value) => fallbackStorage.set(key, value),
+    removeItem: (key) => fallbackStorage.delete(key),
+  },
+});
+let fallbackDecision;
+try {
+  fallbackDecision = decideTripReconciliation(
+    [record("fallback-tombstoned"), record("fallback-local-only")],
+    [],
+    [{ tripId: "fallback-tombstoned", deletedAt: "2026-09-10T01:00:00.000Z", deletionRevision: 6 }],
+    { schemaVersion: 1, lastDeletionRevision: 5, legacyRepairCompleted: true, pendingCleanupTripIds: [] },
+  );
+} finally {
+  if (fallbackStorageDescriptor) {
+    Object.defineProperty(globalThis, "localStorage", fallbackStorageDescriptor);
+  } else {
+    delete globalThis.localStorage;
+  }
+}
+assert.deepEqual(
+  fallbackDecision.storedRecords.map((item) => item.meta.id),
+  ["fallback-local-only"],
+  "offline-cache fallback reconciliation must remove tombstoned Trips and preserve local-only Trips",
+);
+assert.deepEqual(fallbackDecision.cleanupTripIds, ["fallback-tombstoned"]);
+const refreshedMetas = filterTripMetasByTombstoneIds(
+  [
+    { id: "fallback-tombstoned" },
+    { id: "fallback-local-only" },
+    { id: "group-tour-2026-10" },
+  ],
+  new Set(["fallback-tombstoned", "group-tour-2026-10"]),
+  (trip) => isProtectedSeedTripId(trip.id),
+);
+assert.deepEqual(
+  refreshedMetas.map((trip) => trip.id),
+  ["fallback-local-only", "group-tour-2026-10"],
+  "list refresh must exclude tombstoned Trips, preserve local-only Trips, and retain protected seed Trips",
+);
+
+const tripRepository = await readFile(
+  new URL("../src/services/tripRepository.ts", import.meta.url),
+  "utf8",
+);
+assert.match(tripRepository, /getTripDeletionTombstones\(supabase\)/);
+assert.match(tripRepository, /replaceStoredTripRecords\(/);
+assert.match(tripRepository, /excludedTripIds \|\| !navigator\.onLine/);
+const workspaceHook = await readFile(
+  new URL("../src/hooks/useTripWorkspace.ts", import.meta.url),
+  "utf8",
+);
+assert.match(workspaceHook, /const tombstones = await getTripDeletionTombstones\(supabase\)/);
+assert.match(workspaceHook, /Unable to confirm Trip deletion tombstones during cached workspace fallback/);
+assert.match(workspaceHook, /if \(nextTrip\?\.id !== selectedTripId\)[\s\S]*?setCurrentTrip\(null\)/);
 
 console.log("Trip UUID、永久墓碑、種子保護與本機校正驗證通過。");

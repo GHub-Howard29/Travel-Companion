@@ -14,6 +14,14 @@ export interface TripReconciliationDecision {
   nextState: TripCacheState;
 }
 
+export const filterTripMetasByTombstoneIds = <T extends { id: string }>(
+  tripMetas: T[],
+  tombstoneIds: ReadonlySet<string>,
+  isProtectedTrip: (trip: T) => boolean = () => false,
+): T[] => tripMetas.filter(
+  (trip) => isProtectedTrip(trip) || !tombstoneIds.has(trip.id),
+);
+
 /** RecoveryError 只以 Cloud daysData 還原每日卡片；其他 local Trip content 保持原樣。 */
 export const restoreDailyItineraryFromCloud = (
   localRecord: StoredTripRecord,

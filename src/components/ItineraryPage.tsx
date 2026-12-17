@@ -108,7 +108,7 @@ import {
 import {
   scheduleItineraryCoverDeletion,
   uploadItineraryCoverPhoto,
-  uploadUserItineraryCoverPhoto,
+  uploadUserItineraryCardPhoto,
   MAX_USER_COVER_SOURCE_BYTES,
 } from "../services/itineraryCoverPhotoService";
 import { ITINERARY_COVER_BUCKET } from "../constants/appConstants";
@@ -133,7 +133,7 @@ import { RichTextColorEditor } from "./RichTextColorEditor";
 import { RichTextDisplay } from "./RichTextDisplay";
 import { MaterialTravelModeIcon } from "./MaterialTravelModeIcon";
 import { SortableCard } from "./SortableCard";
-import { CoverPhotoCropEditor } from "./CoverPhotoCropEditor";
+import { ItineraryCardPhotoCropEditor } from "./ItineraryCardPhotoCropEditor";
 import { CoverPhotoViewer, type CoverPhotoViewerData } from "./CoverPhotoViewer";
 import {
   DEFAULT_ITINERARY_COVER_CROP,
@@ -2580,7 +2580,7 @@ export const ItineraryPage = ({
     try {
       const coverPhoto = coverPhotoSource === "wikimedia-commons"
         ? await uploadItineraryCoverPhoto(supabase, trip.id, target.id, selectedCommonsPhoto!, coverCrop)
-        : await uploadUserItineraryCoverPhoto(supabase, trip.id, target.id, userCoverSelection!.file, coverCrop);
+        : await uploadUserItineraryCardPhoto(supabase, trip.id, target.id, userCoverSelection!.file, coverCrop);
       uploadedPath = coverPhoto.storagePath;
       const nextTrip: TripDetail = {
         ...trip,
@@ -4982,7 +4982,7 @@ export const ItineraryPage = ({
             ) : selectedCoverCropSource ? (
               <>
                 <div className="mt-4 grid gap-4 sm:grid-cols-[minmax(0,1fr)_15rem]">
-                  <CoverPhotoCropEditor
+                  <ItineraryCardPhotoCropEditor
                     source={selectedCoverCropSource}
                     value={coverCrop}
                     onChange={setCoverCrop}

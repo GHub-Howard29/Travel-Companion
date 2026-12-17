@@ -54,17 +54,10 @@ export const getTripCoverPlacement = (
   }
 
   const safeTransform = clampTripCoverCrop(transform);
-  const outputAspect = outputWidth / outputHeight;
-  const sourceAspect = sourceWidth / sourceHeight;
-  const aspectTolerance = 0.035;
-  const mode = sourceAspect > outputAspect * (1 + aspectTolerance)
-    ? "horizontal-crop"
-    : sourceAspect < outputAspect * (1 - aspectTolerance)
-      ? "blurred-vertical-fill"
-      : "horizontal-crop";
-  const baseScale = mode === "horizontal-crop"
-    ? outputHeight / sourceHeight
-    : outputWidth / sourceWidth;
+  // The foreground always fills the frame by width. Any uncovered vertical
+  // area is filled by the blurred background in drawTripCover.
+  const mode = "blurred-vertical-fill" as const;
+  const baseScale = outputWidth / sourceWidth;
   const scale = baseScale * safeTransform.zoom;
   const width = sourceWidth * scale;
   const height = sourceHeight * scale;
