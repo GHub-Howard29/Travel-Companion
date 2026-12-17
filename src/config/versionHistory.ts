@@ -14,6 +14,18 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.32",
+    date: "2026-12-15",
+    isMandatoryRelease: false,
+    notes: [
+      "新增旅程封面介紹頁與 9:19.5（540×1170）自適應封面裁切及顯示。",
+      "新增旅程可選擇封面，並支援編輯、更換及移除旅程封面。",
+      "修正公開旅程匿名讀取與封面 Signed URL 權限分流。",
+      "改善景點照片與旅程封面清理生命週期及重試處理。",
+      "一般 USER／參與者封面權限 UI 與 Android standalone／手機實機驗收待補。",
+    ],
+  },
+  {
     version: "3.11.31",
     date: "2026-12-11",
     isMandatoryRelease: false,
