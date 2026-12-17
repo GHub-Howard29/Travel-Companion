@@ -6,6 +6,7 @@
     text-size-adjust: 100%;
     max-width: 100%;
     overflow-x: hidden;
+    scrollbar-gutter: stable;
   }
 
   body,
