@@ -275,15 +275,23 @@
 - **確認的延遲路徑：** 原本線上載入先等待 Supabase Signed URL，只有簽名失敗／離線時才查詢既有 Cache Storage；即使照片已快取，仍會被雲端簽名請求延遲。取得圖片 URL 後仍需載入圖片並產生 540×1170 Canvas 輸出。
 - **最小改善：** `src/components/TripIntroCover.tsx` 改為先查詢既有 `travel-companion-itinerary-covers-v1` 快取，有命中即先顯示；同時背景取得 Signed URL，取得成功後再以雲端來源更新。雲端簽名失敗時保留已顯示快取；離線仍使用本機快取。沒有新增快取機制，也沒有變更 Storage／資料庫。
 - **回歸驗證：** 更新 `scripts/test-trip-cover-lifecycle.mjs`，確認載入順序為 cache-first、接續 Signed URL，且線上存取失敗時保留快取。`test:trip-cover-lifecycle`、`verify:v3101-weather-forecast`、`verify:v31012-itinerary-sync`、`verify:v3916-offline-cover-cache`、`verify-ui-02-itinerary-controls`、目標 ESLint、App／Node TypeScript 及完整 `npm run build` 均 PASS。
-- **驗收界線：** 已確認程式路徑不再等待 Signed URL 才顯示已快取照片，但尚未量測真實裝置載入時間；本次改善效果仍須以本機瀏覽器視覺／載入驗收確認。一般 USER／參與者登入後的封面權限 UI，以及 Android standalone 真機封面視覺與觸控操作仍待驗收；Android 項目須待正式部署後執行。
+- **驗收界線：** 已確認程式路徑不再等待 Signed URL 才顯示已快取照片，但尚未量測真實裝置載入時間；本次改善效果仍須以正式站實際載入驗收確認。一般 USER／參與者登入後的封面權限 UI，以及 Android standalone 真機封面視覺與觸控操作仍待驗收；V3.11.33 已正式部署，可開始實機驗收。
 - **安全邊界：** 僅修改前端封面載入及其 regression、更新本文件；未讀寫旅程內容、Storage 物件、資料庫或 Secrets，未部署。
 
 ### 2026-12-17 使用者驗收狀態整理
 
 - **使用者確認：** 除下列三項外，其餘本階段功能與介面驗證均已通過；依使用者確認更新驗收狀態，不重複列為待驗。
 - **已通過：** 地點操作說明與「帶入活動標題」同列；長期預報提醒整合、單項直接顯示／多項收合；「顯示天氣」欄位位置與提醒間距；其餘本階段行程介面與天氣提醒相關驗證。自動化 regression、目標 ESLint、App／Node TypeScript 及 production build 亦已有 PASS 紀錄。
-- **仍待驗證：** (1) 封面快取優先載入優化的實際載入效果／延遲改善；(2) 封面與權限相關顯示，尤其一般 USER／旅程參與者登入後的封面顯示及權限 UI；(3) 手機實機驗證，包含 Android standalone 的封面視覺與觸控操作。Android standalone 驗收須待本次變更正式部署後執行。
-- **驗收界線：** 本次僅調整驗證紀錄；不將自動化測試或使用者對其他項目的確認，擴大解讀為封面快取實測、一般 USER 權限 UI 或手機實機已通過。UI-02 在上述三項完成前維持 In Progress。
+- **仍待驗證：** (1) 封面快取優先載入優化的實際載入效果／延遲改善；(2) 封面與權限相關顯示，尤其一般 USER／旅程參與者登入後的封面顯示及權限 UI；(3) 手機實機驗證，包含 Android standalone 的封面視覺與觸控操作。V3.11.33 已正式部署，待使用者完成實機驗收。
+- **驗收界線：** 不將自動化測試或使用者對其他項目的確認，擴大解讀為封面快取實測、一般 USER 權限 UI 或手機實機已通過。UI-02 在上述三項完成前維持 In Progress。
+
+### 2026-12-17 V3.11.33 正式部署結果
+
+- **正式版本：** V3.11.33 已完成 Git source、annotated tag、`develop`／`main` 同步及 GitHub Pages 部署。
+- **發布識別：** source commit `8500760f869b55f4ff48f6fc52019f7ed9a1cf39`；tag `v3.11.33`；GitHub Pages artifact commit `448c2e6602be9b018459a795ddaf7c0bb1b49c0d`。
+- **公開 Smoke：** 首頁、`app-version.json`、`sw.js`、manifest 均 HTTP 200；公開 metadata 確認 `3.11.33`／`2026-12-17`／`minimumSupportedVersion=3.9.27`／`forceUpdate=false`。
+- **資料庫範圍：** 本版無新增 Supabase migration／Edge Function source 變更，未執行資料庫或 Edge Function 部署。
+- **部署後待驗：** 封面快取實際載入效果；一般 USER／旅程參與者登入後封面與權限 UI；Android standalone／手機封面視覺及觸控操作。上述項目待使用者實際驗收，不預先標示 PASS。
 
 ### 2026-12-14 封面介紹頁未顯示已上傳照片：根因確認與修復
 
