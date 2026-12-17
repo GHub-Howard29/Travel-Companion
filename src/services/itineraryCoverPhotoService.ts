@@ -103,27 +103,44 @@ export const compressUserCoverPhoto = async (
   } catch {
     throw new Error("無法讀取這張照片，請改選 JPG、PNG 或 WebP。");
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = TRIP_COVER_OUTPUT_WIDTH;
-  canvas.height = TRIP_COVER_OUTPUT_HEIGHT;
-  const context = canvas.getContext("2d");
-  if (!context) {
+  try {
+    // Keep the full-resolution 9:19.5 output whenever possible. If a detailed
+    // photograph still exceeds the strict 120 KiB budget, progressively reduce
+    // pixel dimensions while preserving the exact aspect ratio.
+    const outputScales = [1, 0.9, 0.8, 0.7, 0.6, 0.5];
+    const qualities = [0.82, 0.72, 0.62, 0.52, 0.42, 0.36, 0.3, 0.24];
+
+    for (const scale of outputScales) {
+      const canvas = document.createElement("canvas");
+      canvas.width = TRIP_COVER_OUTPUT_WIDTH;
+      canvas.height = TRIP_COVER_OUTPUT_HEIGHT;
+      if (scale !== 1) {
+        canvas.width = Math.max(1, Math.round(TRIP_COVER_OUTPUT_WIDTH * scale));
+        canvas.height = Math.max(1, Math.round(TRIP_COVER_OUTPUT_HEIGHT * scale));
+      }
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("目前裝置無法處理照片。");
+
+      drawTripCover(
+        context,
+        bitmap,
+        bitmap.width,
+        bitmap.height,
+        clampTripCoverCrop(crop),
+      );
+
+      for (const quality of qualities) {
+        const blob = await canvasToBlob(canvas, quality);
+        if (blob.size <= TRIP_COVER_MAX_BYTES) {
+          return { blob, width: canvas.width, height: canvas.height };
+        }
+      }
+    }
+  } finally {
     bitmap.close();
-    throw new Error("目前裝置無法處理照片。");
   }
-  drawTripCover(
-    context,
-    bitmap,
-    bitmap.width,
-    bitmap.height,
-    clampTripCoverCrop(crop),
-  );
-  bitmap.close();
-  for (const quality of [0.82, 0.72, 0.62, 0.52, 0.42]) {
-    const blob = await canvasToBlob(canvas, quality);
-    if (blob.size <= TRIP_COVER_MAX_BYTES) return { blob, width: canvas.width, height: canvas.height };
-  }
-  throw new Error("照片壓縮後仍超過 120 KiB，請改選其他照片。");
+
+  throw new Error("照片已嘗試降低畫質及尺寸，仍無法符合 120 KiB 上限，請改選其他照片。");
 };
 
 export const uploadItineraryCoverPhoto = async (

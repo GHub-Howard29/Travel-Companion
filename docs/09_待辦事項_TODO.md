@@ -2,7 +2,7 @@
 
 > 本文件只保留未完成、待補驗或待評估工作；不累積 `[x]` 歷史。
 >
-> 目前狀態以《[14_專案現況總覽](14_專案現況總覽.md)》為準；未完成工作不代表已通過驗收，須依各專項文件列出的證據確認。V3.11.4 批次時間調整依《[115_V3.11.4_批次調整時間修正規格與實作驗收基準](115_V3.11.4_批次調整時間修正規格與實作驗收基準.md)》；每日詳細行程統一編輯／保存架構（ADR-001）依《[116_卡片編輯故障根因與旅程級編輯契約調查紀錄](116_卡片編輯故障根因與旅程級編輯契約調查紀錄.md)》及決策索引。V3.11.11 DEBUG 路段資訊閃跳診斷依 ADR-002 階段紀錄；診斷追蹤完成後必須移除暫時性埋點。最後核對：2026-11-30。
+> 目前狀態以《[14_專案現況總覽](14_專案現況總覽.md)》為準；未完成工作不代表已通過驗收，須依各專項文件列出的證據確認。V3.11.4 批次時間調整依《[115_V3.11.4_批次調整時間修正規格與實作驗收基準](115_V3.11.4_批次調整時間修正規格與實作驗收基準.md)》；每日詳細行程統一編輯／保存架構（ADR-001）依《[116_卡片編輯故障根因與旅程級編輯契約調查紀錄](116_卡片編輯故障根因與旅程級編輯契約調查紀錄.md)》及決策索引。V3.11.11 DEBUG 路段資訊閃跳診斷依 ADR-002 階段紀錄；診斷追蹤完成後必須移除暫時性埋點。最後核對：2026-12-18。
 
 ## 低優先級發布後觀察
 
@@ -21,12 +21,17 @@
 
 ## 發布後待修與待驗
 
+- [ ] **V3.11.35 DEBUG：四國既有旅程封面 metadata CAS 保存失敗待取得 SQLSTATE（2026-12-18）**：新建 A 旅程上傳封面、刪除封面、再次上傳三次均由使用者確認正常；既有「四國沿海秘境滑雪初體驗」仍無法保存封面。舊診斷資料顯示此路徑為 `metadata_only`、`daysDataChanged=false`、Save RPC 未啟動，失敗於 Metadata CAS（舊版只記錄 `errorCode=unknown`）。正式 DB 唯讀比對顯示四國旅程 7 天、14 個既有 storagePath refs；未發現跨旅程 cleanup／deletion path 衝突，先前失敗上傳物件的補償清理 intent 已 completed。V3.11.35 DEBUG 已補強 SQLSTATE 分類；部署後請使用者只在四國旅程重試封面保存並匯出診斷 JSON，再依實際 SQLSTATE 定位根因。A 旅程成功不代表四國個案已修復；目前不得標記根因已確認或端到端驗收 PASS。
 - [ ] **V3.11.11 DEBUG 診斷：卡片間路段資訊閃跳**：V3.11.11 DEBUG 已部署正式 PWA，包含 Super Admin 手動診斷入口、本機 IndexedDB 事件記錄及 JSON 手動匯出；待使用者實機重現並將 JSON 附加給 OpenChatX Home Agent。Agent 確認根因、完成最小修正及回歸驗證後，必須依 [ADR-002 階段紀錄](decisions/active/ADR-002-2026-11-30-route-flicker-diagnostics.md) 完整移除診斷入口、utility、所有埋點、專項 verifier 及 build metadata，另行發布清理版本。此項僅追查路段資訊閃跳，不涵蓋連線風暴。
 - [ ] **V3.11.10：Checklist hydration 正式流量效益觀察（發布後待辦）**：已修正 `loadChecklistCopySources` 每輪 effect 共用一次完整雲端 Trip snapshot；正式觀察後比較 full-list GET 與 participant-map RPC 請求量，確認不再出現 effect 內 N×N full-list hydration。source-level regression 及 build PASS 不等同正式流量量測；單次 hydration 仍保留逐 Trip participant-map RPC。
 - [ ] **V3.11.8：正式 Route POST 呼叫來源歸因（部署後待辦，不阻擋發布）**：Route reservation migration 與 `travel-route` Edge Function 正式部署後，以正式請求觀察證據釐清每次 `travel-route` POST 的發起 page／client、request body 關聯、caller（手動交通模式、複製卡片自動估算、時間調整預覽）及 panel lifecycle；不得僅由 Gateway POST 數量推定來源。沿用既有安全診斷邊界，不記錄 Trip 原始內容、provider 原始 body、Secrets 或敏感資料。結果回寫 ADR-002 V3.11.7 investigation 與決策索引。
 - [ ] **V3.11.10 部署後驗收：自駕須知原生卡片 CRUD**：原生 `special-info-self-guided` 資料仍存在（正式 DB 唯讀核對為 5 筆 active）；顯示修正及原生卡片 CRUD 權限邊界修正已隨 V3.11.10 正式部署。自動化契約／完整 build PASS；本機唯讀 UI 已確認原生卡片有新增、編輯、刪除控制，交通映射卡片在自駕頁唯讀。仍待使用專用測試 Trip 實際新增／編輯／刪除、保存後 reload／跨裝置讀回與實機 UI；不得以控制項顯示或公開 smoke 代替 CRUD 驗收。未操作正式資料或 DB restore／undelete／搬移。依 [ADR-004](decisions/active/ADR-004-other-info-mirrored-view-order.md) 既定來源權限邊界執行。
 - [ ] **V3.11.10 部署後驗收：ADR-004 雙頁排序與跨裝置 UI**：既有 Other Info migration 已於 V3.11.8 正式套用；本版不新增 migration。使用專用測試 Trip 核對交通／自駕須知顯示同一筆映射資料、一般／敏感角色可見性、兩頁分別排序並在 reload／另一裝置讀回保持獨立；同時驗證原生自駕 folder 項目順序及其 CRUD 不影響映射項目。尚未取得完整 UI／跨裝置實際操作證據，不以本機靜態契約驗證代替。
 - [ ] **V3.11.3 Android 更新故障恢復分支待驗（低優先級）**：正常 V3.11.2 → V3.11.3 更新路徑已由使用者於 2026-11-16 實機確認通過；只保留手動「重新啟動 App」安全重試、逾時／接管失敗處理及「複製診斷資訊」分支，無故障案例時不阻擋後續版本。測試時保留診斷 JSON。狀態以《[14_專案現況總覽](14_專案現況總覽.md)》為準。
+
+## 正式環境資料待處置
+
+- [ ] **正式 Supabase Storage 未引用物件（唯讀盤點完成，2026-12-17）：** `itinerary-covers` 8 筆、`expense-attachments` 2 筆，共 10 筆／1,488,367 bytes；均屬仍存在的旅程 ID，但無現行 DB 引用及 cleanup request。已刪除旅程的 4 個完成任務均確認 Storage object 殘留為 0。尚未刪除任何物件；須取得明確授權後才可處置。完整路徑、object ID 與對帳證據見《[ADR-007](decisions/active/ADR-007-immediate-itinerary-image-cleanup.md)》§12。
 
 ## 後續候選版本
 

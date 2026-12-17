@@ -479,7 +479,7 @@ const stringEnums: Record<string, readonly string[]> = {
   cacheReason: ["cache_missing", "cache_fresh", "cache_stale", "target_mismatch", "refresh_stopped", "offline", "ineligible", "long_range_retry_window", "successful_cache_within_6h", "target_or_freshness_mismatch", "unknown"],
   requestStatus: ["missing", "pending", "success", "failed", "unavailable", "skipped", "unknown"],
   forecastType: ["daily", "interval", "unknown"],
-  errorCode: ["timeout", "network", "http_error", "invalid_response", "unknown", "aborted"],
+  errorCode: ["timeout", "network", "http_error", "invalid_response", "aborted", "db_42501", "db_23514", "db_23505", "db_23503", "db_23502", "db_22P02", "db_40001", "db_40P01", "db_57014", "db_08000", "db_other", "unknown"],
   disposition: ["adopted", "ignored", "not_observed", "unknown"],
   action: ["routeEstimate", "placeAutocomplete", "placePhotos", "commonsPhotoSearch", "commonsPhotoCategories", "commonsCategoryPhotos", "commonsPrecisionSearch", "unknown"],
   provider: ["google_routes", "open_meteo", "unknown"],

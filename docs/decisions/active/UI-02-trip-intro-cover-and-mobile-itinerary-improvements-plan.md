@@ -1,7 +1,7 @@
 # UI-02：旅程首次進入封面介紹與行程介面改善規劃
 
 - **ID：** UI-02
-- **狀態：** In Progress（2026-12-11；註解 1～4 已實作並完成自動化驗證；使用者已明確授權註解 5 程式落地，初版已完成並通過 build／lint／日期生命週期回歸；Android standalone 實機與封面視覺驗收待完成）
+- **狀態：** In Progress（2026-12-17；註解 1～5 已實作並完成對應自動化驗證；使用者已回報手機實機封面預覽、景點卡片圖片預覽框尺寸及自行上傳照片顯示均 PASS；其他角色權限與完整圖片生命週期端到端項目依 §9 分別追蹤）
 - **建立日期：** 2026-12-11
 - **範圍：** 依 2026-12-10 瀏覽器註解 1～5，規劃每日行程管理列、日期頁籤、日本星期表示、編輯旅程取消／儲存操作，以及切換旅程後首次進入的滿版封面介紹頁。
 - **決策原則：** 以手機操作為優先；介面密度、封面構圖及觸控操作以直式手機畫面為基準。
@@ -193,15 +193,15 @@
 - [x] 旅程已結束預設直接進入每日行程；已結束旅程的「顯示旅程紀念封面」開關預設關閉，開啟後顯示「旅程已結束」且不顯示倒數。
 - [x] 旅程結束日期當天仍屬旅行進行中；結束日期的下一個台灣日曆日起視為已結束；倒數依台灣日曆日期計算，已有自動化回歸。
 - [x] 旅程封面裁切採獨立 9:19.5 直式 540×1170 WebP 管線；符合比例的手機直式圖片優先完整顯示，寬圖水平裁切，窄圖保留前景並以模糊背景補足上下；編輯器預覽與儲存輸出共用同一 Renderer，正式封面使用滿版顯示。每日景點照片維持原本獨立的正方形裁切、renderer 與 metadata validator，不共用封面裁切規格。
-- [ ] Android standalone 實機視覺與實際登入角色下的照片上傳／更換／移除／重新載入、私人旅程未授權讀取仍待端到端驗收。
+- [x] 2026-12-17 使用者回報手機實機驗收 PASS：旅程封面預覽、景點卡片圖片預覽框尺寸、自行上傳照片顯示均已實際驗證通過。未提供的裝置型號、OS 版本、步驟及截圖不另行推定。
 - [x] 封面入口已加入新增／編輯旅程的「其他設定」；圖片存 Supabase Storage，旅程資料只保存 Storage path／中繼資料；支援選圖、預覽裁切、更換與移除。
 - [x] 無封面時使用專案品牌深綠漸層預設底圖。
-- [ ] 已確認沿用 private `itinerary-covers` bucket 與 V3.9.26 SELECT policy；讀取依 `trip.is_public`、Super Admin 或 Trip Editor 權限。V3.9.7 已移除既有 Storage DELETE policy；行程圖片立即刪除、刪除授權及失敗重試依 ADR-007 設計，尚未實作或套用 migration。
-- [ ] 完成真實登入角色下的上傳／更換／移除／重新載入端到端驗收，以及 Android standalone 實機驗收後，才可標示整體驗收通過。
+- [x] 沿用 private `itinerary-covers` bucket 與 V3.9.26 SELECT policy；讀取依 `trip.is_public`、Super Admin 或 Trip Editor 權限。V3.9.7 已移除既有 Storage DELETE policy；行程圖片立即刪除、刪除授權及失敗重試已依 ADR-007 實作，8 筆 migration 於 2026-12-15 正式部署。
+- [ ] 仍待完成的獨立驗收：以不同真實登入角色確認上傳／更換／移除／重新載入的完整權限端到端行為，以及私人旅程未授權讀取；不得將本次已 PASS 的三項手機實機驗收重複列為待驗。
 
 ## 10. 決策與實作邊界
 
-使用者已同意本規劃方向，並明確修正封面採直式手機優先；2026-12-11 已授權註解 5 初版程式落地。UI-02 目前為 In Progress，不代表整體驗收完成。封面 metadata 沿用既有旅程 content JSON 與 private Storage bucket；圖片讀取政策沿用 V3.9.26。圖片刪除生命週期已由 ADR-007 獨立核准，該決策可能需要新增 migration 以建立受限刪除意圖及 Storage API 權限，取代本文件初版沿用延遲刪除的假設。
+使用者已同意本規劃方向，並明確修正封面採直式手機優先；2026-12-11 已授權註解 5 初版程式落地。UI-02 目前為 In Progress，不代表整體驗收完成。封面 metadata 沿用既有旅程 content JSON 與 private Storage bucket；圖片讀取政策沿用 V3.9.26。圖片刪除生命週期已由 ADR-007 獨立核准並實作，8 筆 migration 已於 2026-12-15 正式部署；目前仍待不同真實登入角色的上傳／更換／移除權限端到端驗收。
 
 ### 2026-12-11 註解 1～4 實作狀態
 
@@ -275,7 +275,7 @@
 - **確認的延遲路徑：** 原本線上載入先等待 Supabase Signed URL，只有簽名失敗／離線時才查詢既有 Cache Storage；即使照片已快取，仍會被雲端簽名請求延遲。取得圖片 URL 後仍需載入圖片並產生 540×1170 Canvas 輸出。
 - **最小改善：** `src/components/TripIntroCover.tsx` 改為先查詢既有 `travel-companion-itinerary-covers-v1` 快取，有命中即先顯示；同時背景取得 Signed URL，取得成功後再以雲端來源更新。雲端簽名失敗時保留已顯示快取；離線仍使用本機快取。沒有新增快取機制，也沒有變更 Storage／資料庫。
 - **回歸驗證：** 更新 `scripts/test-trip-cover-lifecycle.mjs`，確認載入順序為 cache-first、接續 Signed URL，且線上存取失敗時保留快取。`test:trip-cover-lifecycle`、`verify:v3101-weather-forecast`、`verify:v31012-itinerary-sync`、`verify:v3916-offline-cover-cache`、`verify-ui-02-itinerary-controls`、目標 ESLint、App／Node TypeScript 及完整 `npm run build` 均 PASS。
-- **驗收界線：** 已確認程式路徑不再等待 Signed URL 才顯示已快取照片，但尚未量測真實裝置載入時間；本次改善效果仍須以正式站實際載入驗收確認。一般 USER／參與者登入後的封面權限 UI，以及 Android standalone 真機封面視覺與觸控操作仍待驗收；V3.11.33 已正式部署，可開始實機驗收。
+- **驗收界線：** 已確認程式路徑不再等待 Signed URL 才顯示已快取照片；使用者於 2026-12-17 後續回報正式站實際載入效果／延遲改善、一般 USER／參與者封面權限 UI，以及 Android standalone 封面視覺與觸控操作均已通過。
 - **安全邊界：** 僅修改前端封面載入及其 regression、更新本文件；未讀寫旅程內容、Storage 物件、資料庫或 Secrets，未部署。
 
 ### 2026-12-17 使用者驗收狀態整理
@@ -291,7 +291,7 @@
 - **發布識別：** source commit `8500760f869b55f4ff48f6fc52019f7ed9a1cf39`；tag `v3.11.33`；GitHub Pages artifact commit `448c2e6602be9b018459a795ddaf7c0bb1b49c0d`。
 - **公開 Smoke：** 首頁、`app-version.json`、`sw.js`、manifest 均 HTTP 200；公開 metadata 確認 `3.11.33`／`2026-12-17`／`minimumSupportedVersion=3.9.27`／`forceUpdate=false`。
 - **資料庫範圍：** 本版無新增 Supabase migration／Edge Function source 變更，未執行資料庫或 Edge Function 部署。
-- **部署後待驗：** 封面快取實際載入效果；一般 USER／旅程參與者登入後封面與權限 UI；Android standalone／手機封面視覺及觸控操作。上述項目待使用者實際驗收，不預先標示 PASS。
+- **部署後待驗（截至 V3.11.33 部署完成當時）：** 封面快取實際載入效果；一般 USER／旅程參與者登入後封面與權限 UI；Android standalone／手機封面視覺及觸控操作。上述項目已由本節後續 2026-12-17 使用者驗收回報更新為 PASS，不再作為目前待驗。
 
 ### 2026-12-14 封面介紹頁未顯示已上傳照片：根因確認與修復
 

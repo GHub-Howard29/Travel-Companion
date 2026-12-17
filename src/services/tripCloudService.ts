@@ -561,6 +561,22 @@ export const updateCloudTripRecord = async (
       daysData: latest.detail.content.daysData,
     },
   };
+  const classifyMetadataCasError = (cause: unknown): string => {
+    const code = cause && typeof cause === "object" && "code" in cause
+      ? String((cause as { code?: unknown }).code ?? "")
+      : "";
+    if (/^08/.test(code)) return "db_08000";
+    if (code === "57014") return "timeout";
+    if (code === "42501") return "db_42501";
+    if (code === "23514") return "db_23514";
+    if (code === "23505") return "db_23505";
+    if (code === "23503") return "db_23503";
+    if (code === "23502") return "db_23502";
+    if (code === "22P02") return "db_22P02";
+    if (code === "40001") return "db_40001";
+    if (code === "40P01") return "db_40P01";
+    return code ? "db_other" : "unknown";
+  };
   const startedAt = Date.now();
   diagnostic?.record("trip_editor.metadata.cas_started", {
     stage: "metadata", attempt: 1,
@@ -582,14 +598,14 @@ export const updateCloudTripRecord = async (
     error = response.error;
   } catch (cause) {
     diagnostic?.record("trip_editor.metadata.cas_result", {
-      stage: "metadata", result: "db_error", affectedRows: 0, durationMs: Date.now() - startedAt, errorCode: "unknown",
+      stage: "metadata", result: "db_error", affectedRows: 0, durationMs: Date.now() - startedAt, errorCode: classifyMetadataCasError(cause),
     });
     throw cause;
   }
 
   if (error) {
     diagnostic?.record("trip_editor.metadata.cas_result", {
-      stage: "metadata", result: "db_error", affectedRows: 0, durationMs: Date.now() - startedAt, errorCode: "unknown",
+      stage: "metadata", result: "db_error", affectedRows: 0, durationMs: Date.now() - startedAt, errorCode: classifyMetadataCasError(error),
     });
     throw error;
   }

@@ -14,6 +14,16 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.34",
+    date: "2026-12-17",
+    isMandatoryRelease: false,
+    notes: [
+      "修正旅程刪除後瀏覽器仍顯示舊旅程的快取同步問題。",
+      "修正自行上傳的景點照片無法顯示，並將景點照片裁切與輸出獨立為 640×640。",
+      "調整旅程封面顯示構圖：左右填滿，垂直留白以模糊背景補足。",
+    ],
+  },
+  {
     version: "3.11.33",
     date: "2026-12-17",
     isMandatoryRelease: false,

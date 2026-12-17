@@ -21,9 +21,9 @@
   4. 清單刷新若改選其他 Trip，先失效舊的 workspace／detail 非同步回應並清空舊 currentTrip 與編輯權限狀態，避免畫面短暫沿用已刪除旅程內容。
 - 錯誤辨識：對不存在 Trip 查詢 edit lease 所得的 `ADR001_TRIP_NOT_FOUND` 表示 Trip row 不存在，不是使用者帳號真的失去 Super Admin 權限。零圖片數量不是刪除失敗原因；本次 DB tombstone 與 completed task 已證明刪除完成。
 - 回歸驗證：`npm run verify:trip-lifecycle` PASS（含 tombstone fallback 決策、local-only 保留及清單排除）；`npm run verify:v364-trip-data-revision` PASS（含 Realtime 訂閱後補同步）；`node scripts/verify-v3923-state-resilience.mjs` PASS；`npm run build` PASS（全套既有 regression、TypeScript、Vite production build、PWA 與 postbuild security checks）；`npx tsc -p tsconfig.app.json --noEmit` PASS；本次修改檔案 ESLint PASS。瀏覽器本機驗證：人工放入一筆指向既有永久 tombstone 的 stale localStorage fixture，切換旅程觸發一般清單刷新後，該 fixture 已從 localStorage 移除，其他本機旅程仍保留，畫面正常切換且顯示 Super Admin 可編輯。
-- 未完成驗證：`scripts/verify-v381-supabase-deletion.mjs` 需要獨立的 V3.8.1 Supabase service-role 測試憑證；本輪未取得可安全使用的隔離憑證，因此未執行該整合腳本。未連線正式 Supabase，正式瀏覽器快取亦未直接讀取。
+- 驗收補充（2026-12-17）：使用者已回報 BUG043 手機實機測試通過，並確認本次手機驗收涵蓋旅程封面預覽、景點卡片圖片預覽框尺寸及自行上傳照片顯示，三項均 **PASS**。本紀錄不補造未提供的裝置型號、OS 版本、測試步驟或截圖；未直接讀取正式瀏覽器 localStorage 作為內部診斷證據。`scripts/verify-v381-supabase-deletion.mjs` 仍因需要獨立 V3.8.1 Supabase service-role 測試憑證而未執行，這不推翻使用者已完成的手機功能驗收。
 - 範圍：未修改資料庫 schema／migration、未寫入正式資料、未操作正式 Supabase／Secrets、未部署 Edge Function。前端已隨 V3.11.34 正式發布；source commit `e8ffed1756c9e3258d7106d4a7341c34ab8f28dd`、annotated tag `v3.11.34`、GitHub Pages artifact commit `74096a787a63d416e93faf5d1f2125c7de8c31e3`。公開 metadata `3.11.34` 及首頁／Service Worker／manifest HTTP smoke 均通過。
-- 狀態：**本機程式修正與回歸驗證完成，已隨 V3.11.34 正式發布；正式瀏覽器中真實旅程刪除後的快取行為尚未直接驗收。**
+- 狀態：**程式修正與回歸驗證完成，已隨 V3.11.34 正式發布；使用者已確認本次手機實機驗收 PASS。未執行正式資料庫破壞性刪除操作，亦未以內部工具直接讀取正式瀏覽器 localStorage；兩者不作為否定已完成手機功能驗收的理由。**
 
 ### BUG040：手機版切換旅程時側邊欄延遲收合
 
@@ -62,15 +62,15 @@
 - 根因：景點卡片照片誤用旅程封面照片處理規格（9:19.5／540×1170）；後續景點照片 640px 驗證／清理流程無法保留該格式的圖片資料，造成照片無法顯示，並可能留下未被旅程 JSON 引用的 Storage 物件。
 - 修正方向：分離景點照片與旅程封面的圖片處理及資料驗證；景點照片依其既有 640×640 規格處理，不再套用封面 9:19.5 規格。
 - 使用者驗收回報（2026-12-17）：**PASS**，自行上傳的照片已可顯示於景點卡片。
-- Storage 殘留驗證（2026-12-17）：本輪 TEST 旅程的景點照片替換／移除清理 intent 均為 `completed`，對應 Storage object 已不存在；本輪 TEST trip scope 無未清理殘留。另有 2026-12-14 既有旅程「天氣」留下的兩個歷史 orphan objects，詳見 `docs/decisions/active/ADR-007-immediate-itinerary-image-cleanup.md` §11，未擅自刪除。
-- 狀態：**修正已隨 V3.11.34 正式發布；自行上傳照片顯示及本輪 TEST 圖片清理驗收 PASS。另有兩筆歷史 Storage 殘留待處理，與本版無關。**
+- Storage 殘留驗證（2026-12-17）：本輪本機 TEST 旅程的景點照片替換／移除清理 intent 均為 `completed`，對應 Storage object 已不存在；本輪 TEST trip scope 無未清理殘留。本機 2026-12-14 兩個歷史 orphan objects 已依 ADR-007 §11 清除並複核為 0；正式環境另有 10 筆未引用 objects，詳見 ADR-007 §12，未擅自刪除。
+- 狀態：**修正已隨 V3.11.34 正式發布；自行上傳照片顯示及本輪 TEST 圖片清理驗收 PASS。正式環境另盤點出 10 筆未被現行資料引用的 Storage objects（8 筆 itinerary-covers、2 筆 expense-attachments），尚未刪除，詳見 ADR-007 §12。**
 
 ### BUG042：景點照片裁切預覽誤用旅程封面比例
 
 - 發現日期：2026-12-17。
 - 問題：景點照片裁切預覽誤用旅程封面 9:19.5 比例，造成景點照片與旅程封面的裁切規格混用。
 - 修正：景點照片使用獨立的正方形 640×640 裁切流程，不再共用旅程封面 9:19.5 裁切編輯器。
-- 使用者驗收回報（2026-12-17）：**已確認修復**。
+- 使用者驗收回報（2026-12-17）：**PASS**，景點照片預覽框尺寸／裁切顯示已通過手機實機驗收。
 - 狀態：**修正已隨 V3.11.34 正式發布；使用者已確認景點照片裁切修復。**
 
 ## 已修正但尚未發布

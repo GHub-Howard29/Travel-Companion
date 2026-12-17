@@ -1,7 +1,7 @@
 # ADR-007：行程圖片更換、移除與旅程刪除後立即清理
 
 - **ID：** ADR-007
-- **狀態：** Accepted；2026-12-13 計劃審查通過並授權實作；2026-12-15 八筆 ADR-007 Migration 已正式部署，正式三個 system-developer wrapper 原有 `service_role EXECUTE` 權限依最終結論保留；SQL regression 18/18、旅程封面生命週期測試、lint/build 通過。一般 USER／參與者 UI 與 Android standalone 實機驗收仍待補
+- **狀態：** Accepted；2026-12-13 計劃審查通過並授權實作；2026-12-15 八筆 ADR-007 Migration 已正式部署，正式三個 system-developer wrapper 原有 `service_role EXECUTE` 權限依最終結論保留；SQL regression 18/18、旅程封面生命週期測試、lint/build 通過；2026-12-17 使用者回報三項手機實機功能驗收 PASS。不同真實登入角色的完整權限端到端驗收仍待補。
 - **核准日期：** 2026-12-11（原決策）；2026-12-12、2026-12-13（修訂）
 - **範圍：** Supabase Storage private bucket `itinerary-covers`，包含每日行程卡片景點照片（`daysData.*.coverPhoto`）及旅程封面（`tripCoverPhoto`）。
 - **排除：** `expense-attachments` 支出憑證、僅存在瀏覽器本機的附件、外部網站圖片 URL，以及其他非 `itinerary-covers` 物件。
@@ -162,11 +162,11 @@
 - **正式部署前備份：** 已建立 private schema data dump `tmp/release-backup/v3.11.32-private-data.sql`（3,785,627 bytes）及 private／public／storage schema dump `tmp/release-backup/v3.11.32-schema.sql`（292,380 bytes）。檔案保留於部署主機本機 `tmp/`，未納入 Git；本次未進行還原演練。
 - **Migration 部署：** 2026-12-15 依序成功套用八筆 migration：`20261213090000`、`20261213213000`、`20261214120000`、`20261214123000`、`20261214130000`、`20261214131500`、`20261215113000`、`20261215190000`。部署後 `supabase migration list --linked` 確認 local／remote 八筆版本全數一致。
 - **正式 ACL readback：** 唯讀 SQL 再次確認三個 wrapper 的 `service_role EXECUTE=true`、`authenticated EXECUTE=true`，與最終決策一致。
-- **驗證界線：** 本機 SQL regression 18/18 PASS、旅程封面生命週期 regression、全專案 lint 與 production build PASS。一般 USER／參與者登入 UI 與 Android standalone 實機驗收仍待補；本節不將未完成項目標示為 PASS。
+- **驗證界線：** 本機 SQL regression 18/18 PASS、旅程封面生命週期 regression、全專案 lint 與 production build PASS。2026-12-17 使用者回報旅程封面預覽、景點卡片圖片預覽框尺寸、自行上傳照片顯示三項手機實機驗收 PASS；不同真實登入角色的上傳／更換／移除權限端到端仍待補。
 
-## 11. 2026-12-17 BUG041／BUG042 與 TEST 圖片生命週期驗收
+## 11. 2026-12-17 BUG041／BUG042／BUG043 手機實機驗收與 TEST 圖片生命週期
 
-- **BUG041 使用者回報：PASS。** 自行上傳的照片已可顯示於景點卡片；BUG042 景點照片裁切預覽誤用封面 9:19.5 比例，使用者確認已修復。Bug 編號與修正摘要另記於 `docs/03_Bug修正紀錄.md`。
+- **BUG041／BUG042／BUG043 手機實機驗收（2026-12-17）：PASS。** 使用者回報旅程封面預覽、景點卡片圖片預覽框尺寸及自行上傳照片顯示均已通過實際手機驗證。此為使用者回報的功能驗收事實；不補造裝置型號、OS 版本、步驟或截圖。BUG 編號與個別修正摘要另記於 `docs/03_Bug修正紀錄.md`。
 - **本輪環境：** 僅使用本機 loopback Supabase（`127.0.0.1:54321`／PostgreSQL `127.0.0.1:54322`）；Docker DB、Storage、REST、Auth 均為 running／healthy。未連線或寫入正式 Supabase。
 - **測試旅程：** `TEST`，Trip ID `trip-171d45d1-5a41-4144-8272-ce4852f44756`，建立時間 `2026-12-17 08:58:39 UTC`。旅程及景點卡片仍存在；景點卡片 ID `e3445998-e82c-44b1-b152-f8f7986278b7`，地點 `台北市`，Place ID 已保存。執行照片刪除後，卡片 JSON 不含 `coverPhoto`／Storage path。
 - **步驟 1–3：** TEST 旅程建立、封面新增、景點卡片建立及 Commons 照片選取依使用者回報完成。依 `ItineraryItem.coverPhoto` 型別契約，Commons 選圖與自行上傳照片均保存至專案 Storage，兩者都應納入 `itinerary-covers` 路徑追蹤。
@@ -180,3 +180,36 @@
   - `s_747269702d32663036303363302d636639382d346661352d623231612d663430353436373430306432/s_35613134363637392d646264632d343262622d383465372d626537393066393166323264/a6570a3f-0935-4bad-81b4-dcc4bf6e94f2.webp`（object id `f488d7a1-99f6-4a06-85b3-9a6720b4149e`，99,736 bytes）。
 - **處置（2026-12-17）：** 使用本機 Supabase Storage 官方 REST remove endpoint，針對上述兩個完整 object path 一次性刪除；Storage API 回傳兩筆被刪除物件及對應 object ID。隨後對兩個 prefix 分別重新呼叫 Storage API list，均回傳 `remaining=0`；另以本機 PostgreSQL 唯讀查詢 `storage.objects`，兩個指定 object ID 均為 0 rows、指定路徑總數為 0。**兩張歷史孤兒照片已確認清除。** 未刪除其他 Storage 物件。
 - **安全界線：** 僅刪除上述兩個本機 Storage objects；未刪除旅程、未改寫旅程 JSON／cleanup intent、未操作正式 Supabase、未執行 migration、未部署、未 commit／push。此盤點依 Storage metadata／API list；無 metadata 的歷史 orphaned binary 不在本次可見清單內。
+
+## 12. 2026-12-17 正式 Supabase DB／Storage 唯讀盤點
+
+- **環境識別：** 正式 Supabase project ref `omnnmpcbcicpltkkobae`，Project `Travel-Companion`，region `ap-northeast-1`，狀態 `ACTIVE_HEALTHY`。盤點時間：2026-12-17 22:35–22:42（台灣時間）。Home 主機 Supabase CLI `2.117.0`；以 `supabase db query --linked` 執行 SELECT，並以 `supabase storage ls --experimental --linked --recursive` 核對 Storage API 清單。
+- **查核來源與範圍：** `public.trips.content.tripCoverPhoto.storagePath`、`public.trips.content.daysData.*.coverPhoto.storagePath`、`public.expenses.attachment_bucket／attachment_path`，以及 `storage.buckets`／`storage.objects`、private cleanup intent／deletion task／legacy deletion request。Storage API list 與 DB metadata object 數量一致。僅讀取 metadata／path／size／時間戳，未下載或改寫圖片 binary。
+- **正式資料概況：** `public.trips` 4 rows；`public.expenses` 48 rows。現行旅程圖片路徑共 31 個唯一路徑，全部找到對應 Storage object；現行支出附件路徑 7 個，全部找到對應 Storage object。現行旅程資料的 `tripCoverPhoto.storagePath` 均為 NULL；目前 `itinerary-covers` 的有效引用均來自行程卡片 `daysData.*.coverPhoto.storagePath`。
+- **Bucket 對帳：**
+
+| Bucket | Storage API／DB 有效物件 | 有效 DB 引用物件 | 未被現行資料引用 | DB 有引用但物件不存在 |
+|---|---:|---:|---:|---:|
+| `itinerary-covers` | 39 | 31 | **8** | 0 |
+| `expense-attachments` | 9 | 7 | **2** | 0 |
+| **合計** | **48** | **38** | **10** | **0** |
+
+- **未引用的正式 Storage objects（均仍存在；未刪除）：**
+
+| Bucket | Trip ID | Object path | Object ID | Bytes |
+|---|---|---|---|---:|
+| `itinerary-covers` | `group-tour-2026-10` | `s_67726f75702d746f75722d323032362d3130/s_37663138346434652d363863342d346162392d623539342d396663656362373265333561/a1872352-5b0d-4433-9479-3f0a96d0b4b9.webp` | `2b5d832f-7f4f-4352-8f6c-56a1679ee6a8` | 42,790 |
+| `itinerary-covers` | `group-tour-2026-10` | `s_67726f75702d746f75722d323032362d3130/s_33363332633733612d633265612d343363312d613436382d613961623138643062653266/9dab4c6a-56d6-42d0-9c1f-96f5f854528d.webp` | `bdce421d-2884-4e61-9300-7c7bc5773971` | 77,200 |
+| `itinerary-covers` | `group-tour-2026-10` | `s_67726f75702d746f75722d323032362d3130/s_64613534303336362d393664392d343962642d396237612d386236326362366235316663/fd788063-d8fb-49e0-891f-874f620d6313.webp` | `2b03e313-6315-4af1-9a71-075d6b1c50c0` | 51,658 |
+| `itinerary-covers` | `group-tour-2026-10` | `s_67726f75702d746f75722d323032362d3130/s_37666266636434622d626635342d343133622d623431372d306665353633623439353537/bb4dc6a6-e3a0-473d-aa5f-ab5be2203203.webp` | `e38d9e6f-9441-488d-8023-239689ee050e` | 69,000 |
+| `itinerary-covers` | `group-tour-2026-10` | `s_67726f75702d746f75722d323032362d3130/s_63643933366230662d393331392d346264652d383132662d306566386435366138623838/257aae28-539a-47c9-a47a-05312fc22eaa.webp` | `2be72a5e-1cc3-4ae2-a078-54a0c5ba81e3` | 69,000 |
+| `itinerary-covers` | `trip-67436126-dcd3-40c5-b8db-29dbbf4ee9e9` | `s_747269702d36373433363132362d646364332d343063352d623864622d323964626266346565396539/s_63616631636164612d326266612d346536622d393163382d323036353234616262356264/e88e7fce-816e-4a6f-b116-1f9c23011760.webp` | `772c46b7-3065-4c26-97bd-dd6b03ad6d8b` | 70,576 |
+| `itinerary-covers` | `trip-67436126-dcd3-40c5-b8db-29dbbf4ee9e9` | `s_747269702d36373433363132362d646364332d343063352d623864622d323964626266346565396539/s_33653333333264632d393265642d343537662d383733372d623663363033326434626266/2d764c20-d47c-4a16-b16a-2a2d572ddab5.webp` | `2d2a9e0d-96a3-4ac5-8cc5-f345ea827016` | 25,078 |
+| `itinerary-covers` | `trip-67436126-dcd3-40c5-b8db-29dbbf4ee9e9` | `s_747269702d36373433363132362d646364332d343063352d623864622d323964626266346565396539/s_62303361336338332d306462642d343761352d386366372d306462636261333635313532/4b07f93f-0163-4b7f-954e-25db7e78e330.webp` | `79c54740-d209-4ff3-9ea9-a1e736287802` | 34,856 |
+| `expense-attachments` | `group-tour-2026-10` | `s_67726f75702d746f75722d323032362d3130/s_333133/2026-10-06T01-31-06-982Z-image.jpg` | `9ce67a4e-73b0-45ac-9047-5452673b34de` | 599,243 |
+| `expense-attachments` | `group-tour-2026-10` | `s_67726f75702d746f75722d323032362d3130/s_333332/2026-10-07T15-46-10-728Z-LiveDoc.jpg` | `d97ff3ad-733d-44e8-9c36-e46c3769f517` | 448,966 |
+
+- **殘留分類：** 8 筆 `itinerary-covers`（合計 440,158 bytes）中，5 筆位於仍存在的 `group-tour-2026-10`，3 筆位於仍存在的四國旅程 `trip-67436126-dcd3-40c5-b8db-29dbbf4ee9e9`；這些 path 均不在目前資料庫旅程 JSON 引用中，且未出現在 `public/trips` 靜態 JSON 的對應 UUID 引用。另 2 筆 `expense-attachments`（合計 1,048,209 bytes）位於仍存在的 `group-tour-2026-10`，目前沒有任何 `public.expenses` row 引用。10 筆總計 1,488,367 bytes。
+- **清理追蹤狀態：** 6 筆 `itinerary_image_cleanup_intents` 均為 `completed`；4 筆 `trip_itinerary_image_deletion_tasks` 均為 `completed`，5 筆 deletion items 均為 `succeeded`；`storage_deletion_requests` 為 0 rows，legacy queue history 為 0 rows。上述 10 筆未引用 objects 均沒有對應 cleanup intent／deletion item／storage deletion request。
+- **已刪除旅程交叉核對：** 4 個已完成刪除任務對應的 trip IDs 均已不存在於 `public.trips`；其 `itinerary-covers` 與 `expense-attachments` prefix 下有效 Storage objects 均為 0。即本次未發現已刪除旅程仍殘留的 Storage objects；目前 10 筆未引用物件均屬於仍存在的旅程 ID。
+- **處置：** 本次只讀盤點，未刪除任何 DB row 或 Storage object、未修改旅程 JSON／cleanup intent、未執行 migration、未部署、未 commit／push。10 筆物件列為待處置，須另取得明確刪除授權後才能清理。
