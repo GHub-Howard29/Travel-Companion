@@ -30,12 +30,17 @@ import {
 import { isProtectedSeedTripId } from "../constants/appConstants";
 import { CoverPhotoCropEditor, type CoverPhotoCropSource } from "./CoverPhotoCropEditor";
 import { DEFAULT_TRIP_COVER_CROP, type TripCoverCropTransform } from "../utils/tripCoverCrop";
-import { retryPendingItineraryCoverDeletion, uploadUserItineraryCoverPhoto } from "../services/itineraryCoverPhotoService";
+import {
+  retryPendingItineraryCoverDeletion,
+  scheduleItineraryCoverDeletion,
+  uploadUserItineraryCoverPhoto,
+} from "../services/itineraryCoverPhotoService";
 import { getTripDeletionTaskWithCloudSync, prepareTripDeletionWithCloudSync } from "../services/tripRepository";
 import {
   cancelPreparedTripItineraryImageDeletion,
   confirmTripItineraryImageDeletion,
   executeTripItineraryImageDeletion,
+  getCloudTripRecord,
   getTripItineraryImageDeletion,
   type TripItineraryImageDeletionTask,
 } from "../services/tripCloudService";
@@ -692,18 +697,21 @@ export const TripEditorModal = ({
 
   const saveTripInput = async (input: TripEditorInput) => {
     setIsSaving(true);
+    let uploadedCoverPath: string | null = null;
     try {
       const nextInput: TripEditorInput = { ...input };
       if (removeTripCoverPhoto) {
         nextInput.tripCoverPhoto = null;
       } else if (tripCoverFile && mode === "edit" && trip) {
-        nextInput.tripCoverPhoto = await uploadUserItineraryCoverPhoto(
+        const uploadedCover = await uploadUserItineraryCoverPhoto(
           supabase,
           trip.id,
           "trip-cover",
           tripCoverFile,
           tripCoverCrop,
         );
+        uploadedCoverPath = uploadedCover.storagePath;
+        nextInput.tripCoverPhoto = uploadedCover;
       }
       await onSubmit(
         nextInput,
@@ -715,7 +723,25 @@ export const TripEditorModal = ({
       setTripCoverSource(null);
       setRemoveTripCoverPhoto(false);
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : "旅程封面儲存失敗，請稍後再試。");
+      let cleanupWarning = "";
+      if (uploadedCoverPath && mode === "edit" && trip) {
+        try {
+          // A rejected save may still have committed before its response was lost.
+          // Read back the Trip first; only queue cleanup when it does not reference
+          // this new path. ADR-007 then rechecks references before Storage removal.
+          const cloudRecord = await getCloudTripRecord(supabase, trip.id);
+          if (!cloudRecord) {
+            cleanupWarning = "；無法回讀雲端旅程，未清理新封面以避免誤刪，請稍後重試。";
+          } else if (cloudRecord.detail.content.tripCoverPhoto?.storagePath !== uploadedCoverPath) {
+            await scheduleItineraryCoverDeletion(supabase, trip.id, [uploadedCoverPath]);
+          }
+        } catch (cleanupError) {
+          console.warn("Failed to compensate an uncommitted Trip cover upload", cleanupError);
+          cleanupWarning = "；新封面照片清理狀態尚未確認，請保留紀錄並稍後重試清理。";
+        }
+      }
+      const saveError = error instanceof Error ? error.message : "旅程封面儲存失敗，請稍後再試。";
+      setFormError(saveError + cleanupWarning);
     } finally {
       setIsSaving(false);
       endDiagnosticSubmit();

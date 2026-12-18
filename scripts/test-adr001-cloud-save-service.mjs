@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createServer } from "vite";
 import { saveItineraryDaysToCloud, ItineraryCloudVersionConflictError } from "../src/services/itineraryCloudSaveService.ts";
 import { createNonItineraryTripCloudRecord, saveNonItineraryTripCloudFields } from "../src/services/nonItineraryTripCloudSave.ts";
 
@@ -148,6 +149,164 @@ const cloudService = readFileSync(new URL("../src/services/tripCloudService.ts",
 assert.match(cloudService, /updateCloudTripNonItineraryFields/);
 assert.match(cloudService, /readLatest:.*getCloudTripRecord/s);
 assert.match(cloudService, /compareAndSwap:.*updateCloudTripRecord/s);
+assert.match(cloudService, /const rawLatest = response\.data as RawCloudTripRow \| null/);
+assert.match(cloudService, /daysData: rawLatestContent\.daysData/,
+  "Metadata CAS must use the unmodified DB daysData snapshot, not a sanitized domain record");
+assert.doesNotMatch(cloudService, /daysData: latest\.detail\.content\.daysData/);
+
+const rawDaysDataSnapshot = {
+  "1": [{
+    id: "expired-travel-card",
+    travelToNext: {
+      mode: "drive",
+      durationSeconds: 1800,
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    },
+    travelModeToNext: "transit",
+  }],
+};
+const storedMetadataRecord = {
+  meta: {
+    id: "trip-test",
+    title: "Updated title",
+    departureDate: "2027-02-09",
+    isPublic: true,
+    participants: ["A"],
+    currencyConfig: { code: "TWD", symbol: "NT$" },
+    mode: "guided",
+  },
+  detail: {
+    id: "trip-test",
+    title: "Updated title",
+    departureDate: "2027-02-09",
+    isPublic: true,
+    sidebarConfig: [],
+    content: {
+      days: [1],
+      daysData: rawDaysDataSnapshot,
+      mode: "guided",
+      tripCoverPhoto: {
+        source: "user-upload",
+        storagePath: "s_74726970/s_74726970/700e8018-4ff8-43bb-9332-6701f7ac4b1a.webp",
+        selectedAt: "2026-12-18T00:00:00.000Z",
+        modified: true,
+        width: 540,
+        height: 1170,
+        mime: "image/webp",
+        size: 1000,
+        transformation: "blurred-background-resized-and-webp-transcoded",
+      },
+    },
+  },
+  updatedAt: "2026-12-18T00:00:00.000Z",
+  cloudUpdatedAt: "2026-12-17T00:00:00.000Z",
+  editorEmails: [],
+};
+
+const rawSnapshotRow = {
+  id: "trip-test",
+  title: "Existing title",
+  departure_date: "2027-02-09",
+  is_public: true,
+  participants: ["A"],
+  currency_config: { code: "TWD", symbol: "NT$" },
+  sidebar_config: [],
+  content: {
+    days: [1],
+    daysData: rawDaysDataSnapshot,
+    mode: "guided",
+  },
+  updated_at: "2026-12-17T00:00:00.000Z",
+};
+let selectedTripId;
+let casPayload;
+let casFilters = [];
+const cloudSaveClient = {
+  from: (table) => {
+    assert.equal(table, "trips");
+    return {
+      select: (columns) => {
+        assert.match(columns, /content/);
+        return {
+          eq: (_column, value) => {
+            selectedTripId = value;
+            return {
+              maybeSingle: async () => ({ data: rawSnapshotRow, error: null }),
+            };
+          },
+        };
+      },
+      update: (payload) => {
+        casPayload = payload;
+        return {
+          eq: (column, value) => {
+            casFilters.push([column, value]);
+            return {
+              eq: (versionColumn, versionValue) => {
+                casFilters.push([versionColumn, versionValue]);
+                return {
+                  select: () => ({
+                    maybeSingle: async () => ({
+                      data: { ...rawSnapshotRow, ...payload, updated_at: "2026-12-18T00:00:01.000Z" },
+                      error: null,
+                    }),
+                  }),
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+  },
+  auth: {
+    getSession: async () => ({ data: { session: null }, error: null }),
+  },
+  rpc: async () => ({ data: null, error: null }),
+};
+
+const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: { onLine: true },
+});
+const vite = await createServer({
+  configFile: false,
+  optimizeDeps: { noDiscovery: true, include: [] },
+  server: { middlewareMode: true },
+  appType: "custom",
+});
+try {
+  const { updateCloudTripRecord } = await vite.ssrLoadModule("/src/services/tripCloudService.ts");
+  const updatedMetadataRecord = await updateCloudTripRecord(
+    cloudSaveClient,
+    storedMetadataRecord,
+    rawSnapshotRow.updated_at,
+  );
+  assert.equal(selectedTripId, storedMetadataRecord.meta.id);
+  assert.deepEqual(
+    casPayload.content.daysData,
+    rawDaysDataSnapshot,
+    "metadata-only CAS must keep the exact raw DB daysData despite expired travel estimates",
+  );
+  assert.equal(casPayload.content.daysData["1"][0].travelToNext.expiresAt, "2020-01-01T00:00:00.000Z");
+  assert.equal(casPayload.content.daysData["1"][0].travelModeToNext, "transit");
+  assert.deepEqual(
+    casPayload.content.tripCoverPhoto,
+    storedMetadataRecord.detail.content.tripCoverPhoto,
+  );
+  assert.deepEqual(casFilters, [
+    ["id", "trip-test"],
+    ["updated_at", rawSnapshotRow.updated_at],
+  ]);
+  assert.equal(updatedMetadataRecord.detail.content.daysData["1"][0].travelToNext, undefined,
+    "The returned application view may continue sanitizing expired estimates after the raw DB value is preserved");
+} finally {
+  await vite.close();
+  if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+  else delete globalThis.navigator;
+}
+
 
 const repository = readFileSync(new URL("../src/services/tripRepository.ts", import.meta.url), "utf8");
 assert.match(repository, /既有 Trip 不可透過非版本 upsert 保存/);

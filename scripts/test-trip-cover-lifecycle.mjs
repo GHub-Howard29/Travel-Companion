@@ -142,6 +142,15 @@ assert.match(modalSource, /mode === "create" \|\| \(mode === "edit" && trip\)/,
   "Trip cover entry must render for both create and edit modes.");
 assert.match(modalSource, /mode === "create" && tripCoverFile\s*\?\s*\{ file: tripCoverFile, crop: tripCoverCrop \}/,
   "New-trip cover selection must be passed to the create callback.");
+assert.match(modalSource, /const uploadedCover = await uploadUserItineraryCoverPhoto/);
+assert.match(modalSource, /const cloudRecord = await getCloudTripRecord\(supabase, trip\.id\)/,
+  "After an edit save fails, read the cloud record before compensating the uploaded object");
+assert.match(modalSource, /cloudRecord\.detail\.content\.tripCoverPhoto\?\.storagePath !== uploadedCoverPath/);
+assert.match(modalSource, /scheduleItineraryCoverDeletion\(supabase, trip\.id, \[uploadedCoverPath\]\)/,
+  "Only an uploaded cover that is not referenced after readback may enter ADR-007 cleanup");
+assert.match(modalSource, /無法回讀雲端旅程，未清理新封面以避免誤刪/);
+assert.match(coverServiceSource, /tc_create_itinerary_image_cleanup_intent/);
+assert.match(coverServiceSource, /if \(intent\.status === "blocked"\)/);
 const createCoverFlow = workspaceSource.indexOf("let coverUploadError: string | null = null;");
 const uploadAfterCreate = workspaceSource.indexOf("uploadUserItineraryCoverPhoto(", createCoverFlow);
 const persistCoverMetadata = workspaceSource.indexOf("saveTripRecordWithCloudSync(", uploadAfterCreate);

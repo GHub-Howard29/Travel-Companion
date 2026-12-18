@@ -21,6 +21,13 @@ interface CloudTripRow {
   updated_at: string;
 }
 
+interface RawCloudTripRow extends CloudTripRow {
+  content: {
+    daysData?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+}
+
 interface TripDeletionTombstoneRow {
   trip_id: string;
   deleted_at: string;
@@ -551,14 +558,60 @@ export const updateCloudTripRecord = async (
   // Generic Trip metadata updates must never change daysData. Preserve the latest
   // Cloud snapshot explicitly; itinerary changes are saved only by the RPC.
   const preflightDiagnostic = diagnostic ? { ...diagnostic, stage: "metadata_cas_preflight_snapshot" } : undefined;
-  const latest = await getCloudTripRecord(supabase, record.meta.id, preflightDiagnostic);
-  if (!latest) throw new Error("無法取得最新雲端旅程資料，非行程更新已停止。");
+  const snapshotStartedAt = Date.now();
+  let latest: StoredTripRecord | null;
+  let rawLatestContent: RawCloudTripRow["content"];
+  let latestUpdatedAt: string | undefined;
+  try {
+    const response = await supabase
+      .from("trips")
+      .select("id, title, departure_date, is_public, participants, currency_config, sidebar_config, content, updated_at")
+      .eq("id", record.meta.id)
+      .maybeSingle();
+    if (response.error) throw response.error;
+    const rawLatest = response.data as RawCloudTripRow | null;
+    if (!rawLatest) {
+      latest = null;
+      rawLatestContent = {};
+    } else {
+      latest = await hydratePrivateParticipantEmails(supabase, toTripRecord(rawLatest), preflightDiagnostic);
+      rawLatestContent = rawLatest.content;
+      latestUpdatedAt = rawLatest.updated_at;
+    }
+  } catch (error) {
+    diagnostic?.record("trip_editor.metadata.snapshot", {
+      stage: preflightDiagnostic?.stage ?? "metadata_cas_preflight_snapshot",
+      found: false,
+      hydrationStatus: "unknown",
+      durationMs: Date.now() - snapshotStartedAt,
+      errorCode: "unknown",
+    });
+    throw error;
+  }
+  if (!latest) {
+    diagnostic?.record("trip_editor.metadata.snapshot", {
+      stage: preflightDiagnostic?.stage ?? "metadata_cas_preflight_snapshot",
+      found: false,
+      hydrationStatus: "skipped",
+      durationMs: Date.now() - snapshotStartedAt,
+    });
+    throw new Error("無法取得最新雲端旅程資料，非行程更新已停止。");
+  }
+  diagnostic?.record("trip_editor.metadata.snapshot", {
+    stage: preflightDiagnostic?.stage ?? "metadata_cas_preflight_snapshot",
+    found: true,
+    hydrationStatus: "raw_snapshot",
+    durationMs: Date.now() - snapshotStartedAt,
+  });
   const payload = toCloudTripInsert(record);
   const safePayload = {
     ...payload,
     content: {
       ...payload.content,
-      daysData: latest.detail.content.daysData,
+      // Metadata-only CAS must copy the unmodified DB JSON. The domain-model
+      // parser sanitizes expired travel estimates for rendering, which is not
+      // permission to persist those transformations outside the itinerary RPC.
+      daysData: rawLatestContent.daysData,
     },
   };
   const classifyMetadataCasError = (cause: unknown): string => {
@@ -580,7 +633,7 @@ export const updateCloudTripRecord = async (
   const startedAt = Date.now();
   diagnostic?.record("trip_editor.metadata.cas_started", {
     stage: "metadata", attempt: 1,
-    expectedUpdatedAtPresent: Boolean(expectedUpdatedAt), snapshotUpdatedAtPresent: Boolean(latest.updatedAt),
+    expectedUpdatedAtPresent: Boolean(expectedUpdatedAt), snapshotUpdatedAtPresent: Boolean(latestUpdatedAt),
   });
   let data: unknown;
   let error: unknown;

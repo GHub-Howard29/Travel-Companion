@@ -1,11 +1,11 @@
 {
-  "version": "3.11.35",
+  "version": "3.11.36",
   "minimumSupportedVersion": "3.9.27",
   "releaseDate": "2026-12-18",
   "releaseNotes": [
     "DEBUG 診斷版本，不強制更新。",
-    "改善旅程封面照片壓縮：依序降低輸出尺寸，維持原始比例並以 120 KiB 為目標上限。",
-    "補強 Metadata CAS 資料庫錯誤的 SQLSTATE 分類，供既有旅程封面保存失敗診斷；四國旅程個案根因仍待實際錯誤碼確認。"
+    "修正既有旅程封面 metadata-only CAS 將 sanitizer 修改後的 daysData 寫回資料庫，改為保留原始 DB daysData snapshot，維持 ADR-001 Save RPC 保護。",
+    "既有旅程封面上傳後若 metadata 保存失敗，先回讀雲端引用，再透過 ADR-007 cleanup intent 安全清理未引用的新圖片；無法確認時保留圖片並提示，不冒險刪除。"
   ],
   "forceUpdate": false
 }

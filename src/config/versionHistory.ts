@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.35",
+    date: "2026-12-18",
+    isMandatoryRelease: false,
+    notes: [
+      "改善旅程封面照片壓縮，依序降低輸出尺寸並維持原始比例，以 120 KiB 為目標上限。",
+      "補強 Metadata CAS 資料庫錯誤 SQLSTATE 分類，供既有旅程封面保存失敗診斷。",
+    ],
+  },
+  {
     version: "3.11.34",
     date: "2026-12-17",
     isMandatoryRelease: false,

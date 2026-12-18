@@ -48,7 +48,10 @@ assert.match(lease, /tc_claim_itinerary_trip_edit_lease/);
 assert.match(lease, /tc_renew_itinerary_trip_edit_lease/);
 assert.match(lease, /tc_release_itinerary_trip_edit_lease/);
 assert.match(lease, /tc_list_itinerary_trip_edit_leases/);
-assert.match(cloudTrip, /daysData: latest\.detail\.content\.daysData/);
+assert.match(cloudTrip, /const rawLatest = response\.data as RawCloudTripRow \| null/);
+assert.match(cloudTrip, /daysData: rawLatestContent\.daysData/,
+  "Existing Trip metadata CAS must preserve the unmodified DB daysData snapshot");
+assert.doesNotMatch(cloudTrip, /daysData: latest\.detail\.content\.daysData/);
 assert.doesNotMatch(cloudTrip, /\.update\(toCloudTripInsert\(record\)\)/);
 
 // The regression must cover the real React App caller, not only Hook/service contracts.

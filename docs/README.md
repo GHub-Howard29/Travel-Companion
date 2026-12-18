@@ -31,6 +31,7 @@ Travel Companion 是以 Trip 為核心的 Offline First 旅行管理 PWA，使�
 
 - [決策總索引](decisions/README.md)：目前有效決策、進度及權威文件入口。
 - [ADR-002 四條調查主線](decisions/active/ADR-002-2026-11-30-route-flicker-diagnostics.md)：W／M／S／T 問題定義、跨線依賴與證據分工；各線現況以決策總索引為準。
+- [BUG044 四國既有旅程封面保存失敗調查](118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄.md)：metadata-only CAS 意外回寫 sanitizer 修改的 daysData，違反 ADR-001 Save RPC enforcement；本文件為唯一進度主檔。
 - [BUG039 Weather fresh-cache remount 調查](117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)：獨立問題紀錄，不與 W Weather 新卡片顯示／持久化主線合併。
 - [V3.11.2 RC 驗證與發布準備紀錄](113_V3.11.2_RC驗證與發布準備紀錄.md)：保留 RC 決策及候選範圍沿革，依文件標示狀態追溯，不作為目前發布流程依據。
 - [V3.11.1 RC 驗證與發布收尾紀錄](111_V3.11.1_RC驗證與發布收尾紀錄.md)：保留發布證據及 Android 真機跨版本待驗項。

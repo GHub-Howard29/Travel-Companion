@@ -8,6 +8,16 @@
 
 ## 尚未結案／待正式驗證
 
+### BUG044：四國既有旅程封面照片無法保存
+
+- 發現日期：2026-12-17。
+- 問題：既有旅程「四國沿海秘境滑雪初體驗」選取新封面後，Storage 上傳成功但旅程資料保存失敗；資料庫封面欄位仍為 null。
+- 已確認根因：metadata-only CAS 讀取／序列化 Cloud Trip snapshot 時，`removeExpiredTravelEstimates()` 會清理已過期交通估算或正規化每日卡片資料，間接改寫 `daysData`。前端正確判斷 `daysDataChanged=false` 並走 metadata-only，但 CAS payload 最終仍帶入被 sanitizer 改動的 daysData；正式 DB Trigger `private.tc_guard_itinerary_days_write()` 因非 Save RPC 寫入 daysData，回報 SQLSTATE `42501`／`ADR001_DAYS_DATA_SAVE_RPC_REQUIRED`，導致 HTTP 403。
+- 直接證據：2026-12-17 17:23 UTC 診斷 JSON 記錄 `path=metadata_only`、`daysDataChanged=false`、metadata CAS `db_42501`；同一時間正式 Gateway Logs 記錄 PATCH `/rest/v1/trips` HTTP 403；PostgreSQL Logs 指向 `private.tc_guard_itinerary_days_write()` 並回報 `ADR001_DAYS_DATA_SAVE_RPC_REQUIRED`。正式 Storage 已有新上傳 WebP，但正式 `content.tripCoverPhoto` 仍為 null。
+- 已完成修正：metadata-only CAS 直接讀取並保留未經 sanitizer 處理的最新 DB 原始 `content.daysData`；保留原有 updated_at CAS 與 ADR-001 Trigger。封面保存失敗補償先回讀雲端 Trip，只有新 path 未被引用時才呼叫既有 ADR-007 cleanup intent／Storage API。
+- 本機驗證：metadata raw snapshot regression 已先 RED 重現舊錯誤，再 GREEN 通過；Trip cover lifecycle regression、ADR-001 S3 app integration、V3.9.8 version recovery、ESLint 及完整 production build 均 PASS。
+- 狀態：**本機程式修正與驗證完成；正式環境尚未部署，四國旅程的正式端到端保存／重新載入驗收仍待發布後執行，因此 BUG044 尚未結案。** 本次未修改正式 DB／Storage、未清理原本孤兒 WebP、未 commit／push／部署。詳細證據、修改及唯一進度見《[118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄](118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄.md)》。
+
 ### BUG043：資料庫已刪除的旅程仍由瀏覽器本機快取顯示
 
 - 發現日期：2026-12-17。
