@@ -213,3 +213,11 @@
 - **清理追蹤狀態：** 6 筆 `itinerary_image_cleanup_intents` 均為 `completed`；4 筆 `trip_itinerary_image_deletion_tasks` 均為 `completed`，5 筆 deletion items 均為 `succeeded`；`storage_deletion_requests` 為 0 rows，legacy queue history 為 0 rows。上述 10 筆未引用 objects 均沒有對應 cleanup intent／deletion item／storage deletion request。
 - **已刪除旅程交叉核對：** 4 個已完成刪除任務對應的 trip IDs 均已不存在於 `public.trips`；其 `itinerary-covers` 與 `expense-attachments` prefix 下有效 Storage objects 均為 0。即本次未發現已刪除旅程仍殘留的 Storage objects；目前 10 筆未引用物件均屬於仍存在的旅程 ID。
 - **處置：** 本次只讀盤點，未刪除任何 DB row 或 Storage object、未修改旅程 JSON／cleanup intent、未執行 migration、未部署、未 commit／push。10 筆物件列為待處置，須另取得明確刪除授權後才能清理。
+
+### 12.1 2026-12-18 發布後 Storage API 複查
+
+- **觸發與授權：** V3.11.36 DEBUG 發布後，依使用者先前明確授權，重新確認 §12 原列 10 個待處置目標是否仍存在。
+- **查核方式：** Home PC 連結正式 project `omnnmpcbcicpltkkobae`，執行 `npx supabase storage ls --experimental --linked --recursive`，取得目前 Storage API 全 bucket 路徑清單，再以 §12 原列 10 個 object filename 逐一比對。
+- **結果：** 8 個 `itinerary-covers` 及 2 個 `expense-attachments` 目標路徑全部未出現在目前 Storage API 清單；10／10 均判定為目前不存在。
+- **處置：** 未執行 `supabase storage rm`，未刪除任何 Storage object（0 objects deleted），也未操作其他路徑。原 §12 清單保留為 2026-12-17 歷史盤點證據，不再代表目前仍存在的物件。
+- **結論：** 使用者已授權的 10 個特定目標目前無可刪除物件；本次清理範圍完成複查，不擴張至其他新路徑或其他物件。

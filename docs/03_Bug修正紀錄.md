@@ -4,7 +4,7 @@
 >
 > 重整前的完整 BUG001～BUG031 內容原檔保留於《[archive/bug-history/03_Bug修正紀錄_完整歷史](archive/bug-history/03_Bug修正紀錄_完整歷史.md)》，沒有刪除。
 >
-> 最後整理：2026-12-17
+> 最後整理：2026-12-18
 
 ## 尚未結案／待正式驗證
 
@@ -16,7 +16,7 @@
 - 直接證據：2026-12-17 17:23 UTC 診斷 JSON 記錄 `path=metadata_only`、`daysDataChanged=false`、metadata CAS `db_42501`；同一時間正式 Gateway Logs 記錄 PATCH `/rest/v1/trips` HTTP 403；PostgreSQL Logs 指向 `private.tc_guard_itinerary_days_write()` 並回報 `ADR001_DAYS_DATA_SAVE_RPC_REQUIRED`。正式 Storage 已有新上傳 WebP，但正式 `content.tripCoverPhoto` 仍為 null。
 - 已完成修正：metadata-only CAS 直接讀取並保留未經 sanitizer 處理的最新 DB 原始 `content.daysData`；保留原有 updated_at CAS 與 ADR-001 Trigger。封面保存失敗補償先回讀雲端 Trip，只有新 path 未被引用時才呼叫既有 ADR-007 cleanup intent／Storage API。
 - 本機驗證：metadata raw snapshot regression 已先 RED 重現舊錯誤，再 GREEN 通過；Trip cover lifecycle regression、ADR-001 S3 app integration、V3.9.8 version recovery、ESLint 及完整 production build 均 PASS。
-- 狀態：**本機程式修正與驗證完成；正式環境尚未部署，四國旅程的正式端到端保存／重新載入驗收仍待發布後執行，因此 BUG044 尚未結案。** 本次未修改正式 DB／Storage、未清理原本孤兒 WebP、未 commit／push／部署。詳細證據、修改及唯一進度見《[118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄](118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄.md)》。
+- 狀態：**本機程式修正與驗證完成，已隨 V3.11.36 DEBUG 正式部署；四國旅程的正式端到端保存／重新載入驗收仍待使用者操作，因此 BUG044 尚未結案。** 本次未修改正式 DB／Storage，亦未清理舊有孤兒 WebP。詳細證據、修改及唯一進度見《[118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄](118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄.md)》。
 
 ### BUG043：資料庫已刪除的旅程仍由瀏覽器本機快取顯示
 

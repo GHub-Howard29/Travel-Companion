@@ -21,7 +21,7 @@
 
 ## 發布後待修與待驗
 
-- [ ] **BUG044／V3.11.35 DEBUG：四國既有旅程封面 metadata CAS 保存失敗**：正式 PostgreSQL Logs 已確認 SQLSTATE `42501`／`ADR001_DAYS_DATA_SAVE_RPC_REQUIRED`。根因是 metadata-only CAS 使用經 `removeExpiredTravelEstimates()` 等 sanitizer 處理的 domain-model daysData 作為寫回值，間接改寫 DB 原始 `daysData`，被 ADR-001 Trigger 正確拒絕。已完成本機最小修正：metadata CAS 改直接保留 raw DB `content.daysData`，維持既有 updated_at CAS 與 Save RPC enforcement；既有 Trip 封面上傳後若 metadata 保存失敗，先回讀雲端引用，再依 ADR-007 對未引用新 path 建立既有 cleanup intent／Storage API 補償。RED／GREEN regression、Trip cover lifecycle、ADR-001 S3 integration、V3.9.8 version recovery、ESLint 及完整 production build 均 PASS。正式環境尚未部署，四國旅程端到端重試／reload 驗收仍待發布後執行，因此 BUG044 尚未結案；本次未修改正式 DB／Storage、未刪除原本孤兒 WebP、未 commit／push／部署。唯一進度主檔及詳細證據見《[118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄](118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄.md)》。
+- [ ] **BUG044／V3.11.36 DEBUG：四國既有旅程封面 metadata CAS 保存失敗**：正式 PostgreSQL Logs 已確認 SQLSTATE `42501`／`ADR001_DAYS_DATA_SAVE_RPC_REQUIRED`。根因是 metadata-only CAS 使用經 `removeExpiredTravelEstimates()` 等 sanitizer 處理的 domain-model daysData 作為寫回值，間接改寫 DB 原始 `daysData`，被 ADR-001 Trigger 正確拒絕。已完成本機最小修正：metadata CAS 改直接保留 raw DB `content.daysData`，維持既有 updated_at CAS 與 Save RPC enforcement；既有 Trip 封面上傳後若 metadata 保存失敗，先回讀雲端引用，再依 ADR-007 對未引用新 path 建立既有 cleanup intent／Storage API 補償。RED／GREEN regression、Trip cover lifecycle、ADR-001 S3 integration、V3.9.8 version recovery、ESLint 及完整 production build 均 PASS。已隨 V3.11.36 DEBUG 正式部署；四國旅程端到端重試／reload 驗收仍待使用者操作，因此 BUG044 尚未結案。本次未修改正式 DB／Storage。唯一進度主檔及詳細證據見《[118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄](118_V3.11.35_四國旅程封面保存失敗BUG調查與修正紀錄.md)》。
 - [ ] **V3.11.11 DEBUG 診斷：卡片間路段資訊閃跳**：V3.11.11 DEBUG 已部署正式 PWA，包含 Super Admin 手動診斷入口、本機 IndexedDB 事件記錄及 JSON 手動匯出；待使用者實機重現並將 JSON 附加給 OpenChatX Home Agent。Agent 確認根因、完成最小修正及回歸驗證後，必須依 [ADR-002 階段紀錄](decisions/active/ADR-002-2026-11-30-route-flicker-diagnostics.md) 完整移除診斷入口、utility、所有埋點、專項 verifier 及 build metadata，另行發布清理版本。此項僅追查路段資訊閃跳，不涵蓋連線風暴。
 - [ ] **V3.11.10：Checklist hydration 正式流量效益觀察（發布後待辦）**：已修正 `loadChecklistCopySources` 每輪 effect 共用一次完整雲端 Trip snapshot；正式觀察後比較 full-list GET 與 participant-map RPC 請求量，確認不再出現 effect 內 N×N full-list hydration。source-level regression 及 build PASS 不等同正式流量量測；單次 hydration 仍保留逐 Trip participant-map RPC。
 - [ ] **V3.11.8：正式 Route POST 呼叫來源歸因（部署後待辦，不阻擋發布）**：Route reservation migration 與 `travel-route` Edge Function 正式部署後，以正式請求觀察證據釐清每次 `travel-route` POST 的發起 page／client、request body 關聯、caller（手動交通模式、複製卡片自動估算、時間調整預覽）及 panel lifecycle；不得僅由 Gateway POST 數量推定來源。沿用既有安全診斷邊界，不記錄 Trip 原始內容、provider 原始 body、Secrets 或敏感資料。結果回寫 ADR-002 V3.11.7 investigation 與決策索引。
@@ -31,7 +31,7 @@
 
 ## 正式環境資料待處置
 
-- [ ] **正式 Supabase Storage 未引用物件（唯讀盤點完成，2026-12-17）：** `itinerary-covers` 8 筆、`expense-attachments` 2 筆，共 10 筆／1,488,367 bytes；均屬仍存在的旅程 ID，但無現行 DB 引用及 cleanup request。已刪除旅程的 4 個完成任務均確認 Storage object 殘留為 0。尚未刪除任何物件；須取得明確授權後才可處置。完整路徑、object ID 與對帳證據見《[ADR-007](decisions/active/ADR-007-immediate-itinerary-image-cleanup.md)》§12。
+- [x] **正式 Supabase Storage 10 個歷史未引用目標路徑複查（2026-12-18）：** 使用正式 Supabase Storage API `supabase storage ls --experimental --linked --recursive` 重新列出全部 bucket，逐一比對 ADR-007 §12 原列 8 個 `itinerary-covers` 與 2 個 `expense-attachments` object paths；10 個目標均已不存在。依使用者原授權，本次不對不存在的路徑執行刪除；實際刪除 0 個物件，未碰觸任何其他 object。此待處置項已解除；原始盤點與本次複查證據見《[ADR-007](decisions/active/ADR-007-immediate-itinerary-image-cleanup.md)》§12。
 
 ## 後續候選版本
 
