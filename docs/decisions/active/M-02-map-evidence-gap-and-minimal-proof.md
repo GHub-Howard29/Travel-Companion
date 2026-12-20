@@ -144,6 +144,425 @@
 
 ## 6. 下一步
 
+**MAPCODE 功能方案（ACCEPTED；2026-12-18；2026-12-20 修正日本判定並核准卡片保存後非阻塞轉換；實作仍須依專案流程另行授權）**
+
+### 需求目標與已定案行為
+- 將行程中已確認的日本地點座標（Google Maps／Places 的 latitude、longitude）轉換為可供支援 MAPCODE 的日本車機輸入的 MAPCODE，並將轉換結果保存於該地點資料，使行程在無網路時仍可讀取目的地代碼。
+- MAPCODE 是日本自駕目的地識別資訊，補充原始座標及既有 Google Maps 路線規劃結果；不是路線服務商或 Google Routes Transit Provider。不替換 Google Maps、既有 `travel-route`、Transit 封鎖、Drive／Walk 路線計算，也不改變 Google Maps 外部規劃入口。
+- 本功能採離線優先而非完全離線：景點卡片可先依既有流程保存；符合條件且有有效最終座標時，卡片保存成功後才在背景呼叫轉換服務。轉換成功後的 MAPCODE 隨該卡片資料保存，可離線查閱。離線或桌面轉換服務不可用時，卡片仍正常保存，MAPCODE 保持待轉換／未取得狀態，日後可重試。
+- 啟用條件必須同時符合：旅程型態為 `selfGuided`（Trip Editor 現有選項標示「自助 / 自駕」），且旅程預設幣別為 `JPY`。兩項成立後，只有在景點卡片成功保存且具有有效最終座標時才呼叫 MAPCODE API；JPY 只是旅程層級的轉換啟動門檻，不代表地點位於日本。實際是否顯示日本 MAPCODE，必須依同一次 API 的完整回應判定：`territories` 必須是有效陣列且包含 `alphaCode === "JPN"`，並且 `local.territory === "JPN"`、`local.mapcode` 為有效非空字串；任一條件不成立即不顯示／不保存 MAPCODE，不得退回 international code。不得以 `Asia/Tokyo` 時區作為日本判定或呼叫前置條件，也不得先用 `territory=JPN` filter 取代完整回應檢查。跟團旅程或非 JPY 旅程不呼叫轉換。
+- **轉換觸發時機（最新 Accepted）：** 不在搜尋候選、確認／替換地點或編輯草稿時執行轉換。使用者按下景點卡片「儲存」時，先依既有流程保存卡片及本次最終有效地點座標；卡片保存成功後，再以剛保存的最終座標於背景啟動 MAPCODE 轉換。此轉換不得等待或阻擋卡片保存，也不得阻擋使用者繼續操作其他卡片／功能；不需要鎖定搜尋地圖景點按鈕，也不要求使用者額外按轉換按鈕。單純搜尋、瀏覽候選、選擇候選但尚未儲存卡片，均不觸發轉換。
+- **結果回寫與資料一致性：** 轉換結果不再回寫尚未保存的編輯草稿。只有在背景轉換成功且通過完整日本資格檢查後，才更新該張已保存的景點卡片並顯示 MAPCODE。若卡片尚未保存、儲存失敗或沒有有效最終座標，不得啟動轉換；若地點／座標在轉換期間再次改變，回傳結果必須確認卡片仍存在且目前保存座標仍與本次請求座標相同，否則丟棄結果，不得覆蓋較新的卡片資料。此處採最終保存資料比對作為必要防護，不要求另建座標版本／revision 系統。
+- **舊碼清除：** 若卡片保存時地點或座標已變更，先隨該次卡片保存清除原 MAPCODE，再以新保存的有效座標背景轉換；若只有文字或沒有有效座標，不保留舊 MAPCODE，也不呼叫轉換。取消編輯或卡片保存失敗，不得改寫已保存卡片或其 MAPCODE。
+- **非阻塞失敗處理：** 轉換尚未回傳、桌面服務未啟動、離線、逾時、HTTP error、invalid payload、no-result 或不符合日本資格，均不得回滾或阻止已成功保存的卡片，也不得阻止其他功能。待轉換／失敗狀態可供後續重試；失敗或不合格結果不得顯示／保存 MAPCODE。手機端因無法直接執行桌面 Extension，卡片仍正常保存，顯示待轉換提醒且不得假報成功；桌面端可自動處理符合條件的卡片，並保留「再次執行轉換」作為待轉換／失敗時的人工備援入口。
+- MAPCODE 不得成為地點主鍵，不得覆寫 latitude／longitude。若卡片保存時地點或座標變更，該次保存須先清除舊 MAPCODE；背景轉換成功後，只有在卡片仍存在且目前保存座標與本次請求座標相同時才可回寫。座標與 MAPCODE 不要求同一個交易內完成，也不要求額外座標 revision 系統；以「先保存／清舊碼、後背景轉換／回寫前核對最終座標」維持一致性。
+- 已定案的是上述產品觸發行為及資料一致性規則；API 正式服務供應、授權／使用限制、資料欄位與狀態表示、失敗重試機制及資料庫實作細節仍須調查與設計。桌面端已另行核准採專用 Chrome Extension + Extension Service Worker + Native Messaging host；此決策不授權安裝 Extension、修改 Registry／Manifest、修改正式 PWA／DB／Secrets／Edge Function、部署或 Git 操作。
+
+### 外部證據與原始碼審查（2026-12-18 查證）
+- DENSO SOLUTION 官方說明 MAPCODE 是將日本地點緯度／經度轉為代碼；日本以 1,162 個 zone 組成，之後分成 block、unit；一般 unit 約 30m × 30m，支援 High Resolution Expansion 的車機可使用約 3m × 3m 的 S core。只有相容車機才能輸入 MAPCODE，不能推定所有租車車機都支援。來源：[DENSO MAPCODE 說明](https://www.denso-solution.com/mapcode/en/whats.html)。DENSO 官方也指示租車使用者先向租車店確認車載導航是否支援 MAPCODE。來源：[DENSO 使用說明](https://www.denso-solution.com/mapcode/en/howto.html)。
+- DENSO 官方表示搜尋及使用 MAPCODE 免費；公開刊載於印刷品／網站亦不需事先申請，但須遵守 Posting Policy：應附 MAPCODE logo，無法放置 logo 時須依政策在號碼旁標示 MAPCODE，並加註 DENSO 註冊商標聲明；高精度擴充須依規定標示 `MAPCODE-HR`，並須確保車機有 `*` 輸入能力。這些公開使用政策不等於取得 DENSO 專有演算法／資料表授權。來源：[DENSO 商業使用說明](https://www.denso-solution.com/mapcode/en/howto02.html)、[DENSO Posting Policy](https://www.denso-solution.com/mapcode/en/ad.html)。
+- `mapcode-ts` 是 Mapcode Foundation 的 Apache-2.0 TypeScript port，README 明確稱其對應 `mapcode-java` 2.4.19；宣告可在 browser／Node.js 執行且無外部依賴。GitHub 目前可見 release v1.0.3（2026-10-30），main 最新列出的更新為 2026-11-01。來源：[mapcode-ts repository](https://github.com/mapcode-foundation/mapcode-ts)、[package.json](https://github.com/mapcode-foundation/mapcode-ts/blob/main/package.json)。
+- 原始碼已確認 `Territory.JPN` 存在（內部 Territory index 184，名稱 Japan，支援 KATAKANA／ROMAN alphabet）。`encodeToShortest(lat, lon, Territory.JPN)` 透過該 territory 的 boundary records 尋找結果；若沒有 JPN boundary record 命中，會丟出 `UnknownMapcodeError`。這代表可以實作 JPN-only encoding 與 no-result handling，但不代表 boundary records 等同政治／行政疆界。來源：[territory.ts](https://github.com/mapcode-foundation/mapcode-ts/blob/main/src/territory.ts)、[codec.ts](https://github.com/mapcode-foundation/mapcode-ts/blob/main/src/codec.ts)、[encoder.ts](https://github.com/mapcode-foundation/mapcode-ts/blob/main/src/encoder.ts)。
+- `mapcode-ts` 測試包含大量從 `mapcode-java` 移植的固定測試、5,000 個隨機點的 encode/decode round-trip，及參照 C++ implementation 的 reference files；這可作演算法移植一致性的強證據，但不是 DENSO 官方 MAPCODE 的獨立日本碼值驗證。已找到其他獨立日本轉換器候選 Bespired：其 README 感謝 Saibara GEO conversion，但程式只公開 Japan zone rectangle 清單及自行計算 block／unit／core，未交代 zone 座標清單的正式資料來源、版本或足以證明與 DENSO 演算法等價的測試；目前僅可列為研究／交叉比較候選，不可作為權威 oracle，也不可直接採用。來源：[encoder.test.ts](https://github.com/mapcode-foundation/mapcode-ts/blob/main/test/encoder.test.ts)、[encode-decode.test.ts](https://github.com/mapcode-foundation/mapcode-ts/blob/main/test/encode-decode.test.ts)、[reference-file.test.ts](https://github.com/mapcode-foundation/mapcode-ts/blob/main/test/reference-file.test.ts)、[Bespired repository](https://github.com/bespired/mapcode)、[Zone.js](https://github.com/bespired/mapcode/blob/main/src/helpers/Zone.js)、[ZoneCoords.js](https://github.com/bespired/mapcode/blob/main/src/helpers/ZoneCoords.js)。
+- 重要 territory 邊界限制：`mapcode-ts` 明確指出基礎 encoder 使用 Mapcode territory rectangles；靠近／位於多 territory 區域時，可能回傳多個有效代碼，並不能僅由 `Territory.JPN` 存在推論座標在政治／行政邊界內。`mapcode-ts-borders` 使用 OpenStreetMap 行政邊界 polygon 對 territory 候選排序，資料來源為 OSM，license ODbL；其目前邊界 snapshot 標示 2026-05。這是另一份獨立資料及額外約 23 MB binary，不得在未評估 PWA bundle／下載量、ODbL 義務及離線快取策略前直接引入。來源：[mapcode-ts README](https://github.com/mapcode-foundation/mapcode-ts)、[mapcode-ts-borders README](https://github.com/mapcode-foundation/mapcode-ts-borders)。
+- Mapcode Foundation 公開 REST API 文件僅建議用於 demo、trial、light use；正式或高頻使用建議自行 host。此限制代表公開 demo API 尚不能直接視為正式產品依賴。已定案的產品行為是在符合旅程與卡片條件、景點卡片成功保存後，以最終保存座標於背景觸發轉換；正式環境應先確認服務供應者、production 使用權／限制、可用性、費用、速率限制、隱私及服務條款，再決定採用 Mapcode Foundation 公開 API、自行 host 或其他具授權的 API。來源：[Mapcode REST API 文件](https://www.mapcode.com/en/api-docs)、[Mapcode 開發指引](https://www.mapcode.com/en/developers)。
+
+### 相容性與尚待確認事項
+- **與既有 Accepted 決策相容：** 使用地點既有座標轉換，不新增路線供應商、不呼叫 Google Routes API，不影響 M-02 已 Accepted 的日本 Transit 限制；MAPCODE 是離線可讀的目的地識別資訊，不取代既有路線規劃及地圖功能。
+- **日本資格判定：** 不使用時區 resolver。旅程 `selfGuided + JPY` 僅決定是否呼叫 API；日本地理證據及可用碼值一律依同一次未加 territory filter 的完整 API 回應檢查 `territories`、`local.territory` 與 `local.mapcode`。
+- **API 正式使用條件：** 公開 Mapcode Foundation REST API 的 demo／trial／light-use 限制不能直接視為 production 授權。須確認正式服務的使用權、SLA／可用性、費用、rate limit、隱私／座標處理及服務條款，再選擇具正式使用權的服務或自行 host。
+- **格式及碼值：** 仍須用 DENSO 官方日本地點碼值／可信固定 fixture 驗證 API 回傳格式及絕對值；確認一般碼、HR／`*` 格式及車機可輸入長度。`mapcode-ts` 的公開測試不等於 DENSO 官方日本碼值驗證。
+- **邊界判定風險：** `Territory.JPN` 的 Mapcode territory boundary records 不等同政治／行政疆界；須涵蓋離島、海岸、鄰近海域及邊界點。不得把 OSM polygon 或 territory 命中視為 DENSO 官方國界判定。
+- **授權／商標邊界：** Apache-2.0 程式碼授權不自動授予 DENSO 商標背書，也不代表專有資料／實作授權。須遵循 DENSO Posting Policy 的標示要求。
+- **資料來源衝突：** Mapcode 不可作為 Google Place ID、地點主鍵或路線估算資料，不可覆寫原始 latitude／longitude。
+
+### 已定案方案
+1. **旅程資格：** 只在 Trip Editor 的旅程型態為 `selfGuided`（目前 UI 顯示「自助 / 自駕」）且旅程預設幣別為 `JPY` 時呼叫 MAPCODE API；`guided` 跟團旅程或非 JPY 旅程不呼叫。
+2. **呼叫與結果資格：** 只有 `selfGuided` 且旅程預設幣別為 `JPY` 才呼叫 MAPCODE API；觸發時必須已有成功保存的景點卡片及有效的最終保存座標。呼叫後檢查同一次完整回應：`territories` 必須是有效陣列且包含 `alphaCode === "JPN"`，同時 `local.territory === "JPN"` 且 `local.mapcode` 是有效非空字串，才顯示／保存。缺欄位、null、空陣列、不含 JPN、local territory 不符或 local mapcode 無效，一律不顯示／不保存；不得退回 international code。不可使用 `territory=JPN` filter 取代完整回應。
+3. **觸發時機：** 使用者儲存景點卡片時，先依既有流程保存卡片及最終有效座標；卡片保存成功後才在背景啟動轉換。搜尋候選、瀏覽候選、選擇候選但尚未儲存卡片，以及單純編輯草稿均不觸發。不得等待轉換完成才回報卡片保存成功，不得鎖定地點搜尋／選擇操作，也不要求額外的轉換按鈕。
+4. **非阻塞與結果回寫：** MAPCODE 是卡片附加資料，不是卡片保存的必要條件。背景轉換未完成或失敗，不得阻止卡片保存、其他卡片操作或其他功能。只有轉換成功且通過完整日本資格檢查後，才更新已保存的該張卡片並顯示 MAPCODE；不回寫尚未保存的編輯草稿。
+5. **舊碼清除與取消：** 若卡片保存時地點或座標已變更，先隨卡片保存清除舊 MAPCODE，再以新保存座標轉換；沒有有效座標時清除舊碼且不呼叫。取消編輯或卡片保存失敗，不得改寫已保存卡片或其 MAPCODE。
+6. **失敗／離線：** 桌面服務未啟動、無網路、逾時、HTTP error、invalid payload、no-result 或不符合日本資格時，不保存／不顯示新 MAPCODE，並保留待轉換／失敗狀態供後續重試；不得回滾或阻止已成功保存的卡片。恢復可用時，只能依目前已保存的有效座標重試。
+7. **手機／電腦 UI：** 手機端無法直接執行桌面 Extension／Native Messaging，因此卡片仍正常保存，符合條件但尚未轉換時顯示待轉換提醒，不得假報成功。電腦端符合條件時於卡片保存成功後自動背景轉換；保留「再次執行轉換」按鈕作為待轉換／失敗時的人工備援入口。
+8. **回寫防護：** 背景回應準備更新前，確認目標卡片仍存在，且該卡片目前保存的有效座標仍與本次請求使用的座標相同；若卡片已刪除或座標已改變，丟棄舊回應。這項最終資料核對是必要的輕量防護，不另建座標版本／revision 系統。
+9. **資料與離線：** MAPCODE 不得成為地點主鍵，不得覆寫 latitude／longitude。已保存的 MAPCODE 與行程資料一起供離線查閱；首次離線保存且尚未取得 MAPCODE 時，卡片照常保存並標示待轉換，不顯示舊碼或猜測值。
+10. **不變條件：** 不修改原始座標、不以 MAPCODE 取代地點 ID／Place ID，不變更 Google Maps 路線及現有 Transit／Drive／Walk 行為。
+
+### TDD 規劃（尚未建立實際測試檔）
+- **RED — 旅程呼叫門檻與 API 結果資格：** 只有 `selfGuided + JPY + saved card + valid final coordinates` 才呼叫；`guided`、非 JPY、未保存候選、純文字及無效座標不得呼叫。呼叫後須同時驗證完整回應含 JPN territory、`local.territory === "JPN"` 及有效 `local.mapcode` 才顯示；境外／缺少 territories／沒有 JPN local code 均不得顯示或退回 international code。
+- **RED — 觸發時機與保存先後：** 搜尋／瀏覽／選擇候選及編輯草稿不得呼叫；只有景點卡片成功保存後才以最終保存座標啟動背景轉換。保存結果不得等待轉換完成。
+- **RED — 非阻塞保存：** 以 deferred／never-resolving converter 驗證卡片保存先成功返回，轉換未回傳或失敗時仍可操作其他卡片及功能；不得鎖定地點搜尋按鈕。
+- **RED — 結果回寫與舊碼清除：** 卡片地點／座標變更時保存動作先清除舊 MAPCODE；轉換成功後才更新已保存卡片，不回寫草稿；取消編輯或卡片保存失敗不得觸發轉換或改寫舊卡片。
+- **RED — 手機提醒與電腦重試按鈕：** 手機端卡片照常保存、不呼叫桌面 localhost／Native Messaging，待轉換時提醒且不得顯示成功；電腦端保存後自動背景轉換，並保留「再次執行轉換」作為待轉換／失敗備援。
+- **RED — API 與離線失敗：** network offline／timeout／HTTP error／invalid payload／no-result 均不得阻止卡片保存；保留待轉換／失敗狀態，恢復可用後只依目前已保存的有效座標重試。
+- **RED — 背景回寫防護：** 轉換回應晚到時，若目標卡片已刪除或目前保存座標已不同，必須丟棄結果；若卡片仍存在且座標相同，才可回寫。驗證不需額外 revision／版本系統。
+- **RED — 固定碼值與邊界：** 建立獨立已知日本地點座標→DENSO MAPCODE fixture；涵蓋有效日本點、境外、離島、海岸及 territory 邊界、無效座標、格式及 HR；`mapcode-ts` round-trip 僅作輔助測試，不取代 API／DENSO 參考碼值比對。
+- **GREEN：** 先加入最小卡片保存後轉換 adapter／API contract；卡片先成功保存，背景轉換再使用最終保存座標執行，合格結果回寫同一張已保存卡片。API provider 必須使用已確認具正式使用權的服務，不得直接將 demo API 上線。
+- **REFACTOR：** 收斂旅程／地點資格判斷、座標驗證、MAPCODE API client、狀態分類及一致性保護，不改變已通過的 fixture／保存行為；重跑 focused tests 及相關 Trip save／sync regressions。
+- **人工驗收限制：** 確認租用車機品牌／型號支援 MAPCODE，並在車機上輸入固定碼值確認落點；單元測試或 API 回應不能取代真實車機驗收。
+
+### 2026-12-20 — 使用者修正 MapCode 自動觸發規則（Accepted amendment；後續日本資格判定已再修正）
+- **SUPERSEDED（2026-12-20）：** 本次曾核准「確認有效地點後立即轉換、結果先回寫草稿、儲存時持久化」；此觸發時機及草稿回寫方式已由同日較新的「景點卡片成功保存後才背景轉換」Accepted amendment 完整取代，不再是現行規則。
+- 本節當時記載的 `Asia/Tokyo` 地點門檻及 timezone resolver 日本判定，亦已由後續 2026-12-20 使用者更正取代；時區不參與 MapCode 啟動或日本資格判定。
+- 手機端無法呼叫桌面 Extension／Native Messaging；依最新規則，卡片仍先正常保存，待轉換時顯示提醒且不得假報成功。電腦端保留「再次執行轉換」按鈕供待轉換／失敗時備援。
+- 程式／測試整合、正式 API provider、DB／Secrets／Edge、Extension 安裝及部署仍未授權。
+
+### 2026-12-20 — 使用者再次更正日本資格判定（Accepted amendment）
+- 使用者確認的規則：先由旅程預設幣別決定是否呼叫轉換；只有 `selfGuided` 且預設幣別為 `JPY` 才呼叫。JPY 是旅程層級的功能啟動門檻，不是地理判定結果。
+- 對每張符合旅程條件、已成功保存且具有有效最終座標的景點卡片，呼叫時不得帶 `territory=JPN` 等篩選條件，必須檢查同一次 API 的完整回應。只有 `territories` 為有效陣列且包含 `alphaCode === "JPN"`，並且 `local.territory === "JPN"`、`local.mapcode` 是有效非空字串，才顯示／保存日本 MAPCODE。
+- `territories` 缺失、null、空陣列或不含 JPN，或 local territory／mapcode 不符合條件，一律放棄、不顯示／不保存；不得以 international code、JPN local code 或其他欄位補足缺失的 territories 證據。
+- 本次修正取代本文件先前所有以 `Asia/Tokyo`、Weather timezone resolver 或 `travel-route` timezone resolver 判定日本的 Accepted／Proposed 文字。時區不參與 MapCode 呼叫資格或日本資格判定；Place ID → 有效座標取得路徑已完成測試，不再列為待調查阻塞。
+- 當時保留的「確認地點即觸發」及「結果先回寫草稿」已由 2026-12-20 同日較新的 Accepted amendment 取代；現行觸發時機以景點卡片成功保存後背景轉換為準。手機提醒／桌面重試方式及桌面 Extension + Native Messaging host 生命週期仍保留。此修正不授權程式、測試、DB、Secrets、Edge Function、Extension 安裝、部署或 Git commit／push。
+
+### 2026-12-20 — 使用者核准景點卡片保存後非阻塞轉換（最新 Accepted amendment）
+
+- **觸發點：** 只有使用者按下景點卡片儲存，且卡片及最終有效地點座標已成功保存後，才啟動 MapCode 轉換。搜尋候選、瀏覽候選、選擇候選但尚未儲存，以及編輯草稿期間均不觸發；`confirmPlaceCandidate()` 不再是轉換入口。
+- **執行方式：** 卡片先依既有流程保存成功，再於背景使用本次最終保存座標呼叫轉換服務。MapCode 尚未回傳或轉換失敗，都不得延遲／阻止卡片保存、鎖定搜尋地點操作或影響其他功能；MapCode 是卡片附加資訊，不是保存必要條件。
+- **結果：** 只有轉換成功且同一次完整回應通過三項日本檢查（`territories` 有效陣列含 `alphaCode === "JPN"`、`local.territory === "JPN"`、`local.mapcode` 有效非空）才更新並顯示於該張已保存卡片。不回寫尚未保存的草稿；不合格或失敗結果不顯示／不保存。
+- **舊碼清除：** 卡片保存時若地點或座標已變更，先隨該次保存清除舊 MAPCODE，再以新座標背景轉換；沒有有效座標時清除舊碼且不呼叫。取消編輯或卡片保存失敗，不得改寫已保存卡片或 MAPCODE。
+- **背景回寫防護：** 回傳結果準備寫入前，確認卡片仍存在且目前保存座標與本次請求座標相同；卡片已刪除或座標已變更就丟棄結果。以這項最終資料比對防止舊結果覆蓋，不另建座標版本／revision 系統。
+- **失敗與裝置差異：** 服務未啟動、離線、逾時、HTTP error、invalid payload、no-result 或不符合日本資格時，卡片及其他功能照常使用，狀態維持待轉換／失敗以供重試。手機端不呼叫桌面 Extension／Native Messaging，卡片照常保存並顯示待轉換提醒，不得假報成功；電腦端卡片保存後自動背景轉換，並保留人工再次執行作為待轉換／失敗備援。
+- 本 amendment 完整取代同日先前「確認地點後立即轉換、草稿回寫、儲存時持久化」的觸發與資料流程規則；旅程資格、三項日本判斷、桌面 Extension + Extension Service Worker + Native Messaging host 生命週期及不改動既有地圖／路線功能等其他規則不變。此產品行為定案不授權程式、測試、DB、Secrets、Edge Function、Extension 安裝、部署或 Git commit／push。
+
+- **既有資料模型核對：** `TripEditorModal.tsx` 的旅程型態選項為 `guided`（跟團）及 `selfGuided`（自助 / 自駕）；先前核對 `ConfirmedPlace` 僅有 `placeId`，沒有經緯度或 MAPCODE 欄位。Place ID → 有效 latitude／longitude 的取得路徑已完成測試，本輪不重開座標取得調查。`ItineraryPage.tsx` 的 `confirmPlaceCandidate()` 只負責確認地點及更新 draft，不是 MapCode 轉換觸發點；實作應接在景點卡片成功保存後，使用最終保存的座標。不可誤用 `travelModeToNext` 的單段 `drive` 作為旅程資格。日本資格由完整 MAPCODE API 回應判定，不使用時區。
+- **產品程式現況：** 本次對 `src/` 搜尋未找到 MapCode 生產程式或資料欄位；目前只有 `scripts/prototypes/` 下的 Mapion PoC。故本輪只修正文檔與決策索引，尚未實作 PWA 自動觸發或手機提醒 UI。
+- **地點座標取得路徑（已測試；非本輪待辦）：** Place ID → 有效 latitude／longitude 的取得路徑已完成測試。MapCode 整合直接使用景點卡片保存流程取得並即將保存的最終座標，不另依賴 Weather 的 `showWeather` 篩選、30 天座標快取或 timezone resolver；不新增 `placeGeography` 時區 action，也不改動 Weather 流程。
+
+### 尚待解決（不推翻已定案產品行為）
+- 正式 MAPCODE API provider、production 使用權、費率／配額／SLA／隱私政策及服務可用性。
+- 景點卡片保存流程中，MAPCODE 欄位／待轉換狀態的最小落點，以及背景結果如何透過既有保存／同步管線更新卡片；依現有資料契約設計，不預設新增 DB 欄位。
+- 背景回寫時的最小防護：確認目標卡片仍存在且目前保存座標與本次請求座標相同；不另建座標 revision／版本系統。
+- API 回傳與 DENSO 官方日本碼值的獨立 fixture、標準／HR 格式及實際車機相容性。
+- 上述是實作前待調查技術細節；產品行為已定案。未授權程式、測試、DB、Secrets、Edge Function、Git commit／push 或部署。
+
+### 2026-12-18 — MAPCODE 時區取得與座標資料生命週期補充討論（歷史 PROPOSED；時區判定及其當時轉換觸發／資料流程均非現行規則，已由 2026-12-20 Accepted amendments 取代）
+
+> 本節僅保留當時討論沿革，不作為現行實作依據。現行流程以本節上方最新 Accepted amendment 為準：景點卡片成功保存後，才以最終保存座標背景轉換；不使用時區判定日本，不回寫編輯草稿，也不要求座標 revision 系統。
+
+**使用者提出的架構方向**
+- 不論地點是否勾選「顯示天氣」，都可呼叫既有天氣取得流程，取得／登記該地點的座標與 IANA 時區，供 MAPCODE 等功能共用；天氣勾選只控制天氣資訊是否呈現在行程介面，不應再成為是否取得共用地理資料的門檻。
+- 當時提議 MAPCODE 讀取同一次地點取得流程產生的時區，只有 `Asia/Tokyo` 才執行轉換。**此項日本資格判定已被後續 Accepted amendment 取代，不再是現行規則。**
+- 使用者理解此方向可能增加 API 呼叫次數，並表示本專案為自用，能接受合理增加的呼叫成本。實際呼叫量及是否重用既有快取仍須依現有天氣規格與實作確認，不得簡化或改寫天氣既有規則。
+
+**使用者對座標持久化的更正**
+- 不應先假設 MAPCODE 必須額外永久保存一份座標快照。每次真正需要執行 MAPCODE 轉換時，應取得該次有效地點的最新座標，並以同一份座標完成時區取得／判斷及 MAPCODE 轉換。
+- 既有天氣座標快取依原本生命週期管理；不因 MAPCODE 而延長 TTL、禁止清理、複製成另一份永久座標資料，亦不需要為了保存 MAPCODE 而改動既有座標快取紀錄。
+- MAPCODE 是轉換成功後保存的一組地點資料，不是快取：不設 TTL、不定期刷新、不因天氣快取更新或清理而重新轉換。地點／有效座標變更時，依既有 Accepted 規則先清除舊碼，再以新座標重新判斷及轉換；地點刪除時依地點刪除流程一併刪除 MAPCODE。既有地點未變更時保留已保存的 MAPCODE。
+- **歷史提案（已被最新 Accepted amendment 取代）：** 當時曾將一致性描述為「本次座標、時區判斷與 MAPCODE API 使用同一份座標」，並保留 revision／請求識別待評估。現行規則不使用時區、不要求座標 revision；改為卡片成功保存後以最終保存座標背景轉換，回寫前只核對卡片仍存在且座標未變。
+
+**與既有規格的關係及待確認事項**
+- 本節記錄本次補充方向，狀態為 PROPOSED；不自行改寫 §6 已 Accepted 的產品行為，也不代表實作授權。待確認後再決定是否正式修訂 Accepted 條文。
+- 現行 Weather 規格及程式原本以 `showWeather` 作為天氣請求條件；本提案會改變「未勾選天氣時是否仍啟動取得流程」的既有條件。需先確認共用取得流程如何沿用現有座標快取、時區解析、預報快取、更新排程及清理規則，不能把 Weather 快取簡化成單一 48 小時期限，也不能因本提案破壞原有每 6 小時更新等規則。
+- 「未勾選天氣」不再作為是否啟動既有天氣取得流程的條件；符合現有日期／預報資格與快取更新規則時，仍可取得天氣資料並登記共用地理資料，只是行程介面不顯示天氣。這可能增加預報 API 呼叫次數，使用者已表示自用專案可接受合理增加；仍須沿用既有 eligibility、快取新鮮度、每 6 小時更新排程及清理規則，不代表無條件對所有地點／日期重複請求預報。
+- 不新增 MAPCODE 專用座標持久化表或快取作為預設方案；先依現有 Place ID／地點取得流程確認每次轉換如何取得當次有效座標。
+
+**本次更正紀錄**
+- 先前助理將「MAPCODE 與座標一致」推論成「必須永久保存額外座標快照」，並建議未勾選天氣時完全不執行天氣預報取得。使用者已指出前者並非必要前提，且提出以共用取得流程取得／登記地理資料的方向。此更正以本節為準；未經核准前不覆寫既有 Accepted 條文。
+
+**技術可行性初評（2026-12-18；持續評估中，仍屬 PROPOSED）**
+
+已確認的現況：
+- 前端 ItineraryPage.tsx 的 weatherTargetSignature、enabledCards 與 Weather Effect 都只納入 showWeather === true 的卡片；weatherForecastService.ts 的 getWeatherRequestItems 也再次以此欄位過濾。因此目前未勾選卡片不會進入前端 Weather request。
+- Edge Function weather-forecast/index.ts 的 makeCandidate 同樣要求 showWeather === true；getStoredCandidateValidation 會拒絕未勾選卡片；Cron 掃描也使用同一個 makeCandidate。只調整前端不足以完成補充方向，前端、Edge request validation 與 Cron candidate selection 必須一致拆分「地理資料取得資格」和「天氣顯示狀態」。
+- 現有 getCoordinates 會重用 weather_place_coordinates 中尚未到期的座標，快取有效期目前由寫入時設定為 30 天；該表只保存 Place ID、latitude／longitude、fetched_at、expires_at 與狀態，沒有 timezone 欄位。若「每次 MAPCODE 轉換取得新的座標」是指每次都重新向 Google Places 取回座標，現有 resolver 並不保證這件事；若是指每次轉換都取得當下 resolver 所認定的有效座標，則可重用未過期座標。兩種語意需在後續設計中明確區分，不可將既有快取誤稱為每次重新查詢。
+- IANA timezone 目前由 Open-Meteo timezone=auto 回應取得；getDestinationTimezone 只有 Edge 執行個體內的 in-flight Promise 去重，沒有獨立持久化。成功天氣資料的 timezone 分別存於 weather_daily_forecasts 或 weather_interval_forecasts，以 (place_id, forecast_date) 為鍵；不是 Place ID 層級的共用 timezone 記錄。每日／區段預報資料過期清理後，不能保證仍有可供 MAPCODE 直接讀取的 timezone。
+- 每日預報流程在進入座標取得前，會先使用已存 timezone／UTC 粗略日期範圍決定是否可能查詢；超出粗略 11 天範圍時直接回傳 long_range。區段預報也先依目的地日期資格處理。故單純把 showWeather 過濾移除，仍不能保證超過預報範圍的旅程能取得座標及 timezone。MAPCODE 轉換不應依賴「成功產生一筆每日／區段預報」才能取得 timezone。
+- Weather 規格第 2.1、2.4、2.5 節及第 33 項明定目前勾選狀態會參與預報需求資格；並保留 0–10 天預報範圍、目的地當地日期／到達時間排除、APP 開啟檢查、每 6 小時排程、失敗重試冷卻、Lease、24／48 小時快取與日期過期清理。這些規則不能因共用地理資料需求而被簡化或取消。
+
+可行性判斷與建議方向：
+1. **可行，但不宜只把 showWeather 條件改成不檢查。** 應將「地點有效、Place ID 有效」的共用地理資料解析，與「預報日期／到達時間／快取／排程」的天氣預報工作分成兩個判斷層；showWeather 僅保留在 UI 顯示判斷。
+2. 共用地理解析應能在預報超過 10 天、卡片已過到達時間、或沒有可顯示天氣需求時仍取得當次有效座標及 IANA timezone；預報工作則仍完整遵守原本日期範圍、到達時間、冷卻、Lease、更新與清理規則。如此 MAPCODE 不會被天氣預報資格阻擋，也不需要為 MAPCODE 建立另一套國家辨識／時區解析器。
+3. timezone 的持久化落點尚未決定。現有 weather_place_coordinates 沒有 timezone；每日／區段預報表的 timezone 是按日期保存且受預報快取生命週期管理。進一步檢查發現，既有 getDestinationTimezone 已能用當次座標呼叫 Open-Meteo /v1/forecast（forecast_days=1）取得 IANA timezone，不依賴目標行程日期是否在 10 天預報範圍；但目前只做 Edge 執行個體內的 in-flight 去重，沒有寫入共用 Place ID 記錄。現有 tc_weather_store_coordinates RPC 以交易方式保存座標，座標變更時同步刪除每日及區段預報快取；該 RPC 目前不接收 timezone。可優先評估將 timezone 作為同一筆 Place ID 地理快取的欄位，沿用既有 30 天生命週期，並在座標快取過期清理時一併清除；這不需要額外永久保存座標或新增 MAPCODE 專用座標表，但需同步檢查 RPC 參數／授權、Edge 讀寫及清理規則。此為候選方向，尚未定案。
+4. 座標是否每次轉換都強制重新呼叫 Google Places，與是否重用有效的 30 天座標快取，是獨立成本／新鮮度問題。若要求每次都重新查詢，會增加 Google Places 呼叫；若重用現有有效座標，則必須接受其快取有效期內不一定反映 Place Details 後續變動。這點需依使用者所說「每次取得新的座標」的精確語意確認。
+5. 若未勾選天氣的卡片也要持續參與每 6 小時預報刷新，Cron 也必須納入這些卡片，預報工作量會增加；若未勾選只需要共用座標／timezone，則不應因此讓它們進入每日／區段預報刷新。這是「共用地理資料取得」與「未顯示天氣時是否仍刷新預報」的範圍分界，尚待評估，不能自行選定。
+
+本輪結論：補充架構在技術上可行，但現況至少有前端、Edge 驗證、Cron 三層 showWeather 門檻，以及 timezone 持久化位置與預報日期資格耦合等缺口。建議先完成地理資料解析與預報工作分層的設計評估，再討論最小修改面；本輪未修改程式、資料庫、Schema、Secrets、Edge Function 或部署，也未改寫既有 Accepted 規則。
+
+**歷史提案：以旅程預設幣別 JPY 作為 MAPCODE 啟用條件（2026-12-18；當時 PROPOSED，已由 2026-12-20 Accepted amendment 採納）**
+
+使用者提出：若旅程預設幣別為 JPY，則對旅程中所有具有有效座標的地點直接嘗試 MAPCODE 轉換；轉換沒有有效結果時不顯示 MAPCODE，避免桃園機場等境外地點產生錯誤顯示。
+
+現況與可行性：
+- TripMeta.currencyConfig.code 是旅程層級保存的幣別設定，TripEditorModal 允許旅程建立／編輯時選擇；因此 JPY 可被程式讀取作為旅程層級條件，但它描述的是記帳幣別，不是地理位置或國家。
+- Mapcode REST API 可直接接收任意有效經緯度；若不檢查完整回應，境外座標也可能得到 international mapcode，不能把「有回傳任何碼值」當作日本地點判定。後續 Accepted 規則不採用 `territory=JPN` filter，而是檢查完整回應中的 `territories` 證據及 `local` 日本碼值。
+- 官方 API 文件另指出 territory=JPN 是結果限制，不保證該 territory 對座標而言是地理上正確的領域；Mapcode territory rectangles 並非政治／行政疆界。官方完整回應在未指定 territory filter 時會附帶 territories 陣列，資料來源為 OSM 行政邊界。後續 Accepted 規則已採用單次完整回應先確認 territories 含 JPN，再確認 `local.territory === "JPN"` 與有效 `local.mapcode`；不使用 JPN filter，也不以 JPN code 命中代替地理證據。OSM 邊界缺漏、離島、海岸及海上座標限制仍須按已知資料風險處理。
+- Mapcode Foundation 公開 REST API 只建議 demo／trial／light use；若對所有地點在每次儲存時呼叫，須先解決正式 API provider／自架服務、可用性與資料傳輸成本。另一候選是本地 mapcode-ts 以 Territory.JPN 轉換，沒有每座標外部 API 請求，但其 territory rectangle 同樣不等於行政國界，不能單靠 no-result 保證國家正確。
+- JPY 作為觸發條件可能漏掉以 TWD 等幣別記帳的日本旅程，也可能誤啟用以 JPY 記帳的非日本旅程；使用者修改旅程幣別時，還會產生已保存 MAPCODE 是否隱藏／保留、是否重新轉換等生命週期歧義。因此幣別不適合作為國家辨識依據；若只把它當成使用者自行選擇的功能開關，仍屬隱性耦合，須評估其 UX 與資料相容性。
+- 此構想當時被視為可減少對 Weather timezone resolver 的依賴；其後使用者已採納 JPY 作為旅程啟動門檻，並採用完整 API 回應驗證日本資格。此段僅保留討論沿革，不代表現行規則。
+
+歷史評估結論（已被後續使用者決策取代）：當時曾不建議以 JPY 代表日本；使用者後續明確採納 JPY 作為旅程層級的功能啟動門檻，並要求由完整 API 回應逐地點驗證日本資格。現行規則以 §6「需求目標與已定案行為」為準；JPY 不代表地點位於日本。
+
+### 2026-12-18 — Mapcode OSM territories 實際回應與邊界驗證（原始實測；其完整回應判斷順序已由後續 Accepted amendment 採納）
+
+本輪目標：驗證未指定 territory filter 的 Mapcode 完整回應，能否用 OSM 行政邊界的 `territories` 作為「是否屬於日本」的判斷門檻，並檢查離島、海岸／海上與境外座標的行為。以下為少量公開 API 即時抽樣，不代表完整地理資料集驗收。
+
+**官方實作與資料來源確認：**
+- Mapcode Foundation 官方 REST API 文件及 TypeScript REST service 說明：未指定 territory filter 的 `/mapcode/codes/{lat},{lon}` 完整回應，會附帶由 OSM administrative-boundary polygons 執行 point-in-polygon 後排序的 `territories`；最具體領域優先。不得先使用 `territory=JPN` 過濾，再把 JPN code 命中當成地理證據。
+- TypeScript REST service 的正式 `borders.fgb` 約 22 MB，由舊 Java repository 的 `tools/build-borders.py` 建置流程產生。該流程讀取 OSM `admin_level=2` 國家與 `admin_level=4` 第一層行政區 polygon，依 ISO-3166 tags 對應 Mapcode territory，對沒有獨立 Mapcode territory 的行政區回退至母國 territory，並以 Douglas–Peucker 約 50 m tolerance 簡化幾何。故這不是政府核定國界資料；邊界結果受 OSM 資料完整性、更新時間及約 50 m 幾何簡化影響。官方文件未明確提供公開服務目前 borders.fgb 的更新頻率／資料日期，仍待確認。
+- OSM 行政邊界在海域可能涵蓋內水及領海；是否將海域納入各國或次級行政區邊界，依國家資料而異。因此 `territories=JPN` 證明的是該點落入目前 OSM 邊界資料所標示的日本行政 polygon，不等同「位於日本陸地」，也不是法律上的主權裁定。
+
+**公開 API 抽樣結果（2026-12-18）：**
+
+| 座標樣本 | 完整回應的 territories | JPN local code | 判讀 |
+|---|---|---|---|
+| 桃園機場 | TWN | 無 | 正確排除日本 |
+| 高松機場、東京澀谷 | JPN | 有 | 日本本島樣本命中 |
+| 沖繩那霸、石垣島、與那國島、波照間島 | JPN | 有 | 西南離島樣本命中 |
+| 小笠原父島、硫磺島、佐渡島、禮文島 | JPN | 有 | 遠離本州的離島樣本命中 |
+| 南鳥島 | JPN | 無 | OSM 日本 polygon 命中，但該點沒有 JPN local code；不可退回 international code 假裝成日本車機碼 |
+| 東京灣水域、瀨戶內海水域 | JPN | 有 | OSM 行政 polygon 可涵蓋日本內水／近岸海域；僅靠 territories 不能判定是陸地導航目的地 |
+| 東京以東太平洋外海 | 回應未提供 territories 欄位 | 仍有 JPN local code | 關鍵反例：Mapcode 編碼器可回退產生 JPN code，但沒有 OSM 行政 polygon 命中；必須拒絕顯示 |
+
+註：官方說明將無行政 polygon 命中描述為空 territories；本次公開 API 的外海實際 JSON 回應中，該欄位未出現，而不是明確的空陣列。客戶端應將欄位缺失、null、空陣列及不含 JPN 的陣列一律視為「沒有日本領域證據」，不可依賴固定存在的陣列欄位。抽樣結果只記地點類型與判讀，不將原始完整座標或 provider response 寫入文件。
+
+**目前採用的 API 完整回應判斷順序（Accepted；依 2026-12-20 更正）：**
+1. 以原始有效 latitude／longitude 呼叫未指定 `territory`／`country` filter 的完整 API；不得呼叫 JPN-filtered response 作國家判斷。
+2. 僅當 `territories` 是有效陣列，且至少一筆 `alphaCode === "JPN"` 時，才視為有日本 OSM 行政邊界證據。欄位缺失、null、空陣列或不含 JPN，均不顯示 MAPCODE；不可使用 `local.territory` 或 `mapcodes[].territory` 反向補足缺失的地理證據。
+3. 通過地理門檻後，還必須確認 `local.mapcode` 是非空有效字串，且 `local.territory === "JPN"`；兩項同時成立才保存／顯示。若 territories 命中 JPN 但沒有 JPN local code（南鳥島樣本），視為沒有可用日本車機碼，不退回 international code。
+4. API timeout、HTTP error、無效 payload 與「成功回應但沒有 JPN territory」必須分開分類：前者是暫時性／資料錯誤，應依既有待轉換與重試規則處理；後者才是本次沒有日本地理證據，不能顯示 MAPCODE。兩者都不得保留與新座標不相符的舊碼。
+5. 另需決定產品是否只接受陸地導航目的地。東京灣與瀨戶內海水域樣本均命中 JPN，代表 territories 本身不能排除海上座標；若「MAPCODE 顯示」必須代表可供汽車導航的陸上目的地，還需有 land-only 驗證或可信的地點類型／道路可達性依據。此需求尚未確認，不應現在直接增加第二套邊界資料。
+
+**初步結論：**
+- 對桃園機場等境外點，以及一般日本本島／多個離島樣本，`territories` 門檻有實際區辨效果；比「JPN Mapcode 有沒有產生」可靠得多。
+- 但它不是無條件完整的日本國界判定：OSM 資料及約 50 m 簡化有邊界誤差，海域也可能命中日本行政 polygon；公開 API 的 borders 資料版本／更新頻率尚未確認。
+- 使用者已採納「完整回應先驗證 territories，再驗證 local JPN code」作為 Accepted 規則，具體條件見本節第 302–306 行及 §6 最新 amendment。這項產品判斷已定案；陸地／海域是否另設限制仍未確認，不得自行增加第二套邊界資料。正式 API provider／使用權及程式整合仍待調查與另行授權。
+
+來源：
+- Mapcode REST API 文件：https://www.mapcode.com/en/api-docs
+- Mapcode TypeScript REST service：https://github.com/mapcode-foundation/mapcode-rest-service-ts
+- Mapcode borders 建置流程：https://github.com/mapcode-foundation/mapcode-rest-service/blob/master/tools/README.md
+- OSM 行政邊界對內水／領海的定義與國別差異：https://wiki.openstreetmap.org/wiki/Tag:boundary%3Dadministrative
+
+### 2026-12-18 — 日本車載導航 MAPCODE 格式相容性與公開 API 量測（CORRECTED / PROPOSED）
+
+本輪依使用者補充，產品判斷以「日本一般車載導航／租車導航是否能輸入並辨識」為準，不再把車輛無法抵達的水域或地點當成主要產品限制。
+
+**先修正前一輪的關鍵假設：Mapcode Foundation 的 JPN local code 不可直接視為 DENSO 日本車載 MAPCODE。**
+- 本專案前輪實際呼叫 Mapcode Foundation API，回傳例為 `60.F4LZ`、`4M.FL`、`J45R.M4`，屬英數字 Mapcode 格式。
+- DENSO 官方對日本車載 MAPCODE 的定義是日本全國座標數值化的代碼，基本碼為 6–12 位數字，另有支援高解析擴展的 `*xx` 形式；DENSO 明確註明僅限支援 MAPCODE 的車載導航機種。Toyota Rent a Car 官方導航說明亦以數字 MAPCODE 輸入目的地；Panasonic／Honda／Nissan 導航手冊可交叉確認數字輸入格式。
+- Mapcode Foundation API 的 `/alphabets` 實測回傳 28 種文字書寫系統（ROMAN、KATAKANA、ARABIC 等），沒有 DENSO 的純數字日本 MAPCODE 編碼格式；`alphabet` 是文字系統轉換，不是 DENSO 數字碼轉換。
+- 因此即使 Foundation API 的 `territories` 命中 JPN，且回傳 `local.territory=JPN`，仍只證明產生了 Foundation 的 JPN territory code，不代表能輸入日本租車導航。前輪 OSM territories 抽樣仍可作為「Foundation API 自身領域欄位」的行為證據，但不能當成 DENSO 車載 MAPCODE 相容性驗收。
+- DENSO 說明 MAPCODE 搜尋／使用免費，且許多導航系統採用，但也明確限制為支援 MAPCODE 的機種；故產品應輸出 DENSO 數字格式，並在使用說明提醒租車導航需確認機型支援，不可宣稱所有車載導航都支援。使用者預定租用的 Times CAR RENTAL 高松機場分店官方頁面本身列有 DENSO 數字 MAPCODE `60 212 025*55`；但 Times 官方另說明導航設備類型依地區而異且不能指定，因此分店有提供 MAPCODE 不等於每一台實際出租車機都保證支援。
+
+**DENSO 數字 MAPCODE 的正式取得管道：**
+- 已查 DENSO 官方 MAPCODE 說明與公開 API 文件：找到官方 MAPCODE 概念、格式及 Drive! NIPPON 查詢入口，但目前未找到可供第三方正式整合、文件化的座標轉換 REST API／SDK／服務 SLA／配額條款。
+- Mapion 等網站能提供 DENSO 數字 MAPCODE 查詢，但目前未取得其正式開放 API 契約與授權條款。不得把未文件化網頁內部 endpoint、反向工程或 HTML scraping 當成可直接採用的正式方案。
+- 後續需確認 DENSO 是否提供合作／授權整合介面，或是否存在可合法使用且可維護的正式數字碼轉換套件／資料授權。這是目前 MAPCODE 技術路徑的首要阻塞；在此確認前，不應決定使用 Mapcode Foundation API 或其 mapcode-ts 產生車載 MAPCODE。
+
+**Mapcode Foundation 公開 API 的量化觀測（2026-12-18）：**
+- 即時 `/version` 回 HTTP 200，版本 `2.12.0`；`/status` 回 HTTP 200。
+- 以同一東京座標連續呼叫 10 次，間隔約 1 秒：10/10 HTTP 200；回應時間 300–349 ms，平均 313.6 ms，中位數 306 ms，樣本 P95 約 344 ms。這只是低頻、單一來源、短時間的連線觀測，不是壓力測試、容量測試或 SLA 證明。
+- 這 10 次回應未見 `Retry-After` 或 rate-limit 類 HTTP headers。未找到官方公開文件中的每秒請求上限、每日配額、429 門檻、併發限制、SLA 或可用率承諾；「沒有看到限制 header」不代表沒有限制。
+- 官方公開 API 頁面明示該免費服務只供 demonstration，對可用性／可靠性不作保證；正式或高頻使用建議自架 TypeScript REST API。官方沒有公布可直接用來判斷「light use」的數值門檻。
+- 官方 TypeScript REST service README 表示其 borders package 使用 OpenStreetMap May 2026 資料；這是該版本套件所載資料日期，不足以單獨證明公開 API 執行環境當下載入的資料版本。
+- 因沒有官方公佈的公共 API 容量上限，不能用 10 次低頻測試推導可承受最大 RPS；也不應未經服務方同意對公共服務做高併發壓力測試。
+
+**對 Travel-Companion 的需求量估算方法（非實際流量）：**
+- 若採「地點新增／座標變更／首次啟用時轉換一次，結果持久保存」，API 呼叫量約等於首次待轉換地點數 + 後續座標變更地點數 + 必要重試數；不應每次開啟旅程或每次畫面 render 重複呼叫。
+- 例：每旅程 30 個地點，1 次初始轉換約 30 calls；100 個旅程約 3,000 calls；1,000 個旅程約 30,000 calls。若 3,000 calls 分散在一天，平均約 0.035 req/s；若 30,000 calls 分散一天，平均約 0.35 req/s。這些是容量規劃情境，不是目前產品使用量或公共 API 可承受量。
+- 實際容量評估應先取得本產品預估活躍旅程／地點數及批次回填窗口，再對自架候選環境執行有授權的逐級負載測試，量測 p50／p95 latency、錯誤率、CPU、記憶體、啟動載入時間及尖峰併發；公共 API 只做低頻功能與延遲觀測，不對其進行未授權壓測。
+- 即使 Foundation API 自架後能改善服務可用性及負載控制，也不會把英數字 Foundation Mapcode 自動轉成 DENSO 數字 MAPCODE；格式相容性與服務容量是兩個獨立問題。
+
+**本輪結論與下一步：**
+1. 前輪「Foundation API 產生 JPN local code 即可作為日本車載 MAPCODE」假設標記為 CORRECTED，不可作為實作依據。
+2. 日本車載 MAPCODE 應以 DENSO 數字碼格式及實際導航機相容性驗收；車輛可達性不另設產品過濾條件。
+3. 原先只聚焦正式授權 API／服務的評估順序，依 2026-12-19 使用者明確同意，調整為零新增費用技術可行性優先：先評估純 JavaScript／Node.js 本地轉換，再以獨立演算法與既有查詢網站建立交叉比對；Mapion HTTP／前端運算邏輯列為並行核對及備援，真實瀏覽器操作最後評估。其他既有供應商／服務候選仍保留為次要路線，不刪除、不視為已採用。
+4. Foundation API 的 OSM territories 可留作研究參考，但不可取代 DENSO 數字碼來源，也不可宣稱其 JPN code 可直接輸入車機。
+5. 全部仍屬 Proposed／調查中；沒有程式、資料庫、Secrets、正式環境或部署授權。
+
+### 2026-12-19 — 零新增費用 MAPCODE 轉換技術路線優先序（PROPOSED；使用者同意評估方向）
+
+**範圍及約束**
+- 本次只調整技術評估優先順序，不改寫 §6 已 Accepted 的 MAPCODE 產品行為，不代表選定正式轉換器或授權實作。
+- 新增費用必須為 NT$0：不增加付費 API、雲端主機、資料庫服務或瀏覽器服務。沿用既有執行環境及已存在的 Google 座標取得流程；Google 座標只在首次地點設定／轉換時作為輸入，轉換成功後僅保存 MAPCODE 數值，不另保存座標快照、不新增座標快取或跨使用者座標快取。
+- 轉換只在使用者設定／保存有效地點時觸發；不是大量背景批次爬取。設計請求節奏上限依使用者描述為每分鐘最多一次。此頻率限制不等於服務條款授權，仍需遵守來源網站條款及合理請求限制。
+
+**同意的評估優先順序**
+1. **首要：純程式碼本地計算。** 評估 Bespired `mapcode` JavaScript 專案（MIT）能否在既有 Node.js 環境獨立執行；同時研究 Saibara Convert GEO 的推定演算法／可重用程式碼，釐清程式授權、Zone 覆蓋、邊界及碼值差異。不得因 MIT 程式碼授權就推定其引用資料或 DENSO 商標／專有資料一併授權。
+2. **交叉驗證來源：Mapion。** 研究新版 `/m2/` 之座標定位及 MAPCODE 顯示功能；先檢查能否用低頻 HTTP 取得必要公開資料或觀察前端輸出，再評估是否能在 Node.js 複用不依賴 DOM／瀏覽器 API 的計算部分。Mapion 結果作為比對參考，尚非已核准的正式 API 或授權來源。
+3. **次順位備援：HTTP 模擬／直接查詢。** 找出是否存在穩定、非繞過存取控制的既有查詢端點；先確認回傳格式、可用性與條款，不把未文件化 endpoint 當正式契約。
+4. **最後備援：真實瀏覽器自動化。** 參考 zenkuni 的 Google Maps → Mapion Chrome Extension 流程，評估 Playwright 操作 Mapion 右鍵選單並讀取 MAPCODE。只有純 Node.js／HTTP 路線不符合準確度或可用性要求時才深入此路線；不得假設第三方擴充功能取得 Mapion 授權。
+5. 其餘 Japan Mapcode、Mappu、acgotaku Chrome Extension 及其他已盤點候選保留為次要方案／交叉參考，不提升為首要，也不刪除。
+
+**候選專案與功能關聯**
+- `bespired/mapcode`：本地 DENSO Japan Mapcode 風格演算法實作，公開 `Zone.js`、`ZoneCoords.js`；可直接研究純 JavaScript 運算，但需驗證演算法正確性、Zone 重疊選取及座標基準轉換。
+- Saibara Convert GEO：獨立推定演算法及人工查詢參考；作者已聲明演算法並非官方授權、部分區域／高精度行為未完全掌握且不保證正確。只作獨立交叉比對，不當作權威 oracle。
+- `acgotaku/japan-mapcode`：Google Maps 座標擷取及 MAPCODE 查詢的 Chrome Extension；目前 README 引用 `japanmapcode.com` 的查詢端點，應視為另一條網站查詢流程參考，不能假設它與 Mapion 自動化或 Bespired 本地演算法相同。
+- `zenkuni` Google Maps to Mapcode Converter：透過 Mapion 網頁右鍵選單擷取結果的 Chrome Extension；它是瀏覽器操作流程參考，不是演算法套件或官方 API。
+- Mapion `/m2/`：第三方討論指出其網頁前端含 MAPCODE 計算，但本專案尚未獨立確認其 bundle 內部模組、相依性、可否脫離 DOM 執行或自動化條款。
+
+**驗證方法與完成門檻**
+- 使用共同測試向量比較 Bespired、Saibara、Mapion 網頁及可取得的獨立查詢結果；涵蓋東京、高松、琴平、松山、四國山區、其他日本本島／離島及 Zone 邊界附近座標。
+- 所有參與比對的輸入必須明確是同一組 WGS84 latitude／longitude；不可把地址地理編碼誤差與 MAPCODE 演算法差異混為一談。先比較基本數字碼，再獨立確認 `*xx`／HR 的處理。
+- 對每個候選記錄：可重現輸入、輸出、碼值格式、執行環境、依賴、授權、錯誤／越界行為及與參考結果的差異。單一樣本相符不算通過；邊界或多 Zone 命中結果不一致時須追查，不得直接取第一筆。
+- 只有在固定碼值／邊界測試達到可接受一致性、確認可合法使用其程式與資料、在既有 Node.js 環境可執行且不增加任何費用後，才可提出採用建議。實際車載導航輸入仍需另行驗收。
+
+**目前狀態**
+- 使用者同意的是上述評估優先順序；不代表 Bespired、Saibara、Mapion 或任何 Chrome Extension 已獲選為正式方案。
+- 尚未完成三方共同 fixture 實測、Saibara 可重用程式授權確認、Mapion 新版前端程式獨立執行驗證及車機驗收。
+- 未修改應用程式、測試、資料庫、Schema、Secrets、Edge Function；未部署，未執行 commit／push。
+
+來源：
+- DENSO MAPCODE 格式與車機支援限制：https://www.denso-solution.com/mapcode/en/whats.html
+- Toyota Rent a Car 車載導航 MAPCODE 輸入：https://rent.toyota.co.jp/global_eng/service/navi.html
+- Times CAR RENTAL 高松機場分店 MAPCODE：https://www.timescar-rental.com/en/kagawa/shop/3708/
+- Times CAR RENTAL 導航設備類型及選擇限制：https://www.timescar-rental.com/en/price/option.html
+- Mapcode Foundation 公開 API 說明：https://www.mapcode.com/en/api-docs
+- Mapcode Foundation TypeScript REST service：https://github.com/mapcode-foundation/mapcode-rest-service-ts
+- Mapion 數字 MAPCODE 查詢說明：https://help.mapion.co.jp/search/mapcode.html
+
+### 2026-12-19 — Mapion Headless Chrome／Node-CDP 原型端到端實測（PROPOSED；未形成產品採用決策）
+
+**本輪範圍**
+- 僅修改獨立研究原型 `scripts/prototypes/mapion-coordinate-bridge.mjs` 並更新研究紀錄；未修改 PWA、正式應用程式、DB、Schema、Secrets、Edge Function、部署或 Git commit／push。
+- 實測主機：Howard-NewPC（Windows x64）；目前此執行環境 Node.js `v22.18.0`、npm `10.9.8`；Chrome 位於 `C:\Program Files\Google\Chrome\Application\chrome.exe`。此 Node 版本與先前另一輪記錄的 `v22.23.2` 不同，兩筆環境資訊不可混為一談。
+
+**A. 原型修正與執行**
+- 已找到既有原型檔案，確認它使用 CDP 連接已啟動的 Chrome、建立 Mapion 分頁、讀取 `data-mapcode`。舊版依賴 Mapion 私有 React Fiber 內部狀態觸發 contextmenu，在 Headless Chrome 實測失敗，30 秒內無法取得 MAPCODE。
+- 初版改用 CDP `Input.dispatchMouseEvent` 對 MapLibre Canvas 發送右鍵事件，雖可取得 MAPCODE，但畫布像素中心與輸入座標有微小偏移，不能用於精確座標驗收。
+- 進一步檢查 Mapion React Fiber hook，找到保存 MapLibre map instance 的 ref；改由 `map.project([longitude, latitude])`／`map.unproject(point)` 建立指定 WGS84 座標，再對 map instance 觸發 `contextmenu`，讀取選單的 `data-mapcode` 及 `popup-item-coord`。此方式使選單顯示座標與輸入座標一致；但仍依賴 Mapion 私有 React Fiber／hook 結構，頁面更新可能使定位失效。
+- 以 Windows 隱藏啟動 Headless Chrome，使用獨立暫存 user-data-dir 及 CDP port 9223；Node 原型成功連線、導覽 Mapion、以指定座標觸發右鍵處理、讀取 JSON。沒有開啟可見瀏覽器視窗。
+
+**B. 實測結果與精度注意事項**
+| Fixture | 輸入 WGS84 座標 | Mapion 選單實際座標 | 回傳 MAPCODE | 執行結果 |
+|---|---|---|---|---|
+| TYO-01 東京站周邊 | `35.68169100, 139.76902900` | `35.681691, 139.769029` | `647 380*86` | 成功 |
+| TAK-01 高松站 ATM 圖心 | `34.35068800, 134.04693400` | `34.350688, 134.046934` | `60 635 628*37` | 成功；另以相同輸入重跑 2 次，結果一致 |
+| KOT-01 金刀比羅宮候選點 | `34.18399700, 133.80939000` | `34.183997, 133.809390` | `77 352 613*02` | 成功 |
+| MAT-01 松山城天守 | `33.84554900, 132.76569500` | `33.845549, 132.765695` | `53 347 065*78` | 成功 |
+| SHK-01 姫鶴平周邊候選點 | `33.46750900, 132.96250000` | `33.467509, 132.962500` | `666 160 654*57` | 成功 |
+
+- 最終版本透過 MapLibre `project/unproject` 對指定輸入座標產生事件，不再使用 Canvas 中心像素近似；五個測試點的選單座標均與輸入 WGS84 座標一致到頁面顯示的 6 位小數。
+- 五筆 MAPCODE 與先前一般瀏覽器對相同 WGS84 fixture 的 Mapion `/m2/` 結果一致；高松同一組座標額外重跑兩次，均回傳 `60 635 628*37`。這是五組固定座標的 Headless 端到端證據，不代表已完成全日本覆蓋率、所有邊界或 DENSO 官方 oracle 驗證。
+- 早期 Canvas pointer 測試曾因像素落點產生微小座標偏移及不同 `*xx` 後綴；該方法已由指定座標的 MapLibre map instance 事件取代，不作為最終測試結果。
+
+**C. 背景執行與自動退出**
+- 本輪以 PowerShell wrapper 啟動隱藏 Headless Chrome，使用完畢後透過 `taskkill /T /F` 結束本輪啟動的 Chrome process tree，並刪除獨立暫存 profile。
+- 清理後實際核對：CDP port 9223 listener 數量為 0；命令列含本輪 `remote-debugging-port=9223`／`mapion-headless-` 的 Chrome process 數量為 0；本輪暫存 profile 數量為 0。未對使用者原有 Chrome 視窗或其他 Chrome process 執行終止。
+- 因此已驗證「受控主機可在無可見視窗的背景執行 Headless Chrome，完成後關閉本輪瀏覽器及暫存資料」。目前自動啟動／關閉流程由測試 wrapper 負責；Node 原型本身仍要求外部 Chrome CDP endpoint，不是單一自啟動可執行檔。
+
+**初步結論**
+1. **Headless Chrome + Node/CDP 的技術路徑可行**：Mapion 頁面可在無可見視窗的背景模式載入，CDP 右鍵事件可取得數字 MAPCODE JSON。
+2. **自動清理已實測通過**：本輪專用 Chrome process tree、CDP listener 與暫存 profile 均已清除。
+3. **精確座標對應已在五組 fixture 通過初步驗證**：透過 MapLibre `project/unproject` 對指定 WGS84 座標觸發 Mapion contextmenu，東京、高松、琴平、松山及四國山區五點的選單座標均與輸入值一致到 6 位小數；高松重複兩次結果一致。尚未覆蓋離島及 Zone 邊界，也未以 DENSO 官方 oracle 驗證。
+4. **執行位置限制不變**：PWA／Service Worker 本身不能直接啟動使用者電腦上的 Chrome。若要讓 PWA 使用者無感，需由受控後端／既有主機提供 Node + Headless Chrome 執行端點；是否符合 NT$0、既有主機可用性及服務條款仍需分開評估。
+5. 本輪只更新獨立原型與研究文件；不代表 Mapion 自動化使用已取得正式授權，也不代表已核准正式整合。
+
+**唯一 Next Move**
+- 擴充共同 WGS84 fixture 至日本離島及 Zone 邊界／重疊點，對同一座標重複執行並核對基本碼與 `*xx` 穩定性；同時評估 React Fiber／hook 定位是否能降低對 Mapion 私有結構的脆弱依賴。之後再評估把 Chrome 啟動／退出 wrapper 封裝成受控背景工作；不修改 PWA 或部署。
+
+---
+
+### 2026-12-19 — 共同 WGS84 測試初評、Bespired 實測與 Mapion `/m2/` 前端確認（PROPOSED；未形成採用決策）
+
+**本輪範圍**
+- 只進行程式與網站行為調查、固定座標低頻觀察及紀錄；不修改 Travel-Companion 應用程式、測試、資料庫、Schema、Secrets、Edge Function 或正式環境。
+- 沿用前述 NT$0、每個地點設定／保存時最多觸發一次轉換、成功後只保存 MAPCODE 數值、不增加座標快取的產品限制。網站可人工查詢不等於允許自動化整合；尚未取得 Mapion 對自動化擷取的明確授權。
+
+**A. Bespired `mapcode` 原始碼與本地執行**
+- 下載公開 GitHub `bespired/mapcode` main branch ZIP 至本機暫存目錄，未複製進 Travel-Companion repository；以既有 Node.js `v22.23.2`、npm `10.9.8` 直接 import 純演算模組測試，沒有安裝 Vue/Vite 等整個前端依賴，也沒有改動原始碼（僅在暫存副本調整相對 import 以便 Node 執行）。
+- `package.json` 顯示這是 Vue/Vite 網頁應用，沒有提供 package `exports`、Node API 或可直接呼叫的正式套件入口；演算主要在 `src/helpers/Zone.js`，Zone 矩形表在 `ZoneCoords.js`。MIT LICENSE 可確認 repository 程式碼授權，但不能推導 DENSO 官方演算法／資料授權，也不能證明輸出準確。
+- `Zone.mapCode()` 逐筆檢查 Zone 矩形，遇到第一個符合項目即採用 `zones[0]`；琴平測試座標同時命中 Zone `77` 與 `391`，模組未提供多 Zone 仲裁或歧義檢查。這是實際程式碼觀察到的風險，不是只有文件猜測。
+- 對五個相同 WGS84 fixture，Bespired 本地結果如下；這些是實際執行輸出，不是 DENSO oracle：
+
+| Fixture | WGS84 latitude, longitude | Bespired Zone 命中 | Bespired 輸出 | 同點 Mapion `/m2/` 輸出／狀態 |
+|---|---|---|---|---|
+| TYO-01 東京站周邊 | 35.68169100, 139.76902900 | `0` | `647 349*96` | `647 380*86`（同一右鍵點位） |
+| TAK-01 高松站 ATM 圖心 | 34.35068800, 134.04693400 | `60` | `60 635 628*20` | `60 635 628*37`（同一右鍵點位） |
+| KOT-01 金刀比羅宮候選點 | 34.18399700, 133.80939000 | `77`, `391` | `77 352 612*19`（採第一個 Zone 77） | `77 352 613*02`（同一右鍵點位） |
+| MAT-01 松山城天守 | 33.84554900, 132.76569500 | `53` | `53 347 035*71` | `53 347 065*78`（同一右鍵點位） |
+| SHK-01 姫鶴平周邊候選點 | 33.46750900, 132.96250000 | `666` | `666 160 623*77` | `666 160 654*57`（同一右鍵點位） |
+
+- **初步對照：5/5 筆 Mapion 與 Bespired 的數字基本碼／高精度後綴皆不相同。** 表中座標為 Mapion 右鍵選單實際顯示的游標位置，而非頁面 URL 的初始中心參數；右鍵落點會因畫布像素位置而有約公尺級偏移。Bespired 已另以這五組右鍵顯示座標重跑，確保兩方案的輸入座標完全相同。琴平、松山、姫鶴平先前 POI 電話簿候選碼可能屬不同點位，因此不作本表依據。
+- Bespired 的輸出差異不宜直接解讀為單純錯誤：原始碼中缺少可見的 WGS84→Tokyo Datum／EPSG:4301 轉換，而 Mapion bundle 內明確先執行 EPSG:4326→EPSG:4301 轉換。更重要的是，Mapion 官方未公開數字碼演算規格，且兩邊使用的 Zone 表／區域邊界及精度規則可能不同。當前證據足以判定 **Bespired 未通過共同 fixture 一致性初評，不能直接採用**；未足以定位所有差異的根因，也不能據此宣稱 Mapion 是 DENSO 官方演算法 oracle。
+
+**B. Mapion 新版 `/m2/` 前端行為**
+- HTTP GET `/m2/{lat},{lon},16` 回傳的是 MapLibre SPA 頁面，原始 HTML 只有地圖容器，沒有 MAPCODE；單純 GET HTML 不足以取得結果。
+- 以一般瀏覽器開啟東京、高松、琴平、松山、姫鶴平五個固定座標頁面，操作地圖右鍵選單後，皆可顯示 MAPCODE。頁面右鍵 menu 與等待時間是必要步驟；Mapion 依點選位置／地圖點位產生結果。這也驗證 zenkuni 的主要操作橋接模式在目前新版 `/m2/` 仍可運作。
+- 實際下載目前頁面 bundle `main.dca71190.js`（約 1.81 MB）並查閱對應函式。發現 Mapion 自行在瀏覽器前端以 `mapcode` 計算函式處理座標：先透過 Proj4 將 `EPSG:4326` WGS84 座標轉成 `EPSG:4301`（Bessel／Tokyo Datum，帶 `towgs84=-146.414,507.337,680.507,0,0,0,0`），再以 `Mn.Area` 區域表、每格 30 秒分割及高精度子格編碼生成結果；右鍵選單約 200 ms 後呼叫該函式並寫入 `data-mapcode`。此項已從下載 bundle 中直接讀到，並非只依賴第三方 gist 推測。
+- 這證明 Mapion 有純前端計算路徑，技術上值得再評估從現有 bundle 中隔離純計算函式、Proj4 與 Area 表；但目前函式依賴 obfuscated bundle 內 Decimal／Proj4、區域資料和頁面版本，沒有正式模組介面。**尚未證明可合法再散布／重用 Mapion 的程式碼或 Area 資料，也尚未完成獨立 Node.js 模組化執行。** 不應把解包／複製 bundle 當成可直接整合的許可。
+- 目前低頻人工瀏覽器檢查未呼叫任何未文件化 Mapion HTTP Mapcode endpoint，也未做自動化批次請求。Mapion 官方公開說明支持使用地圖中心點及電話簿查詢 MAPCODE，但目前沒有取得第三方自動化／批次存取的 API 契約、授權、配額或 SLA；此點仍是正式採用阻塞。
+
+**C. zenkuni Extension 原始碼檢查**
+- 下載並檢查 zenkuni 2026-04-04 文章提供的 Chrome Extension ZIP（SHA-256：`381DA9259E2907E658E294A090129E6418D0724E10F6D4B3026563CB8207969E`）。Manifest V3，版本 4.7；權限 `activeTab`、`tabs`、`storage`；Host permissions 僅 `www.mapion.co.jp` 及 `msearch.gsi.go.jp`。未見 `<all_urls>`、cookies、webRequest、nativeMessaging 或遠端程式載入權限；這是依目前 ZIP 檔案的有限靜態檢視，不構成完整安全稽核。
+- 單筆流程讀 Google Maps URL 中的 `!3d...!4d...` 或 `@lat,lon`，開啟 Mapion `/m2/{lat},{lon},16`；Mapion content script 對地圖畫布發送右鍵事件、尋找右鍵選單文字「マップコード」、讀取頁面中的數字碼並複製。批次流程另依地址呼叫日本國土地理院 GSI Address Search API，取得首筆地理編碼結果後才依序開 Mapion 背景分頁，每筆約等待數秒並有 40 秒 timeout。
+- 因此 zenkuni 是 **Google Maps/GSI → Mapion UI 自動化取碼工具**，不是 MAPCODE 演算法、不是獨立轉換套件，也不是 Mapion 官方 API。其批次模式使用地址地理編碼，不能拿來當作固定 WGS84 座標同點比對的純計算模組。ZIP 未提供清楚的獨立軟體授權條款；Mapion 自動化使用條款也未獲確認。其 UI selector／右鍵選單對 Mapion 頁面變動敏感。
+- 文章作者提醒大量請求會造成服務負載並建議合理使用，屬作者提醒而非 Mapion 正式授權。即使專案需求設每分鐘最多一次，也不代表已取得自動化使用許可。
+
+**D. 精度與來源參考的必要區分**
+- Saibara Convert GEO 開發者公開說明：無擴展碼時，他將基本 Mapcode 的擴展部視作 `*00`（區域中心）；Mapion 顯示 `*55`（區域西南側位置），兩者行為不同。不得把基本碼相同、`*xx` 後綴差異視為同一精度結果；本次五筆同點比較已同時記錄後綴。
+- 目前五筆是東京、高松、琴平、松山與四國山區的初步樣本，尚未包含日本其他島嶼與 Zone 邊界／重疊邊界系統測試；KOT-01 也實證 Bespired 有雙 Zone 命中。不能以 5 筆樣本推估全日本覆蓋率或宣稱演算法普遍失準。
+
+**初步評估結論（截至 2026-12-19）**
+1. Bespired 可在既有 Node.js 執行環境直接執行主要演算函式，不需新增服務或付費依賴；但共同 fixture 5/5 與 Mapion 結果不一致，且東京 Datum 轉換、Zone 重疊仲裁和精度規則存在實質疑點。**目前不建議採用 Bespired 作正式 MAPCODE 轉換器。**
+2. Mapion `/m2/` 已證實用瀏覽器前端運算數字 MAPCODE；技術上比 zenkuni 的整體瀏覽器自動化更值得研究，因其可能抽出計算層。但目前仍有程式／Area 資料授權與模組獨立性問題，不能直接複製 bundle 投產。
+3. zenkuni 能作為 Mapion UI 操作參考或人工輔助驗證，不是後端轉換方案；其 Extension 授權與 Mapion 自動化條款未清楚，暫不推薦作正式依賴。
+4. Saibara 作為獨立交叉驗證仍有價值，但作者未保證演算法精確；必須先統一基準轉換及 `*xx` 精度定義，才判斷基本碼是否可接受。
+5. 本輪沒有找到 DENSO 官方公開的第三方數字 MAPCODE API／SDK，也沒有取得 Mapion 可供本產品自動整合的契約。**初步技術研究有進展，但沒有任何候選通過正式採用門檻。**
+
+**唯一 Next Move**
+- 以同一組 WGS84 fixture，先釐清 Bespired／Saibara／Mapion 的 Tokyo Datum 轉換與基本碼／高精度後綴規則；接續驗證 Mapion `vs()` 函式所需純依賴和 `Mn.Area` 資料能否在既有 Node.js 環境獨立執行，並先確認程式／資料使用權限。只有得到可重現、合法、同點一致的結果後，才再擴增 Zone 邊界／離島樣本；在此之前不選型、不改應用程式。
+
+來源：
+- Mapion 官方 MAPCODE 查詢／中心點操作說明：https://help.mapion.co.jp/search/mapcode.html
+- Mapion 官方地圖頁（本輪五筆座標均以此頁右鍵選單取得）：https://www.mapion.co.jp/m2/35.68168207,139.76902899,16 ; https://www.mapion.co.jp/m2/34.35067939,134.04693391,16 ; https://www.mapion.co.jp/m2/34.183988,133.809390,16 ; https://www.mapion.co.jp/m2/33.84553972,132.7656948,16 ; https://www.mapion.co.jp/m2/33.4675,132.9625,16
+- Mapion 本輪讀取之網頁 bundle：https://www.mapion.co.jp/m2/static/js/main.dca71190.js（本輪下載檢查時檔案名 `main.dca71190.js`，約 1.81 MB；日後 hash／檔名可能更新）
+- Bespired 原始碼與 MIT LICENSE：https://github.com/bespired/mapcode
+- Saibara Convert GEO 精度與非官方說明：https://tmy.skr.jp/map/convgeo.cgi
+- zenkuni Extension 文章、操作與作者使用提醒：https://note.com/zenkuni/n/ne40fe61b5052
+- DENSO MAPCODE 格式與車機支援限制：https://www.denso-solution.com/mapcode/en/whats.html
+
+### 2026-12-18 — DENSO 數字 MAPCODE 可用服務候選盤點（PROPOSED；未取得正式整合授權）
+
+本輪目標：延續 DENSO 數字 MAPCODE 正式來源調查，盤點目前可實際輸入座標並回傳數字 MAPCODE 的服務／程式，區分「人工查詢可用」、「可技術呼叫但授權未明」及「可正式整合」；不把能呼叫的網頁內部介面直接視為可採用 API。
+
+**候選服務盤點：**
+
+| 候選 | 已確認能力 | 整合／授權狀態 | 初步判斷 |
+|---|---|---|---|
+| Japan Mapcode（japanmapcode.com） | 網站支援地名、地址、座標搜尋及地圖點選，顯示 DENSO 數字型 MAPCODE；公開頁面可作人工查詢。 | 找到第三方文章記錄其網站曾使用 POST /mapcode，參數 lat、lng；但未找到官方 API 文件、服務條款中的 API 授權、配額、SLA 或商用整合契約。網站自述為個人專案。 | **功能最接近的候選，但目前僅列技術調查候選，不可直接依賴未文件化 endpoint。** |
+| Mapion（マピオン） | 官方說明可從地圖中心點／電話簿查詢 DENSO 數字 MAPCODE；2026 年公開開發者討論指出 Mapion 新版地圖頁已有 client-side MAPCODE 計算；另有 Chrome Extension 第三方實作透過 Mapion 地圖操作右鍵選單擷取結果。 | Mapion Biz 有正式企業地圖／搜尋／地理編碼 API 與申請、報價流程，但公開 API 目錄未列 MAPCODE 座標轉換；未取得 Mapcode 功能包含於商業 API 契約的證據。 | **保留 HTTP／Node.js 前端邏輯／瀏覽器自動化三種低成本技術驗證方式；不得把第三方擴充功能或未文件化 endpoint 當成官方 API／正式授權。** |
+| Mappu（mappu.app） | 網站明示可貼上 latitude／longitude 即時轉換為日本 MapCode，亦支援反查。 | 目前未找到公開 REST API、SDK、批次介面、SLA 或商業授權文件；網站定位為小型個人旅行工具。 | **可作為人工查詢／交叉比對候選，不是已確認的後端服務。** |
+| Saibara Convert GEO | 網頁可輸入 WGS84 座標並顯示 MAPCODE，亦支援反向轉換及其他地理編碼格式。 | 未找到正式 API 契約、維護承諾、商業授權或足以確認演算法與 DENSO 官方資料等價的文件。 | **可作獨立人工交叉驗證樣本，不宜直接當正式轉換依賴。** |
+| Bespired / mapcode（GitHub） | 開源前端專案自述為 Denso Mapcode 地圖查詢工具；MIT 專案授權；公開 `Zone.js` 與 `ZoneCoords.js`，可供純 JavaScript 本地計算研究。 | 專案 README 致謝 DENSO、Saibara、Mapion；沒有證據顯示取得 DENSO 演算法／資料授權或提供正式服務。MIT 僅涵蓋該 repository 的程式碼，不自動授權 DENSO 專有資料、商標或其他來源內容。作者曾提及需持續驗證 zone／碼值正確性，且實作在多個 Zone 命中時取第一筆。 | **列為純 JavaScript 本地演算法首要候選之一；先與 Saibara 及 Mapion 結果比對，不可直接視為準確的正式轉換器。** |
+| Saibara 原始碼／Convert GEO | 網頁可輸入 WGS84 座標並顯示 DENSO 數字型 MAPCODE；開發者公開說明其演算法是自行研究／推定，並非 DENSO 授權實作。 | 作者公開指出部分 Zone／高階範圍的掌握程度與碼值準確性有限，輸出不保證正確；目前未確認可獨立重用的正式套件授權或維護承諾。 | **列為純程式演算法交叉比對候選；先確認原始碼取得方式、使用授權及測試向量，不可直接作正式轉換依賴。** |
+| Japan Mapcode to/from Google Maps Chrome Extension（acgotaku/japan-mapcode） | Chrome Extension，可從 Google Maps 位置取得座標、輸入座標查詢 MAPCODE；README 引用 japanmapcode.com 的查詢入口。 | Extension 需要瀏覽器；其程式是否能脫離 Chrome 使用尚未驗證，且其轉換依賴及服務端點未確認為正式授權 API。 | **作為操作流程與座標擷取參考，不視為獨立純演算法或正式服務。** |
+| Google Maps to Mapcode Converter（zenkuni） | 第三方 Chrome Extension 由 Google Maps 座標開啟 Mapion、操作右鍵選單並擷取 MAPCODE；附有單筆及批次頁面。 | 需確認 ZIP 原始碼、授權、實際穩定性及 Mapion 自動化使用條款；這是瀏覽器流程自動化，並非 Mapion API。 | **作為 Mapion 瀏覽器自動化可行性證據／參考實作，僅在 HTTP 與 Node.js 獨立計算無法滿足時評估。** |
+| DENSO 官方／Drive! NIPPON | DENSO 官方確認可免費搜尋及使用 MAPCODE，Drive! NIPPON 提供查詢入口。 | 本輪仍未找到公開第三方座標轉換 API／SDK 契約；官方有一般聯絡入口，可正式詢問企業整合、授權資料或合作方式。 | **正式授權首選洽詢對象；尚未確認有可購買／申請的 API。** |
+
+**重要技術風險：**
+- Japan Mapcode 的 /mapcode POST 介面目前只由第三方文章觀察記錄，並非服務提供者公布的穩定 API 契約。即使目前可呼叫，也不能推定 endpoint、輸入格式、可用率或使用權不會改變。
+- Mapion 公開討論提及新版地圖頁使用前端程式與區域資料計算 MAPCODE；這只證明可能存在可研究的實作線索，不等於 Mapion 授權將其程式／資料抽離整合至 Travel-Companion。另有 Tokyo Datum／WGS84 轉換與區塊邊界定位細節，未完成獨立驗證前不可自行複製成產品演算法。
+- Japan Mapcode、Mappu、Saibara 與 Bespired 的數字碼外觀符合 DENSO 格式，不代表所有座標的碼值、精度（含 *xx）及邊界結果都與 DENSO 官方查詢一致。
+- DENSO 官方說明 MAPCODE 搜尋及使用免費，不能延伸解讀為任何第三方 API、資料擷取、批次商業整合或演算法重製均自動獲授權。
+
+**可用性分級：**
+1. **現在可用於人工查詢／建立測試向量：** DENSO Drive! NIPPON、Mapion、Japan Mapcode、Mappu、Saibara。其結果仍須以 DENSO 官方／可信來源交叉核對。
+2. **現在可供技術研究、但未達產品採用門檻：** Japan Mapcode 未文件化 POST endpoint、Mapion 網頁前端計算線索、Bespired 開源專案。不得直接上線、批次呼叫或以 scraping／reverse engineering 代替授權。
+3. **已確認正式可整合的 DENSO 數字 MAPCODE API／SDK：** 本輪仍為 **0 家**。Mapion Biz 雖有正式企業 API 產品，但尚未確認其契約涵蓋 MAPCODE 轉換。
+
+**下一步（調查中）：**
+1. 優先透過 DENSO Solution 官方聯絡管道詢問：是否有座標→DENSO 數字 MAPCODE 的法人 API／SDK、資料授權、批次服務或合作方案；取得書面規格、費率、配額、SLA、資料使用限制。
+2. 向 Mapion Biz 詢問其 MAPCODE 功能是否能以正式 API／客製服務提供，並要求明確確認座標輸入、數字碼與 *xx 輸出、商業／個人專案使用權、速率及 SLA。
+3. 將 DENSO 官方已公布的分店 MAPCODE 作為固定測試向量；候選服務需以相同 WGS84 座標轉換並比對碼值／精度，另抽樣日本本島及離島。僅格式相似或單一座標吻合不足以驗收。
+4. 在取得正式授權前，不採用 Japan Mapcode 隱藏 endpoint、Mapion 網頁內部計算、scraping 或未授權反向工程作為產品方案；不將 Foundation 英數 Mapcode 混入候選。
+5. 本輪僅更新研究文件；沒有程式、DB、Schema、Secrets、正式環境、部署或 Git commit／push 變更。
+
+來源：
+- DENSO MAPCODE 官方說明：https://www.denso-solution.com/mapcode/en/whats.html
+- DENSO Solution 官方聯絡入口：https://www.denso-solution.com/contact/
+- Japan Mapcode 查詢網站：https://japanmapcode.com/en
+- Japan Mapcode 介面研究（第三方文章，非官方 API 規格）：https://hackmd.io/1fyAO-8jSZaWl6j9B7noYw
+- Mapion 官方 MAPCODE 查詢說明：https://help.mapion.co.jp/search/mapcode.html
+- Mapion Biz 企業 API 服務目錄：https://www.mapion.co.jp/sales/service/api/
+- Mapion 新版前端計算線索（第三方討論，非授權證據）：https://gist.github.com/thany/a21281f2d9847d1c94c8c9d8a2447968
+- Mappu 座標查詢功能：https://www.mappu.app/index.html
+- Saibara Convert GEO：https://tmy.skr.jp/map/convgeo.cgi
+- Bespired 開源專案：https://github.com/bespired/mapcode
+
+
+
+
 **M-02-C 最小修正方案（已依授權實作）**
 1. **時間語意：** 新增 `routeTime.ts`，以 IANA timezone 將行程卡片 wall-clock `HH:mm` 轉成正確 UTC instant；fallback 使用同一時區當地 12:00。Edge 先以起點 Place Details 取得座標，再呼叫 Google Time Zone API 取得 IANA timezone。時區解析失敗時回傳明確錯誤，不退回 UTC／裝置時區，也不消耗每日 Route query slot。
 2. **no-route 分類：** Provider HTTP 200 且 JSON payload 為 object 時，`routes` 欄位缺失或為空 array 分類為 `no_route`；`routes` 明確存在但不是 array，或非空 array 第一筆不是 object，仍分類為 `malformed`。HTTP／network／timeout／JSON parse error 分類不變。
@@ -925,3 +1344,633 @@
 - **驗證：** `npm run verify:release-history` PASS；`npm run verify:v370-time-adjustment` PASS；`npm run verify:itinerary-route-refresh` PASS；`npm run verify:v3922-time-preview` PASS；全專案 `npm run lint` PASS；`npm run verify:docs-links` PASS（194 份 Markdown／495 個本地目標）；完整 `npm run build` PASS（全專案 regression、前端／Node TypeScript、Vite 8.0.16／1950 modules、PWA precache 66 entries／6973.90 KiB、browser-security／weather-bundle postbuild）；`git diff --check` PASS。`npm run deploy` predeploy build 再次 PASS，部署命令回報 `Published`。
 - **Git／部署證據：** source commit `bb6086fd4b4af32af2501215f546277bff52e837`；annotated tag `v3.11.28`（tag object `c22b71f39447a62dd74c1de895d4467a583ea6d5`）已推送並指向 source commit。`develop`、`main`、`origin/develop`、`origin/main` 均指向 source commit。GitHub Pages artifact commit `015de9c9c07140bf191789efe147832c8954739e`。公開網址 `https://ghub-howard29.github.io/Travel-Companion/` 的首頁、`app-version.json`、`sw.js`、`manifest.webmanifest`、`ios-standalone.js` 及 dist 67 個檔案全部 HTTP 200；67/67 產物內容比對一致，文字資產以 CRLF／LF 正規化後比對。
 - **正式環境影響：** 無 Edge Function source 變更，`travel-route` 維持 ACTIVE v30、`weather-forecast` 維持 ACTIVE v23；無 DB migration／schema／正式資料／Secrets／Cron／Google API quota 變更。公開 metadata 為 `3.11.28`／`2026-12-10`／minimumSupportedVersion=`3.9.27`／forceUpdate=false。Android／手機實機驗收尚未執行；公開 smoke 不等同 Android 實機或完整端到端驗收。
+
+### 2026-12-19 — MAPCODE 技術評估優先序更正（CORRECTED / PROPOSED）
+
+**更正原因**
+- 使用者指出前一版把 Bespired 本地演算法排在第一順位，偏重自行開發便利性，與「先重用既有技術，再驗證準確性；自行開發最後考慮」的目標不符。
+- 本節更正同日先前提出的優先序；保留舊紀錄作為決策沿革，但舊版「本地 JS／Node.js 優先」不再是目前評估順序。
+
+**目前評估優先順序**
+1. **zenkuni：Google Maps to Mapcode Converter。** 第一個檢查既有完成品；其公開說明描述由 Google Maps 座標開啟 Mapion，操作右鍵選單並擷取 MAPCODE。先取得並檢查完整原始檔／ZIP、manifest 權限、資料流程、外部依賴、授權及 Mapion 自動化使用條款，確認能否直接沿用。文章描述不等於原始碼已檢查，也不等於 Mapion 授權。
+2. **Mapion 新版 `/m2/` 網站。** 研究能否以正常、低頻 HTTP 或網站既有前端功能取得數字 MAPCODE；優先確認是否存在可合法重用的既有功能，不把未文件化 endpoint 當成正式 API。
+3. **acgotaku/japan-mapcode。** 檢查現成 Chrome Extension 的完整查詢流程、原始碼、依賴服務及 MIT 授權範圍；README 指向 japanmapcode.com，不能假設它使用 Mapion 或與 zenkuni 相同技術。
+4. **其他既有查詢服務／程式。** Japan Mapcode、Mappu、Saibara 等作為現成查詢與交叉驗證來源；逐一確認可用性、使用條款及是否能穩定取得同一格式的 DENSO 數字碼。
+5. **既有演算法直接重用。** 若前述網站／擴充功能包含可獨立執行、授權允許且不依賴瀏覽器 DOM 的既有運算模組，再評估直接重用；不因看得到程式碼就自行重寫。
+6. **自行開發轉換演算法。** 僅在現成方案無法滿足準確性、穩定性、合法使用或既有執行環境需求時才考慮。Bespired、Saibara 等可作為研究與比對資料，但不得將其輸出直接視為權威正確答案，也不得預設自行實作會比既有方案準確。
+
+**準確性驗證原則**
+- 所有候選以相同 WGS84 latitude／longitude 測試向量比較；地址地理編碼差異不得混入演算法比對。
+- 先確認 DENSO 日本車載數字 MAPCODE 格式，再比較基本數字碼及 `*xx`／HR 擴展；涵蓋一般地點、離島、Zone 邊界及可能多 Zone 命中位置。
+- 候選結果不一致時，以 DENSO 官方可查證碼值或其他可信且可獨立核對的參考資料追查；多個第三方演算法彼此一致仍不等於官方正確。
+- 需記錄每個候選的原始輸入、結果、重現方式、版本、授權、依賴、錯誤及邊界行為。單一樣本相符不構成準確性驗收。
+
+**既有證據與限制**
+- zenkuni 文章描述 Chrome Extension 操作 Mapion 右鍵選單取得 MAPCODE，並提醒短時間大量存取會增加服務負載；目前尚未檢查 ZIP 原始碼及其授權。
+- Mapion 舊版 `SendMobile_map.html` 查詢端點已實測 HTTP 404；這只證明舊端點失效，不代表新版 `/m2/` 沒有 MAPCODE 功能。
+- Mapion 新版 `/m2/` 已確認頁面可載入，但前端 bundle 的 MAPCODE 模組尚未獨立定位及驗證。
+- `acgotaku/japan-mapcode` 是獨立的 Chrome Extension／網站查詢路線，README 指向 japanmapcode.com；其服務端點的正式 API 契約及授權仍未確認。
+- Bespired 與 Saibara 僅為候選實作／參考來源；其程式授權、引用資料授權、Zone 覆蓋及碼值正確性必須分開確認。
+
+**維持不變的約束**
+- 預算 NT$0，不新增付費 API、雲端主機、資料庫服務或瀏覽器服務；優先使用既有程式及執行環境。
+- 轉換依既有地點設定／保存時機觸發；使用者提出每分鐘最多一次的請求節奏上限，但仍須遵守來源服務條款與合理使用限制，不得以低頻為由推定已獲授權。
+- 不新增座標快照、MAPCODE 專用座標快取或跨使用者座標快取；成功後只保存 MAPCODE 數值。既有 §6 Accepted 產品行為不因本次技術排序更正而改變。
+- 本節僅更正評估順序，狀態仍為 PROPOSED；不代表選定任何方案或授權程式、測試、DB、Secrets、Edge Function、部署及 Git commit／push。
+
+參考來源：
+- zenkuni Google Maps to Mapcode Converter 說明：https://note.com/zenkuni/n/nc49a0e6eac09
+- acgotaku/japan-mapcode：https://github.com/acgotaku/japan-mapcode
+- Bespired/mapcode：https://github.com/bespired/mapcode
+- Mapion MAPCODE 查詢說明：https://help.mapion.co.jp/search/mapcode.html
+### 2026-12-19 — Tokyo Datum、*xx 精度語意與 Mapion 授權核對（PROPOSED；初步結論）
+
+**Tokyo Datum／WGS84**
+- Mapion /m2/ bundle 先前實際讀到的轉換為 EPSG:4326 → EPSG:4301，使用 towgs84=-146.414,507.337,680.507,0,0,0,0。
+- EPSG:4301 定義確認其基準為 Tokyo Datum、Bessel 1841 橢球；公開 CRS 定義列出相同七參數。EPSG 另列 Tokyo → WGS84 geocentric translation，前三項為 -146.414、507.337、680.507 m。這支持 Mapion 使用可辨識的 Tokyo Datum 轉換參數。
+- Saibara 頁面確認其自行推定程式以 WGS84 與日本測地系（Bessel）分別處理座標，並假設輸入點高度為 0 m；但未公開與 Mapion 相同的完整參數、運算順序或原始碼。因此不能宣稱兩者採用完全相同的 datum transformation。
+- 尚未完成：以同一 WGS84 fixture，分別套用可追溯的 EPSG:4326／EPSG:4301 轉換前後，對照 Bespired 基本碼變化；另須確認轉換方向、軸序及高度假設。EPSG CRS 定義不是 DENSO MAPCODE 演算法規格。
+
+**基本碼與 HR 後綴**
+- DENSO 官方資料確認基本 unit 約 30 m × 30 m；支援 High Resolution Expansion 的機種可進一步定位至約 3 m × 3 m 的 S core。Posting Policy 確認 HR 格式需要輸入 * 及後綴。
+- Saibara 明確說明：只使用基本 MAPCODE 時，其程式將擴展部視為 *00（該區域中心）；Mapion 顯示／反解時採 *55（該區域西南角）。這是 Saibara 對兩套工具行為的說明，不是 DENSO 公布的完整 *xx 編碼規格。
+- 比對必須分層：先比較 zone／block／unit 基本數字碼，再比較 HR S-core 後綴。基本碼相同而 *xx 不同，不能直接判定基本位置演算法錯誤；基本碼不同仍是實質差異，不能用中心／西南角慣例解釋。
+- 五點結果中，高松基本碼相同而後綴不同；東京、琴平、松山及四國山區的基本碼也不同。因此 *xx 慣例只能解釋部分差異，不能解釋 Bespired 5/5 全部輸出不同。
+
+**Mapion 程式／資料重用權限**
+- Mapion 現行使用規約適用於網站及應用程式的所有服務使用者。第 10 條將地圖、文字、照片、影像、音訊等內容素材的權利歸屬 Mapion 或相關第三方；除規約明列的個人端末使用／保存及私用範圍外，未經權利人許可不得複製、改作、傳送或二次利用。
+- 第 12 條第 4 款明列禁止對內容素材進行 reverse engineering、decompilation、disassembly 或類似行為。Mapion /m2/ bundle 中的混淆程式與 Mn.Area 區域資料沒有獨立授權文件；目前沒有證據允許將其抽離、改寫、重新散布或嵌入 Travel-Companion。
+- **停止把 Mapion bundle／Area 表抽離成產品依賴的路線。** 除非 Mapion／相關權利人以書面明確授權，否則不得再以反編譯、複製程式或資料的方式完成獨立 Node 模組。一般瀏覽器人工查詢可繼續作低頻比對參考，但不等於取得自動化擷取、批次查詢或 API 整合權。
+- Mapion Biz 公開 API 目錄列有地圖顯示、地理編碼、路線等服務，但未見 MAPCODE 座標轉換項目；目前沒有證據顯示其標準企業 API 契約包含 DENSO 數字 MAPCODE。
+
+**Saibara／Bespired／現成工具**
+- Saibara Convert GEO 公開頁面聲明其 MAPCODE 演算法是作者依公開資訊自行分析、解釋及推定，非 DENSO 技術授權；結果完全不保證，Zone 0–1161 以外仍有未完整掌握的範圍，並可能未經通知變更。頁面提供人工輸入介面，但未提供可確認的獨立套件授權或可再散布原始碼。
+- Bespired repository 的 MIT LICENSE 只涵蓋該 repository 中受其授權的程式碼；不代表 DENSO 演算法／資料、其他致謝來源或商標取得授權。其五點同點比較及琴平雙 Zone 第一筆命中風險仍未解決。
+- zenkuni 是 Mapion UI 自動化流程，不是獨立演算法；ZIP 未見明確授權，且 Mapion 使用規約不支持未經許可的程式／內容素材反向工程或二次利用。不得把 Extension 可操作當成整合授權。
+- 目前沒有任何已檢查候選同時滿足：可在現有 Node 環境獨立執行、DENSO 數字碼／HR 正確性有可信驗證、程式與資料均有可重用授權、零新增費用及可維護性。
+
+**初步結論與唯一 Next Move**
+1. Tokyo Datum 是目前可確認的關鍵差異來源之一；EPSG:4301 的 Bessel 1841 與 Mapion 所用轉換參數可由公開 CRS 定義交叉驗證。但尚未證明 Bespired／Saibara 的轉換方向、參數與精度處理完全一致。
+2. *xx 的中心／西南角差異已找到 Saibara 的明確說明；需與基本數字碼分開比較。它不能解釋四個 fixture 的基本碼差異。
+3. Mapion bundle／Area 資料未取得重用許可，且現行條款明列反向工程及未授權二次利用限制；不再沿此路線抽離或重製其程式／資料。
+4. **目前沒有任何候選通過正式採用門檻；Bespired 不採用，Mapion 不作程式／資料依賴，Saibara 只保留人工交叉參考，zenkuni 不作產品整合。**
+5. 唯一下一步：在不複製 Mapion 程式／資料的前提下，使用可合法取得的 EPSG 轉換工具與相同 WGS84 fixture，驗證 Tokyo Datum 轉換對 Bespired 基本碼的影響；並以 Saibara 人工輸出分開核對基本碼與 *xx。若基本碼仍不一致，維持無可採用方案，不自行開發演算法，除非使用者另行授權評估該路線。
+
+本輪僅新增研究證據與限制紀錄；未修改應用程式、測試、DB、Schema、Secrets、Edge Function 或部署，未執行 commit／push。
+
+來源：
+- EPSG:4301 Tokyo CRS：https://epsg.io/4301
+- EPSG:15484 Tokyo to WGS 84：https://epsg.io/15484
+- Saibara Convert GEO（測地系與 *00／*55 說明）：https://tmy.skr.jp/map/convgeo.cgi
+- DENSO MAPCODE 結構與精度：https://www.denso-solution.com/mapcode/en/whats.html
+- DENSO Posting Policy：https://www.denso-solution.com/mapcode/en/ad.html
+- Mapion 使用規約：https://help.mapion.co.jp/smp/info/terms.html
+- Mapion 地圖著作權說明：https://help.mapion.co.jp/faq/map/author.html
+- Mapion Biz API 服務目錄：https://www.mapion.co.jp/sales/service/api/
+
+
+### 2026-12-19 — Mapion 服務查詢入口、輸入能力與 Travel-Companion 資料對接評估（PROPOSED；新優先序）
+
+**本輪方向更正**
+- 使用者指出前一輪把研究重心放在選擇／自行建立轉換器，順序不合理；應先研究既有服務商能否透過正常查詢介面取得 MAPCODE，再評估本專案可提交的資料、查詢命中率及合法通訊方式。
+- 本節取代同日「Tokyo Datum、*xx 精度語意與 Mapion 授權核對」段落中原列的唯一 Next Move（先以 EPSG fixture 追查 Bespired）。歷史證據及停止抽離 Mapion bundle／Area 資料的限制仍有效；不再把 Bespired datum 測試列為目前第一順位。
+- 只調整研究順序，不改 §6 Accepted 產品行為，不代表授權呼叫未文件化 endpoint、擷取網站內容、修改程式或整合服務。
+
+**Mapion 官方網站可用的查詢輸入**
+- 官方搜尋說明列出：地圖、地址、店家／設施、郵遞區號、車站／路線名稱及 MAPCODE。店家／設施可輸入關鍵字，並可加上查詢區域縮小候選；官方提醒名稱需按實際表記輸入，數字與漢字寫法不同可能找不到。
+- 地址搜尋接受日本正式地址；若找不到，會顯示候選地址清單。官方提醒非正式通稱／道路俗稱可能無法搜尋。
+- 郵遞區號可用 7 碼或 3 碼查詢，但結果是地址範圍，不能當成精確設施座標。
+- 車站／路線名稱可搜尋並開啟車站周邊地圖。
+- MAPCODE 查詢說明確認：地圖頁的「＋便利工具 → 地圖 URL」會顯示地圖中心點 MAPCODE；電話帳詳細頁的「詳細情報」也會列出 MAPCODE。
+- 電話帳首頁自稱「電話番号検索サービス」，並稱收錄全國約 900 萬筆主要地點的電話、地圖及地址資料；一般搜尋表單直接輸入電話號碼「0877-75-2121」已實測回傳 5 筆琴平町 POI，證明電話反查可用，但同一總機號碼可能對應神社、寶物館、圖書館等多筆記錄，不能視為唯一鍵。
+- 官方一般搜尋文件未承諾中文名稱查詢。中文名稱可作為使用者原始文字，但不能假定 Mapion 能準確命中；若有可信日文正式名稱，應另列為測試輸入，不應未驗證就自動翻譯後採用。
+
+**Mapion Biz 公開 API 的輸入與回傳**
+- 官方周邊／地標搜尋 API 明確記載：周邊搜尋可用 lat、lon 指定中心座標；可選 radius（1–20,000 公尺，預設 3,000 公尺），也可指定分類及關鍵字。
+- API 的 q 搜尋欄位包含名稱／讀音、地址、電話號碼、分類、最近車站及路線名稱；可選類別包含電話帳店家、地標、車站及混合 POI。
+- 公開回應範例包含 POI code、名稱、讀音、座標、都道府縣／市區町村、地址、郵遞區號、電話號碼及最近車站。這可用來確認候選地點與座標，但公開範例沒有 MAPCODE 欄位。
+- Mapion Biz 公開 API 目錄列有自由文字／最近搜尋、地址目錄、郵遞區號、地標、車站／路線、正反向地理編碼及路線 API；目前公開目錄與範例均未列出座標→DENSO 數字 MAPCODE API，也未證明標準 API 回應會附帶 MAPCODE。
+- 商業 API 公開價格為初期費用 JPY 200,000、月費 JPY 50,000（每月最多 100,000 requests）；頁面提供部分 API 30 日試用及申請完整規格。此方案不符合本專案 NT$0 新增費用限制，除非日後使用者另行變更預算。
+
+**輸入能力矩陣（官方文件可證實程度）**
+
+| 輸入 | 網站查詢 | Biz API | 對 TC 的用途／限制 |
+|---|---|---|---|
+| 日文正式設施名稱 | 支援 | q 名稱欄位 | 適合設施 POI；需以地區上下文消歧 |
+| 日文完整地址 | 支援 | q 地址欄位 | 可定位地址，但地址中心不一定等於設施入口／實際導航點 |
+| GPS latitude／longitude | 可用座標開啟地圖，再由地圖中心查看 MAPCODE | lat／lon 可做周邊 POI 搜尋 | 最符合 TC 既有 Place ID 轉座標流程；但公開 API 沒有證明會直接回 MAPCODE |
+| 郵遞區號 | 支援 | 有郵遞區號搜尋 API | 只能縮小地址區域，精度不足以單獨決定 MAPCODE |
+| 車站／路線名稱 | 支援 | 有車站／路線 API | 適用車站 POI；不等於附近景點 |
+| 電話號碼 | 一般搜尋表單已實測可反查；0877-75-2121 回傳 5 筆 POI | q 搜尋欄位明列電話號碼 | 僅適用有登錄電話的 POI；同一總機可能對應多筆記錄，不是唯一鍵 |
+| 中文名稱 | 官方文件未保證 | 公開文件未保證 | 僅能列為待測輸入，不當成穩定依賴 |
+
+**Travel-Companion 現有資料對接檢查（唯讀 source）**
+- ItineraryItem 已保存 title、location 及選用的 place.placeId；ConfirmedPlace 僅持久保存 Google Place ID。卡片目前沒有持久保存 latitude／longitude、日文正式地址或電話號碼欄位。
+- 地點搜尋候選 PlaceCandidate 會暫時回傳 placeId、displayName 及選用的 address；目前確認地點時只保存 placeId，候選地址不是既有持久化資料。
+- 現有 travel-route Edge 已示範可用 Google Place ID 呼叫 Places Details，FieldMask 取回 location.latitude／location.longitude；既有 Time Zone resolver 亦沿用這個方式取得座標。因此 MAPCODE 研究可把「Place ID → 現有 Google Places Details → WGS84 座標」列為可行資料取得路徑，但本輪不新增呼叫、不擴充保存欄位，也不推定該 API 使用成本／政策可忽略。
+- title／location 是使用者輸入文字，語言可能是中文、日文或其他語言；不保證等同 Google Places 的正式日文名稱或地址。若 Mapion 查詢要靠文字，須先驗證其命中正確 POI 的能力；不能只因畫面文字看似相同就視為同一地點。
+- 目前可確認 TC 最穩定可供後續取座標的既有識別是 Google Place ID；座標可在需要時重新取得。電話號碼、日文正式名稱及日文完整地址不是目前卡片的必要持久欄位。
+
+**五個共同 fixture 的 Mapion 正常網站人工查詢結果（2026-12-19）**
+- 測試方式：使用 Mapion 首頁一般搜尋表單提交日文關鍵字／地址／電話號碼，開啟公開搜尋結果及電話帳詳細頁讀取頁面上顯示的 MAPCODE；未呼叫未文件化 endpoint，未批次擷取或使用 Biz API。
+- 比對基準：右鍵選取同一 fixture WGS84 點位取得的既有 Mapion MAPCODE；電話帳詳細頁的 MAPCODE 是服務商對 POI 記錄提供的值，兩者不同不代表 Mapion 自身錯誤，而是需要確認 POI 記錄中心是否就是使用者想導航的點。
+
+| Fixture | 一般搜尋輸入 | 搜尋結果／詳細頁 | 詳細頁 MAPCODE | 同點位 Mapion 既有碼 | 結果 |
+|---|---|---|---|---|---|
+| TYO-01 東京站周邊 | 東京駅 | 搜尋顯示 15 個車站結果、3,965 個設施結果；東京站詳細頁地址東京都千代田区丸の内 1 | 647 339*68 | 647 380*86 | 不同基本碼；找到正確車站 POI，但 POI 頁不等於指定周邊座標 |
+| TAK-01 高松站 ATM 圖心 | 高松駅 ATM | 138 筆結果；第一筆為香川銀行ＪＲ高松駅 ATM，香川県高松市浜ノ町1-243 2階 | 60 635 628*37 | 60 635 628*37 | 完全一致；此筆證明「地區＋設施類別／關鍵字」可命中正確 POI |
+| KOT-01 金刀比羅宮候選點 | 金刀比羅宮 | 126 筆結果；第一筆為香川県仲多度郡琴平町琴平892-1，電話 0877-75-2121 | 77 352 613*03 | 77 352 613*02 | 基本碼一致，HR 後綴差 1；POI 中心與 fixture 點不是完全同一位置 |
+| MAT-01 松山城天守 | 松山城 | 80 筆結果；第一筆為愛媛県松山市丸之内 | 53 347 065*76 | 53 347 065*78 | 基本碼一致，HR 後綴差 2；搜尋「松山城 天守」反而無結果 |
+| SHK-01 姫鶴平周邊候選點 | 姫鶴平 | 2 筆結果；第一筆為愛媛県上浮穴郡久万高原町西谷自然地名 | 666 161 870*75 | 666 160 654*57 | 基本碼不同；命中的是姫鶴平地名 POI，不是指定山區座標 |
+
+**補充輸入測試**
+- 公開詳細頁的 POI 中心座標與 fixture 座標差距：TYO 約 274m（35.68134893, 139.76602896）；TAK 約 0.96m（34.35067939, 134.04693391）；KOT 約 2.66m（34.18399403, 133.80941793）；MAT 約 3.51m（33.84552957, 132.76573084）。因此 TAK 頁碼恰好相同、KOT／MAT 只差 HR 後綴、TYO 基本碼不同，均與 POI 中心點相對 fixture 點的位置差異一致；不能把 POI 詳細頁碼視為座標轉換器輸出。
+- 高松 ATM 完整地址「香川県高松市浜ノ町1-243 2階」搜尋得到 2 筆設施（香川銀行 ATM、CanDo），證明完整地址能把候選縮小，但同一建物／樓層仍可能有多筆 POI，需再用名稱或類別確認。
+- 金刀比羅宮電話「0877-75-2121」可直接搜尋，結果 5 筆，包含金刀比羅宮、寶物館、圖書館、活動會場及社務所；電話反查已實測可用，但同一總機號碼可能關聯多筆設施，不能視為唯一鍵。
+- 高松站單獨搜尋「高松駅」會出現多個同名車站，首筆甚至是東京都立川市的高松站；加上「香川県高松市」可縮小區域，但仍可能先回傳車站／巴士站，而非目標 ATM。
+- 「松山城 天守」沒有搜尋結果，顯示追加描述詞不一定提升命中率；必須依服務實際索引表記測試，不能假設更長的字串更準。
+- **郵遞區號實測（一般網頁表單）：** 輸入 7 碼 `760-0011`，Mapion 回傳 1 筆地址「香川県高松市浜ノ町」，點選後的地圖連結中心為 `34.3471778, 134.0428694`；該中心是町域／地址範圍代表點，不是高松站 ATM 的 fixture 座標。輸入 3 碼 `760`，Mapion 回傳 79 筆結果（首頁 20 筆），包含高松市多個町域，`浜ノ町` 對應 `760-0011`。此結果證實 7 碼可縮小到町域，3 碼僅能列出大量同郵遞區號前綴地區，兩者都不能單獨指定設施入口或導航點。
+- **完整地址重測：** 一般搜尋表單輸入 `香川県高松市浜ノ町1-243 2階`，結果仍為 2 筆設施：香川銀行ＪＲ高松駅 ATM 與 CanDo，兩筆地址相同。地址能定位建物／樓層，但不能單獨決定同址內的目標 POI；仍需設施名稱或類別消歧。
+- **座標地圖頁重測：** 以既有 TAK-01 WGS84 座標直接開啟 `/m2/15.00/34.350688/134.046934/0/0`，新版 MapLibre 地圖正常載入，頁面顯示地址「香川県高松市浜ノ町１」及周邊車站；本次瀏覽器操作尚未成功從右鍵選單讀出中心 MAPCODE，因此本次只確認座標定位頁可正常載入，不把它記為新的一筆座標取碼成功。既有五點右鍵 MAPCODE fixture 結果仍沿用前述紀錄。
+
+**實測後結論**
+1. 對有登錄的店家／設施，完整日文地址＋具體設施名稱／類別，是目前五點中最有希望的文字查詢組合；TAK-01 已得到完全相同的 MAPCODE，但這是單一成功樣本，不能推論普遍準確率。
+2. 電話號碼確實可由一般搜尋表單查詢，但可能回傳同一電話號碼下的多個 POI；它適合作為輔助辨識欄位，不適合作為唯一識別。
+3. 只有地點名稱時，搜尋可找到正確 POI，但候選數量及同名歧義很高；加上都道府縣／市町村可縮小範圍，仍需核對 POI 類型、地址及地圖位置。
+4. 大範圍自然地名（姫鶴平）及周邊任意座標（東京站周邊）顯示，POI 詳細頁 MAPCODE 可能與使用者指定的實際座標點不同。若產品需求是保存「這個座標點」而非「這個設施 POI」，應以座標定位地圖中心為基準，不可直接用設施頁的 MAPCODE 取代。
+5. KOT-01、MAT-01 的 POI 詳細頁與右鍵點位基本碼一致但 HR 後綴不同；這只能說 POI 位置落在相鄰／不同 HR 子格，不能當成完全相同點位。
+6. 因此目前排序是：精確 WGS84 座標定位（點位語意最佳，但自動化合法取碼介面未確認）＞完整日文地址＋設施名稱／類別（已見成功樣本）＞電話號碼（商業 POI 輔助辨識）＞單獨地名／車站名稱（歧義較高）＞郵遞區號（只縮小區域）。此排序是本輪樣本的工程判斷，不是統計準確率結論。
+
+**HTTP 模擬、網頁擷取與授權界線**
+- 「模擬一般網頁通訊」是傳輸方式，不是獨立授權類型。直接向公開頁面送出正常 HTTP request，與讀取／擷取其回應內容、呼叫未文件化內部 endpoint、複製內容素材，是不同層次，必須分開評估。
+- **已驗證公開 POI 詳細頁可直接 GET 讀取：** Mapion 一般搜尋表單使用 GET，搜尋結果會連到公開電話帳詳細頁。以 TAK-01 的「香川銀行ＪＲ高松駅 ATM」詳細頁為例，直接讀取 URL https://www.mapion.co.jp/phonebook/M18004/37201/ILSP0000445524_ipclm/ ，回應頁面包含 MAPCODE 60 635 628*37，並在地圖初始化資料中包含 lat=34.35067939、lon=134.04693391；與 fixture 座標 34.35068800、134.04693400 幾乎相同。這證明不開啟互動式瀏覽器，也能以公開詳細頁 GET 取得該 POI 的 MAPCODE 與座標；但它只是網站頁面，不是正式 API 規格或服務承諾。
+- 這條 GET 路徑的輸入不是任意座標直接轉換，而是先找到一筆 Mapion POI 詳細頁；POI 的中心座標及 MAPCODE 可能與 TC 想保存的任意座標不同（TYO-01、SHK-01 已出現差異）。因此不能將 POI 詳細頁 GET 等同於已完成任意 WGS84 座標→MAPCODE 轉換。
+- 另從 TAK POI 詳細頁的「大きい地図を見る」連結直接 GET 其座標地圖頁（/m2/15.00/34.35067939/134.04693391/0/0?poi=...）；回應只有 iframe 外殼，沒有可直接讀取的 MAPCODE 文字。這表示「任意座標→地圖中心→MAPCODE」仍未找到靜態 GET 可直接取得結果的證據，不能把 POI 頁的成功外推到座標地圖頁。
+- Mapion 現行規約第 10 條將地圖、文字等內容素材權利歸屬 Mapion／第三方，僅明列允許的個人端末使用／保存等行為；第 12 條第 4 款禁止對內容素材反向工程、反編譯、反組譯或類似行為，第 12 條亦禁止侵害權利及妨礙服務營運。
+- 因此不能推論「HTTP 不開瀏覽器」就自動合法；也不能把網站目前能正常回傳、瀏覽器開發者工具看得到 request、或每分鐘只呼叫一次，當成自動擷取／商業整合授權。未文件化 endpoint 目前沒有穩定性、版本、配額、SLA 或內容再利用契約。
+- Mapion Biz 正式 API 是可詢問授權與服務條件的通道，但公開規格沒有 MAPCODE 欄位，且公開費率不符合 NT$0。若要取得 MAPCODE 自動化取值權，須向 ONE COMPATH／Mapion 明確詢問是否有未列於公開目錄的正式 MAPCODE API 或客製服務，並取得書面授權、輸入／輸出規格、費用、配額、SLA 及資料保存／再利用限制。
+- 在取得明確許可前，維持低頻人工網站查詢作為比對參考；不自動化抓取 MAPCODE、不呼叫未文件化端點、不抽離 bundle／Area 資料、不使用規避存取限制的方法。
+
+**本輪初步判斷**
+1. Mapion 網站端的輸入能力比前輪理解更完整；地址、設施名稱、郵遞區號、車站／路線均有官方說明，地圖中心點亦有官方 MAPCODE 顯示流程。
+2. 若 TC 已有 Google Place ID，透過既有 Places Details 取得 WGS84 座標，是比依賴使用者輸入日文地址更穩定的候選輸入路徑；Mapion 地圖頁能以座標定位，但自動取得 MAPCODE 的合法、文件化介面仍未確認。
+3. Mapion Biz API 可用座標做周邊 POI 查詢、用 q 查名稱／地址／電話等，卻沒有公開證據顯示它回傳 DENSO MAPCODE；且其公開費率不符合零新增費用條件。因此不能把「Mapion 有企業 API」當成已解決 MAPCODE 轉換。
+4. 五個 fixture 的人工網站查詢已完成初步比對：TAK-01 的「高松駅 ATM」POI MAPCODE 與同點位右鍵碼完全一致；KOT-01、MAT-01 基本碼相同但 HR 後綴不同；TYO-01、SHK-01 的 POI 頁碼與指定座標點不同。這證明文字搜尋可以找到 POI，但不能保證 POI MAPCODE 等於使用者指定座標的 MAPCODE。
+5. **已找到一條技術上可行、但尚未取得授權的候選路線：** 一般搜尋可導向公開電話帳詳細頁，該頁可直接以 GET 讀取且 HTML 內容包含 MAPCODE 與該 POI 座標；但這不是正式 API 契約，對內容進行自動擷取／產品再利用的許可仍未確認，因此目前仍不得整合。Mapion Biz 公開 API 未顯示 MAPCODE 輸出且價格不符 NT$0；未文件化內部 endpoint 不採用。
+
+**更新後研究順序與唯一 Next Move**
+1. 以 TC 的實際需求固定語意：若使用者保存的是一個 WGS84 座標點，MAPCODE 必須對應該座標點；POI 詳細頁的 MAPCODE 只代表該 POI 記錄的位置，不能因名稱相同就取代。
+2. 將已驗證的公開電話帳詳細頁 GET 保留為 POI 候選路線：Place ID／日文名稱／地址／電話可協助找出 Mapion POI，再讀取詳細頁的 MAPCODE 與頁面座標；只有當頁面座標與 TC 目標座標符合既定容差時，才可視為同一地點。這仍需服務方授權。
+3. 對任意座標路線，下一項人工驗證是逐一確認五筆 fixture 的 Mapion 地圖中心點及官方「＋便利工具 → 地圖 URL」MAPCODE，並與既有右鍵碼比對；目前已知 /m2/{lat},{lon},16 可將地圖定位到指定座標，但尚未證明有可合法自動化取回 MAPCODE 的公開介面。
+4. 向 ONE COMPATH／Mapion 詢問是否允許產品以 HTTP GET 讀取公開 POI 詳細頁並擷取 MAPCODE／座標，或是否提供正式 MAPCODE API／客製服務；要求書面授權、規格、費用、配額、SLA 及內容再利用限制。未取得明確許可前，不建立自動化抓取或產品整合。
+5. 若服務方不提供可接受的授權／費用，才回到 Bespired／Saibara 或其他本地轉換方案；不得因服務路線受阻就自動授權自行開發。
+- 本輪完成官方文件、TC source 與五點人工網站搜尋；另以單筆公開 POI 詳細頁 URL 做 direct GET 讀取，確認回應內容。未呼叫 Mapion Biz API／未文件化 endpoint，未由 TC Node／Edge 執行自動化查詢或批次擷取，未修改程式、測試、DB、Schema、Secrets、Edge Function 或部署，未執行 Git commit／push。
+
+來源：
+- Mapion 官方搜尋方式總覽：https://help.mapion.co.jp/
+- Mapion 店家／設施名稱搜尋：https://help.mapion.co.jp/search/place.html
+- Mapion 地址搜尋：https://help.mapion.co.jp/search/address.html
+- Mapion 郵遞區號搜尋：https://help.mapion.co.jp/search/postal.html
+- Mapion 車站／路線搜尋：https://help.mapion.co.jp/search/station.html
+- Mapion MAPCODE 查詢與地圖中心點顯示：https://help.mapion.co.jp/search/mapcode.html
+- Mapion 電話帳首頁（電話番号検索サービス與周邊搜尋表單）：https://www.mapion.co.jp/phonebook/
+- TYO-01 東京駅 POI 詳細頁：https://www.mapion.co.jp/phonebook/M06007/13101/ILSP0000660302_ipclm/
+- TAK-01 香川銀行ＪＲ高松駅 ATM 詳細頁：https://www.mapion.co.jp/phonebook/M18004/37201/ILSP0000445524_ipclm/
+- TAK-01 座標地圖頁（直接 GET 僅回傳 iframe 外殼）：https://www.mapion.co.jp/m2/15.00/34.35067939/134.04693391/0/0?poi=ILSP0000445524_ipclm
+- KOT-01 金刀比羅宮詳細頁：https://www.mapion.co.jp/phonebook/M06005/37403/ILSP0000082405_ipclm/
+- MAT-01 松山城詳細頁：https://www.mapion.co.jp/phonebook/M06003/38201/ILSP0000083624_ipclm/
+- SHK-01 姫鶴平詳細頁：https://www.mapion.co.jp/phonebook/M07008/38386/L0653684/
+- Mapion Biz 地圖 API 目錄：https://www.mapion.co.jp/sales/service/api/
+- Mapion Biz 周邊／ランドマーク搜尋 API（含 q、lat、lon、radius、回傳欄位與價格）：https://sasp.mapion.co.jp/sales/contents/v1/search_word_spot.html
+- Mapion Biz 周邊搜尋 API 詳細參數（含 q 可搜尋電話欄位）：https://mbiz-api-doc.mapion.co.jp/apitop/archives/4055/
+- Mapion 現行使用規約：https://help.mapion.co.jp/smp/info/terms.html
+- Travel-Companion 現有資料契約：src/types/trip.ts、src/services/travelRouteService.ts、supabase/functions/travel-route/index.ts
+
+### 2026-12-19 — Mapion 查詢輸入補測與授權風險分層修正（PROPOSED；持續研究）
+
+**本輪實測**
+- Mapion 首頁一般搜尋表單可切換「全国検索、周辺検索、乗換案内、ドライブルート、郵便番号、マップコード」；一般搜尋使用 GET，郵遞區號搜尋使用 `/s/q={query}/t=zip/`。
+- 7 碼郵遞區號 `760-0011` 回傳 1 筆「香川県高松市浜ノ町」；點選後地圖 URL 的中心座標為 `34.3471778,134.0428694`。這是町域／地址範圍定位，不是高松站 ATM 的目標座標。
+- 3 碼郵遞區號 `760` 回傳 79 筆結果，首頁顯示 20 筆，涵蓋高松市多個町域；其中浜ノ町對應 760-0011。證實 3 碼只適合粗略縮小區域，不能決定 POI。
+- 完整地址 `香川県高松市浜ノ町1-243 2階` 重測回傳 2 筆設施：香川銀行ＪＲ高松駅 ATM、CanDo；兩筆地址完全相同。地址可定位建物／樓層，但仍須名稱或類別辨識同址 POI。
+- **五個 WGS84 fixture 的座標直查已完成（5/5）：** 逐一將 fixture 座標帶入 Mapion `/m2/15.00/{lat}/{lon}/0/0` 地圖頁，待地圖載入後觸發該頁 MapLibre 的 contextmenu（地圖右鍵）事件，從 Mapion 自己產生的 popup 讀取中心座標與 MAPCODE。五筆中心座標均與輸入值一致至 6 位小數，MAPCODE 亦全部與既有 Mapion 基準碼完全相同。
+
+  | Fixture | WGS84 latitude, longitude | Mapion popup MAPCODE | 既有基準碼 | 結果 |
+  |---|---|---|---|---|
+  | TYO-01 東京 | 35.681691, 139.769029 | 647 380*86 | 647 380*86 | 完全一致 |
+  | TAK-01 高松 | 34.350688, 134.046934 | 60 635 628*37 | 60 635 628*37 | 完全一致 |
+  | KOT-01 琴平 | 34.183997, 133.809390 | 77 352 613*02 | 77 352 613*02 | 完全一致 |
+  | MAT-01 松山 | 33.845549, 132.765695 | 53 347 065*78 | 53 347 065*78 | 完全一致 |
+  | SHK-01 四國山區 | 33.467509, 132.962500 | 666 160 654*57 | 666 160 654*57 | 完全一致 |
+
+  這是「任意 WGS84 座標 → Mapion 地圖頁 → 地圖中心 MAPCODE」可行的直接證據，不再只是 POI 搜尋或地址反查。此次讀值由 Mapion 正常地圖頁的 contextmenu UI handler 產生 popup；未呼叫 Biz API、未呼叫未文件化 HTTP endpoint，也未自行重算或複製 MAPCODE 演算法。
+- **座標頁穩定性補測：** TAK-01 同一座標在 zoom 10、15、18 的地圖頁都回傳 `60 635 628*37`，中心座標不變，顯示本次樣本的 MAPCODE 不受縮放級別影響。
+- **高精度座標補測：** 輸入 `34.35067939,134.04693391` 時，當前 MapLibre map center 保留 8 位小數，popup 回傳 `60 635 628*37`；Mapion 將網址路徑正規化為 `34.350679/134.046934`（6 位小數）。重新載入正規化網址後，中心座標變為 6 位小數，但此測試點的 MAPCODE 仍相同。這只證明此樣本不受該次四捨五入影響，不能推論所有格網邊界點都安全。
+- **PWA 跨來源讀取測試：** 從 Travel-Companion GitHub Pages origin 對 Mapion `/m2/` 頁面執行一般 `fetch`，瀏覽器回傳 `TypeError: Failed to fetch`；同一 URL 的 HTTP response headers 未見 `Access-Control-Allow-Origin`。將 Mapion 地圖頁放入 iframe 時會觸發 load，且 iframe 存在，但 TC 頁面的 `contentDocument` 為 null，無法直接讀取 Mapion popup DOM。故「純 PWA fetch／iframe 直接讀取 MAPCODE」目前不可行；需評估受控瀏覽器或其他跨來源讀取架構，不能只靠前端 fetch。
+- 官方說明確認郵遞區號可輸入 7 碼或 3 碼；地圖頁「＋便利工具 → 地圖 URL」會顯示地圖中心點 MAPCODE。這是網站已公開說明的正常使用流程，不是未文件化 API。
+
+**Travel-Companion 可提供的搜尋資料**
+- 主要穩定輸入仍是既有 Google Place ID；現有 Places Details 可在需要時取得 WGS84 latitude／longitude。這應作為座標定位的首選輸入，不必要求卡片額外持久保存日文地址或電話。
+- 現有 title／location 可作為 POI 搜尋的輔助文字，但可能是中文或使用者自訂名稱，不保證等於 Mapion 索引的日文正式名稱。
+- 若有可取得的日文完整地址，可搭配設施名稱／類別與都道府縣、市町村做消歧；電話只作輔助；郵遞區號只作區域縮小。
+- 不應把「查到一筆 POI」直接當成座標轉換成功。必須核對 POI 座標與 TC 目標座標；地址、郵遞區號或名稱命中本身不足以證明同點。
+
+**目前輸入優先序（工程判斷，非統計準確率）**
+1. WGS84 latitude／longitude：最符合 TC 實際保存語意；五個共同 fixture 以座標直接開啟 Mapion 地圖頁並觸發頁面右鍵事件，5/5 取得 MAPCODE 且與既有基準完全一致。這是目前最有力的查詢輸入路徑。
+2. 日文完整地址＋設施名稱／類別＋地區：適合尋找 POI；已知 TAK-01 成功，但同地址仍可能有多筆 POI。
+3. 地名／設施名稱＋都道府縣、市町村：可縮小範圍，但有同名與大量結果歧義。
+4. 電話號碼：可輔助商業 POI 識別，但同一總機可能對應多筆記錄。
+5. 郵遞區號：7 碼縮至町域、3 碼回傳大量區域，不能定位設施入口或任意座標。
+
+**授權風險分層修正**
+- 前一輪把「一般網頁查詢」「公開頁面 GET」「擷取並再利用資料」「抽離或重用網站程式／資料」的風險界線寫得過於接近，容易讓人誤以為正常查詢也必須先取得商業授權；此處予以修正。
+- 使用者透過一般公開網頁查詢資料、以正常 HTTP GET 讀取公開頁面，不能僅因為是程式執行就直接判定必須購買 Biz API 或先取得商業授權。這些行為不等同於使用付費企業 API。
+- 但「頁面公開可讀」也不代表對其內容可無限制大量擷取、長期保存、重新展示、散布或作為產品資料來源。評估時應依實際操作（頻率、頁面種類、擷取欄位、保存方式、展示／再利用方式）核對當時有效條款及存取限制；不得繞過登入、驗證、存取控制或其他技術限制。
+- Mapion 條款對內容素材、反向工程／反編譯等另有規範；這主要影響抽離／重用 bundle、Area 資料或複製網站實作，不應被擴大解讀成一般搜尋或正常讀取公開頁面一律禁止。
+- 因此，後續研究可繼續以合理低頻、正常公開介面驗證輸入與輸出能力；在決定把 MAPCODE／頁面資料自動擷取並整合進 Travel-Companion 前，再針對確切使用方式評估條款。此處不預先宣稱已取得產品再利用權，也不以授權問題提前終止技術驗證。
+
+**下一步（更正優先序：先解決 PWA ↔ Mapion 資料交換）**
+1. **第一優先：確認可供 PWA 使用的機器可讀資料交換通道。** 必須同時解決座標送出與 DENSO 數字 MAPCODE 回傳；僅能在人工瀏覽器畫面看到 MAPCODE 不算完成。
+2. Mapion 官方說明使用者可由地圖頁「＋便利工具 → 地圖URL」查看地圖中心點 MAPCODE；但官方個人／企業網站連結規範明確表示不接受以 frame 方式顯示 Mapion。故 iframe 不應列為產品整合方案；本專案既有跨來源 DOM 不可讀是瀏覽器安全限制，另有官方 frame 使用限制。
+3. Mapion 官方公開的 Mapion Biz API 產品頁列出地圖顯示、地圖資訊搜尋、地址／郵遞區號、路線及經緯度轉換等服務，但公開頁面未列出 DENSO 數字 MAPCODE 座標轉換 API。不可把一般地圖 API 或地理編碼 API 誤認為 MAPCODE API。
+4. OpenChatX Home 現有受控 Chrome 工具可操作該主機的瀏覽器 DOM；這是研究／人工代理工具，不是部署在 Travel-Companion PWA 的 runtime。它不能直接成為每位 PWA 使用者的資料交換通道；若要以瀏覽器擴充功能橋接，需另行評估使用者端安裝、權限、手機相容性及資料回傳機制。
+5. Mapcode Foundation 公開 REST API 雖提供座標→JSON 的直接交換介面，但回傳的是 Foundation 英數字 Mapcode，已確認不等同日本車機使用的 DENSO 數字 MAPCODE，因此不是本功能可直接採用的替代 API。
+6. 依序檢查：是否有 Mapion 官方／可用的數字 MAPCODE 機器介面；是否能以現有允許的正常網頁互動建立可控的資料回傳橋接；若兩者都不可行，再比較本地演算法路線。完成資料交換可行性判斷前，暫停格網邊界精度延伸測試及其他次要輸入方式研究。
+7. 維持 NT$0 新增費用、每地點保存時最多一次轉換；不呼叫付費 Biz API、不安裝新套件、不批次掃描網站。
+
+**本輪界線**
+- 僅核對 Mapion 官方說明、官方連結／frame 政策、Mapion Biz 公開 API 服務目錄及現有 OpenChatX 受控瀏覽器能力；未呼叫 Mapion Biz API、未呼叫未文件化內部 endpoint、未批次擷取。
+- 未修改應用程式、測試、資料庫、Schema、Secrets、Edge Function 或部署；未執行 Git commit／push。
+
+來源：
+- Mapion 官方 MAPCODE 查詢說明：https://help.mapion.co.jp/search/mapcode.html
+- Mapion 官方地圖中心點與地圖 URL 說明：https://help.mapion.co.jp/map/fs/other.html
+- Mapion 個人網站連結規範（明確不接受 frame 顯示）：https://help.mapion.co.jp/link/indivisual.html
+- Mapion 企業／團體連結規範：https://help.mapion.co.jp/link/company.html
+- Mapion Biz 公開 API 服務目錄：https://www.mapion.co.jp/sales/service/api/
+- Mapion Biz API 範例：https://www.mapion.co.jp/sales/service/api/sample/
+- Mapion 首頁一般搜尋表單：https://www.mapion.co.jp/
+- Mapion 現行使用規約：https://help.mapion.co.jp/smp/info/terms.html
+
+### 2026-12-19 — Mapion 新版 MAPCODE 產生機制確認（資料交換調查）
+
+**結論：Mapion 新版 `/m2/` 的 DENSO 數字 MAPCODE 是由瀏覽器端 JavaScript 計算，不是呼叫一個 MAPCODE HTTP API 再接收結果。** 這修正了前一輪「可能還有未找到的 Mapion MAPCODE endpoint」的假設。
+
+**實際證據：**
+- 以受控 Chrome 開啟高松座標頁：`https://www.mapion.co.jp/m2/15.00/34.350688/134.046934/0/0`；目前載入的前端 bundle 為 `https://www.mapion.co.jp/m2/static/js/main.dca71190.js`。
+- 讀取該頁實際載入的 bundle，找到 `function vs(e,t)`：預設輸出精度參數為 9；先以 Proj4 將 WGS84 `EPSG:4326` 轉為 Tokyo Datum `EPSG:4301`，再將座標換算成角秒（向下取至 0.001 秒），依內嵌 `Mn.Area` 區域表找出區域索引，計算 30 秒格網碼及 `*xx` 子格網尾碼，最後組成數字 MAPCODE 字串。
+- `Mn.Area` 與轉換函式都存在於下載的前端 bundle；這段 MAPCODE 產生流程沒有對應的 fetch／XHR／JSONP 呼叫。當前頁面 Network resource 可見 POI、ReverseGeocoder、地圖圖磚、天氣及高程等請求，但沒有 MAPCODE request。這表示 MAPCODE 是頁面本機計算結果，不是漏抓到一個 MAPCODE response。
+- 目前實際操作右鍵尚未成功在新版頁面顯示 popup，因此本輪沒有宣稱已由 UI 讀出新的 MAPCODE 樣本；但前端函式本身已足以確認計算是在 client-side 執行。舊版／先前五點 5/5 的結果仍保留為既有證據，不把它冒充為本輪新版 UI 的重新驗收。
+- 同一 bundle 的 popup 建構程式會先顯示「マップコード 計算中...」，再直接呼叫 `vs(lat,lng)`，將結果寫入 popup 節點的 `data-mapcode` attribute；點擊複製時才從該 DOM attribute 取值。這是可辨識的頁面資料出口，但只存在於 Mapion 自己的頁面 DOM。
+
+**對 PWA ↔ Mapion 資料交換的影響：**
+1. PWA 直接 fetch Mapion 頁面仍受 CORS 阻擋；即使載入頁面，iframe 也無法讓 PWA 讀取跨來源 DOM，且 Mapion 官方規範不接受 frame 顯示。因此不能把 `vs()` 當作 PWA 可直接呼叫的 API。
+2. 目前未找到 Mapion 對外公開的 machine-readable MAPCODE API；新版頁面實際證據進一步顯示，MAPCODE 本身不需要 server request。
+3. **瀏覽器擴充功能橋接在技術上有明確可行點：** 使用者端 extension 可在 Mapion 頁面內讀取 popup 的 `data-mapcode`，再透過 extension messaging／`window.postMessage` 將數字 MAPCODE 傳回 PWA；PWA 可將座標放進 Mapion URL 作為輸入。但這需要使用者安裝 extension、授予網站權限並維持頁面互動；一般 Android Chrome／手機 PWA 不能假定支援此 extension，因此不能視為全平台產品解法。
+4. OpenChatX Home 受控 Chrome 只能證明研究主機能操作頁面，不會自動替每位 PWA 使用者提供 extension 或回傳通道。
+5. Mapion bundle 的程式及 `Mn.Area` 資料屬網站自身實作。一般正常公開頁面查詢不等於未授權，但若要抽離、複製或重新使用其程式／資料，需另外核對使用規約及權利；本輪沒有複製該 bundle、區域表或把它納入專案。
+
+**新增候選：Japan Mapcode 第三方 JSON API（尚未核准採用）**
+- 第三方 GitHub Gist 曾記錄舊 DENSO 網域 `post.denso-communications.jp/dn/navicon_start.php` 可用 POST 座標取得 HTML MAPCODE；但本輪直接開啟該網址時，已導向「網域出售中」頁面，舊端點不可視為現行可用服務。這是第三方歷史紀錄，不是 DENSO 官方 API 文件。
+- 同一 Gist 提及 `japanmapcode.com`。本輪實際開啟其現行網站，讀取其前端 JavaScript，確認 API base URL 為 `https://api.japanmapcode.com`，座標轉換路徑為 `GET /mapcode?lat={latitude}&lng={longitude}`。
+- 從 Japan Mapcode 網站自身 origin 呼叫該 endpoint 成功，HTTP 200 JSON 回應格式為 `{success:true,data:{mapcode:"3 434 300*71"}}`；回傳為 DENSO 數字型 MAPCODE 格式（數字分組及 `*xx`），不是 Mapcode Foundation 的英數字格式。另以網站公開的高千穗峽與萬座毛頁面座標交叉測試，API 分別回傳 `330 711 671*87`、`206 312 128*16`，與網站公開頁面顯示的 MAPCODE 完全一致。這證明 API 與該網站自身顯示流程一致，但尚未與 Mapion／DENSO 官方獨立基準或本專案五個共同 fixture 逐一核對，也不代表服務 SLA／正式可用性。
+- 從 Travel-Companion PWA origin `https://ghub-howard29.github.io/Travel-Companion/` 直接 fetch 同一 API 時，瀏覽器回報 `TypeError: Failed to fetch`。檢查 PWA 的 CSP meta policy，`connect-src` 只允許 `'self'`、Supabase、上傳圖片來源，未包含 `https://api.japanmapcode.com`；Network resource 也沒有產生該 API request，因此**PWA 當前失敗的直接原因已確認是 CSP connect-src 阻擋**，不是已證實的 CORS response。
+- 為分離 CSP 與 CORS，再從沒有相同 CSP 限制的 `https://example.com` 頁面呼叫同一 API，仍回報 `TypeError: Failed to fetch`；從 `https://japanmapcode.com` 自身 origin 則 HTTP 200。這表示 API 很可能另有 origin/CORS 限制，但本輪未取得原始 response header，尚不能斷言其精確 allowlist。即使未來把 API 網域加入 PWA CSP，也不能假定 browser fetch 就會成功。
+- Japan Mapcode 隱私政策最後更新 2026-07-14，明列使用者輸入的地點、座標及 MAPCODE 搜尋詞會用於服務改善與統計；另有 IP abuse／crawl detection、GA4 及 Google AdSense。若由本專案呼叫 API，必須把旅程地點座標傳給第三方服務；不可把政策中「不傳送精確位置」的敘述誤解為不包含使用者主動輸入的座標查詢。
+- 本輪未找到該 API 的公開 developer documentation、明確 rate limit、SLA、費用／商用條款或正式支援承諾。網站可正常使用、API 回傳 JSON，不等於允許第三方 PWA 長期直接整合；需先查明服務營運者條款與資料處理政策。
+
+**目前判斷與唯一下一步：**
+- Mapion 本身沒有可由 PWA 直接呼叫的公開 MAPCODE 機器介面；其前端本地計算與跨來源 DOM 限制仍成立。
+- Japan Mapcode 是目前第一個實測可回傳 DENSO 數字格式 JSON 的候選 API，值得優先評估；但 PWA origin 直連失敗，且 API 非 DENSO 官方、無公開整合規格。若要驗證後端代理可行性，須先查明服務條款／營運者聯絡回覆、費用及資料處理，再測試後端單次呼叫與正式五點 fixture；不得直接把它接入正式程式或批次使用。
+- 下一步先完成 Japan Mapcode API 的使用條款／營運者／費用／穩定性確認，並確認 API 的 CORS origin 規則；PWA 自身的 `connect-src` 阻擋已確認，若要 browser 直連，還需同時滿足 CSP 與 API CORS。若條件不成立，再回到 DENSO 官方可用方案或桌面 extension。不得直接複製 Mapion bundle／`Mn.Area`，也不回頭做格網邊界精度延伸。
+- 本輪僅檢視公開頁面載入的前端程式與網路資源；未呼叫 Mapion Biz API 或 Mapion 未文件化內部 endpoint；僅以三筆公開測試座標驗證 Japan Mapcode 第三方 JSON endpoint。未修改程式／測試／DB／Schema／Secrets／Edge Function／部署，未 commit／push。
+
+來源：
+- Mapion 新版頁面前端 bundle（本輪實際載入）：https://www.mapion.co.jp/m2/static/js/main.dca71190.js
+- Mapion 現行使用規約：https://help.mapion.co.jp/smp/info/terms.html
+- DENSO MAPCODE 官方說明：https://www.denso-solution.com/mapcode/
+- DENSO 官方說明 MAPCODE 搜尋／使用免費，並以 1,162 個 zone、每 zone 900 blocks、每 block 900 units 說明基本結構；支援 HR 的導航可再細分至約 3 m 的 S core：https://www.denso-solution.com/mapcode/whats.html
+- DENSO 官方網站刊載政策：網站／電子媒體刊載 MAPCODE 不需事前申請，但須依規範標示 MAPCODE、建議使用 Logo，並在媒體適當位置加入 DENSO 註冊商標聲明：https://www.denso-solution.com/mapcode/ad.html
+- DENSO 官方已查頁面未提供座標轉換 API／SDK 文件；目前只能確認免費搜尋／使用／刊載，不可推論有公開程式介面。
+- Nissan 導航手冊對數字 MAPCODE 與 `*xx` 的說明：https://www.nissan.co.jp/OPTIONAL-PARTS/NAVIOM/MOP/manual_T00NA-JG05A-12.pdf
+- EPSG:4301 Tokyo Datum 定義：https://epsg.io/4301
+- Japan Mapcode 現行網站與公開使用說明（自稱個人專案）：https://japanmapcode.com/en/whats
+- Japan Mapcode 隱私政策（2026-07-14 更新）：https://japanmapcode.com/en/privacy
+- Japan Mapcode 公開地點頁面（API 結果交叉核對）：https://japanmapcode.com/en/place/ChIJLwml_t0sRzURix_JnSldeVg（高千穗峽）；https://japanmapcode.com/zh-TW/place/ChIJ-adBh3gD5TQRGFnnzG897N8（萬座毛）
+- 第三方歷史 Gist（記錄舊 DENSO endpoint 及 Japan Mapcode）：https://gist.github.com/thany/a21281f2d9847d1c94c8c9d8a2447968
+
+**2026-12-19 — Mapion 瀏覽器自動化橋接 PoC（頁面 runtime 驗證；獨立 Node 程式尚待執行）**
+
+**本輪實際驗證**
+- 重新開啟 Mapion 高松座標頁：`https://www.mapion.co.jp/m2/15.00/34.350688/134.046934/0/0`。確認新版頁面載入 MapLibre canvas，並以 React fiber 檢查到 Mapion 地圖元件保存的 MapLibre instance。
+- 從當前載入的 `main.dca71190.js` 找到 Mapion 自己註冊的 `contextmenu` handler：它建立 `.custom-popup-content`，約 200 ms 後呼叫頁面內部 `vs(lat,lng)`，並把結果寫入 `#popup-item-mapcode[data-mapcode]`。
+- 透過該頁 MapLibre instance 觸發 Mapion 原有的 `contextmenu` handler，成功讀取 DOM 結果：輸入中心座標 `34.350688, 134.046934`，頁面回傳數字 MAPCODE **`60 635 628*37`**。Popup 同時顯示相同 MAPCODE。這是本輪新版 Mapion 頁面實際執行計算並由 DOM 讀回的成功證據；不是直接呼叫第三方 API，也沒有複製其 MAPCODE 演算法。
+- 先前以 CDP 右鍵 mousePressed／mouseReleased 未成功顯示 popup；本輪成功方式是呼叫 MapLibre map instance 的既有 `fire('contextmenu', ...)`，讓 Mapion 已註冊的頁面 handler 執行。故目前驗證的是頁面 runtime 橋接可行，尚未證明一般滑鼠右鍵事件、headless Chrome 或整支 Node 程式已端到端成功。
+- 新增獨立研究原型 `scripts/prototypes/mapion-coordinate-bridge.mjs`：使用 Node 22 原生 fetch／WebSocket 與 Chrome DevTools Protocol，建立暫時分頁、導向帶座標的 Mapion URL、觸發頁面 handler、讀取 `data-mapcode`，最後關閉暫時分頁及 WebSocket。沒有新增 npm dependency、沒有修改正式 PWA、資料庫、Edge、Secrets 或部署。
+- 原型目前使用 Mapion React component 的私有 fiber／hook 位置取得 MapLibre instance；這是易變的內部實作細節，Mapion 更新後可能失效。原型檔已建立，但本輪沒有在具備可控 Node shell／獨立 headless Chrome 的環境執行該檔，因此**獨立程式端到端狀態仍為 NOT YET VERIFIED**。目前唯一成功實測的是受控 Chrome 現有 Mapion 頁面的 runtime handler 與 DOM 讀回。
+
+**對 PWA 無感執行的判斷**
+- 若把此 Node 原型放在伺服器／受控主機執行，並以無頭 Chromium 啟動，瀏覽器程序與暫時分頁可在背景運作；完成後關閉分頁／程序，只把 MAPCODE JSON 回傳 PWA。使用者端不必開啟 Mapion 頁面，也不會看到瀏覽器視窗。
+- 這不等於在 PWA 本身執行瀏覽器自動化。一般 PWA／Service Worker 無法自行啟動或控制另一個 Chrome、讀取 Mapion 跨來源 DOM，亦不能把本機 Node 程式當成前端功能。要有無感體驗，必須有可執行 Node／Chromium 的後端服務或受控執行環境，PWA 只負責送出座標並接收回應。
+- 因為目前 PoC 依賴 Mapion 私有 React／MapLibre runtime，後端化之前仍需確認 headless 環境可載入頁面、Mapion 是否接受此類自動化流量、執行時間與併發限制，以及失敗／timeout／頁面改版的回退策略。不得宣稱此方法已具備正式服務穩定性。
+- 這條路徑可先繼續做隔離原型驗證；它不會因成功而自動取得正式 PWA 整合、部署或批次呼叫授權。
+
+**目前狀態與下一步**
+- PWA ↔ Mapion 的資料交換路徑已有初步技術證據：座標可由 Mapion URL 輸入；Mapion 自己執行計算；結果可從該頁 DOM 的 `data-mapcode` 讀回。這比「PWA 直接 fetch Mapion API」更接近使用者要求的收發流程。
+- **下一步唯一工作：** 在已確認的家用／公司主機 Node 22 環境，以獨立 headless Chrome 啟動方式實際執行 `scripts/prototypes/mapion-coordinate-bridge.mjs`，用同一高松座標驗證 JSON 回傳、暫時分頁自動關閉，再測一個不同日本座標確認輸入座標確實會改變輸出。若私有 fiber hook 不穩定，先改用 Mapion頁面可見 UI 事件／更穩定的 DOM 行為，不複製 bundle。
+- 本輪新增一份隔離研究原型及文件證據；未修改正式應用程式／測試／DB／Schema／Secrets／Edge Function／部署，未 commit／push。
+
+### 2026-12-19 — 專案 Node runtime 確認與 Headless runner 自啟動封裝
+
+**環境更正**
+- 依專案 `AGENTS.md` 的 Node.js Rule，先確認主機 `HOWARD-NEWPC`，再使用明確指定路徑 `C:\nvm\v22.23.2\node.exe`；同一命令程序將 `C:\nvm\v22.23.2` 放到 PATH 最前端。
+- 實際解析路徑為 `C:\nvm\v22.23.2\node.exe`，`node -v` 為 `v22.23.2`，`npm -v` 為 `10.9.8`，符合專案規則。
+- 前一輪讀到的 `v22.18.0` 是 OpenChatX 內建 Runtime，不是專案 Node；不得再把該值當成專案版本或據此搜尋／推測另一個 Node 安裝路徑。
+
+**Headless runner 封裝**
+- 新增 `scripts/prototypes/mapion-headless-runner.mjs`，將 Chrome 啟動／退出納入單一 Node 程序：建立隔離暫存 profile、以 `--headless=new` 和 `--remote-debugging-port=0` 啟動隱藏 Chrome、讀取 Chrome 產生的 `DevToolsActivePort`、呼叫既有 `mapion-coordinate-bridge.mjs`，最後關閉本輪 Chrome process tree 並刪除暫存 profile。
+- CDP 改用動態 port，不再依賴固定 9223；Chrome 路徑可由 `MAPION_CHROME_PATH` 指定，Windows 預設使用本機 Chrome 安裝位置。子程序沿用目前 Node 的 `process.execPath`，不會重新解析到 OpenChatX runtime。
+- 首次自啟動測試已成功取得高松 `60 635 628*37`，但 Windows 在 Chrome Crashpad 尚未釋放檔案時回報 `EBUSY`。已加入延遲及 `fs.rm` retry，再次執行成功，JSON 正常輸出且程序以 exit code 0 結束。
+- 清理後再次檢查：`mapion-headless-*` 暫存 profile 數量 0、本輪 Chrome process 數量 0、相關 listener 數量 0。兩支原型程式均通過 `node --check`。
+- 這代表目前已有「單一 Node CLI 自行啟動 Headless Chrome、取得 MAPCODE JSON、自動清理退出」的可重複原型；尚不是 HTTP service，也未接入 PWA。
+
+**範圍**
+- 本輪依使用者指示不執行離島或 Zone 邊界測試；不修改正式 PWA、測試套件、DB、Schema、Secrets、Edge Function、部署或 Git commit／push。
+
+**下一步**
+- 此項已於 2026-12-19 完成初步評估；最新架構比較、HTTP 契約草案、主機部署條件及未解阻塞見下方「受控 HTTP 背景服務介面評估」。
+
+### 2026-12-19 — 受控 HTTP 背景服務介面評估（歷史候選；已由同機 localhost 方向取代）
+
+> 狀態註記（2026-12-19）：本節保留當時 Edge＋HTTPS Tunnel＋遠端 Node Worker 的比較紀錄；使用者後續明確偏好由開啟 PWA 的同一台 Windows 電腦執行查詢，避免額外 24 小時主機。本節架構與 Quick Tunnel 下一步不再是目前執行方向，改以本文最新「同機 localhost Worker PoC」紀錄為準。
+
+**評估範圍與現況證據**
+- 本輪只評估現有 mapion-headless-runner.mjs 如何成為 PWA 可呼叫的背景服務；不修改 PWA、Edge Function、DB、Schema、Secrets、部署或 Git commit／push。
+- 本機 PWA 已透過 supabase.functions.invoke() 呼叫 Edge Function（例如 src/services/travelRouteService.ts）；travel-route 在 verify_jwt=false 下自行以 auth.getUser(token) 驗證登入者，再核對 admin_users 的 super_admin／該旅程 trip_editor 權限。可沿用這種「閘道 JWT 驗證＋旅程權限檢查」模式，不讓瀏覽器持有後端服務密鑰。
+- Supabase 官方限制：Edge Function 使用 Deno runtime，每個 worker 256 MB、CPU 2 秒、request idle timeout 150 秒（Free plan wall-clock 150 秒，付費方案 400 秒）。這適合做認證、輸入驗證及 HTTP 轉送，不適合在 Edge Function 內啟動 Chrome／Node runner。
+- 本機實際環境：主機 HOWARD-NEWPC，Chrome 安裝存在；cloudflared 目前未安裝。專案 Node 路徑仍依 AGENTS：C:\nvm\v22.23.2\node.exe（v22.23.2／npm 10.9.8）。
+- 現有 runner 已自動啟動／清理 Chrome，但 bridge 子程序等待目前沒有明確的整體執行 deadline；HTTP service 化前必須補上 request timeout、子程序逾時終止及 Chrome/profile 最終清理保證。這是服務化的必要工作，不代表本輪已修改 runner。
+
+**架構比較**
+1. **PWA 直接呼叫 Node Worker：不建議。** Worker 若直接暴露給瀏覽器，需自行重做使用者／旅程權限驗證；任何放在 PWA 的共享密鑰都可被使用者取得。CORS 只限制瀏覽器跨來源讀取，不是認證或授權機制。
+2. **PWA → Supabase Edge Function → Node Worker：建議的目標架構。** PWA 只呼叫 Supabase Function；Edge Function 驗證 Supabase 使用者 JWT、沿用旅程管理權限檢查、驗證座標，再以 server-side secret 呼叫 Worker。Worker 只接受服務對服務請求，執行既有 Headless runner 並回傳 JSON。瀏覽器不直接接觸 Worker，因此 Worker 不需要開放 PWA CORS。
+3. **把 Chrome 放進 Supabase Edge Function：排除。** Edge runtime 是 Deno isolate，資源限制及執行模型不適合啟動／管理本機 Chromium process tree；應保留 Chrome 在獨立 Node 主機。
+
+**最小 HTTP 契約草案（Edge → Worker；尚未定案）**
+- Method／path：POST /v1/mapcode/convert
+- Headers：Content-Type: application/json、Authorization: Bearer <server-only token>、X-Request-Id: <UUID>。
+- Request JSON：
+
+      {
+        "requestId": "uuid",
+        "latitude": 34.350688,
+        "longitude": 134.046934
+      }
+
+- Success（HTTP 200）：
+
+      {
+        "requestId": "uuid",
+        "latitude": 34.350688,
+        "longitude": 134.046934,
+        "mapcode": "60 635 628*37",
+        "provider": "Mapion page runtime",
+        "experimental": true
+      }
+
+- Error 使用穩定分類：INVALID_REQUEST（400）、UNAUTHORIZED（401）、RATE_LIMITED（429，附 Retry-After）、MAPION_TIMEOUT（504）、MAPION_UNAVAILABLE／INVALID_MAPCODE_RESPONSE（502）。不得在錯誤回應中回傳 Chrome profile 路徑、內部 token 或敏感環境資訊。
+- Worker 僅接收 latitude／longitude／requestId；不需要使用者 email、Trip 內容或 Place ID。Trip 權限在 Edge 層完成，減少資料傳遞。
+
+**安全、併發及時間控制**
+- Worker 只綁定 127.0.0.1，外部入口由 tunnel 轉送；不可直接監聽 0.0.0.0 或開放路由器 inbound port。
+- Worker 僅允許 Edge Function 使用的 server-side bearer token；token 只存在 Supabase Function Secret 與 Worker 本機環境，不得寫入 PWA、repository 或 log。以 HTTPS tunnel 傳輸；支援輪替 token。
+- Edge Function 應先驗證登入者及該旅程管理權限，再轉送 Worker；Worker 再獨立驗證服務 token。CORS 只配置在 PWA → Supabase Edge 這一段。
+- Worker 同時間只執行一個 Chrome job；同一 requestId 重送應去重。依既有評估限制控制最多每分鐘一次；冷卻期間回 429／Retry-After，不無限制排隊、不併發啟動多個 Chrome。
+- Worker 為整個 runner 設定硬性 deadline（初步建議 45 秒），逾時終止 bridge 與本次 Chrome process tree，並清理 profile；Edge 對 Worker 設較短於 Supabase 150 秒 idle timeout 的總 timeout（初步建議 60 秒）。實際值需以實測 p95 延遲校準。
+- Edge 轉送失敗／Worker 離線／逾時時，回傳可分類的 retryable error；遵循既有 MAPCODE 產品規則，不得保留與新座標不一致的舊碼，後續只能依目前已保存座標補轉。
+
+**零新增費用部署比較**
+- **短期驗證：Cloudflare Quick Tunnel。** 官方文件確認不需 Cloudflare 帳號或網域，可將本機 HTTP 服務暫時公開為隨機 trycloudflare.com HTTPS URL；但 URL 每次重啟會變更、停止程序即失效、沒有 uptime 保證，適合一次性串接驗證，不適合正式 PWA 固定 endpoint。任何知道 URL 的人都可能嘗試存取，因此 Worker bearer token 仍不可省略。
+- **穩定服務：Cloudflare Named Tunnel。** Tunnel 服務列為 all plans 可用，採主機向外連線，不需公開 IP／入站防火牆；但公開 hostname 的設定前提包含 Cloudflare 帳號及已加入 Cloudflare 的網域。若使用者已持有符合條件的網域，Tunnel 本身可不增加付費方案；若沒有，網域成本尚未確認，不能宣稱整體一定 NT$0。
+- **Worker 主機：現有 HOWARD-NEWPC。** 不增加雲端 VM／付費 API，且已有指定 Node 與 Chrome；但它是單點服務，必須保持開機、網路連線、Node Worker 與 cloudflared 常駐。睡眠、關機、Windows 更新或家用網路中斷都會使 MAPCODE 轉換暫時不可用。這符合「零新增主機費」的候選，不等於 24/7 SLA。
+- **雲端 Node／Chromium 主機：目前不選。** 未找到可在不增加費用前提下，保證常駐 Chromium、穩定外部呼叫與足夠執行時間的現成服務；免費額度／冷啟動／休眠限制未完成驗證，不應假設免費託管可承擔正式流程。
+
+**初步結論**
+- 目標架構採候選 **PWA → Supabase Edge Function（JWT／trip 權限／輸入驗證）→ HTTPS Tunnel → HOWARD-NEWPC Node HTTP Worker → 現有 Headless runner**；Edge 不啟動 Chrome，PWA 不直接呼叫 Worker。
+- 第一個串接 PoC 可用 Quick Tunnel，不需先購買網域；正式穩定 endpoint 則以「使用者已有 Cloudflare 管理網域」為條件評估 Named Tunnel。若沒有既有網域，NT$0 穩定公開入口尚未證實。
+- 當時評估曾將 Mapion 網頁自動化使用權列為產品採用阻塞；依使用者後續補充，本專案為個人非商業使用、不轉售資訊，後續技術 PoC 不再把額外商業授權或授權確認列為前置阻塞。此處保留原評估脈絡，不擴大成新的授權要求。
+- 本輪未安裝 cloudflared、未啟動 HTTP server／tunnel、未建立 Edge Function／Secrets、未修改 PWA／DB／部署；未執行 Git commit／push。
+
+**當時下一步（已被同機 localhost 方向取代）**
+- 原提案為先做本機 Node HTTP Worker，再以 Quick Tunnel 做遠端串接；使用者後續改選同一台 Windows 電腦 localhost 直接供 PWA 呼叫，因此不安裝 cloudflared、不建立 Tunnel、不增加 24 小時主機。實際執行結果與目前下一步見下方最新紀錄。
+
+來源：
+- Supabase Edge Function limits：https://supabase.com/docs/guides/functions/limits
+- Supabase Edge Function architecture：https://supabase.com/docs/guides/functions
+- Cloudflare Tunnel（all plans）：https://developers.cloudflare.com/tunnel/
+- Cloudflare Quick Tunnels（無帳號／網域、僅測試）：https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/
+- Cloudflare Named Tunnel setup（公開 hostname 需 Cloudflare 帳號及網域）：https://developers.cloudflare.com/tunnel/get-started/
+
+### 2026-12-19 — 同機 localhost Mapion Worker PoC（使用者授權；未整合正式 PWA）
+
+**使用者方向與範圍**
+- 使用者偏好由「正在開啟 Travel-Companion PWA 的同一台 Windows 電腦」執行 Node／Headless Chrome，不增加另一台 24 小時主機。
+- 本次授權建立獨立 localhost Worker 原型與本機測試；不代表正式 PWA／Edge 整合、Windows 登入自啟、產品 token 配對或部署已核准完成。
+- 目前候選流程：同一台電腦上的 Chrome／Edge PWA → `http://127.0.0.1:<port>` → Node localhost Worker → 既有 Headless runner → 隱藏 Chrome → Mapion → MAPCODE JSON。**不經 Supabase Edge、不使用 Tunnel、不需要第二台主機。**
+- 舊節「受控 HTTP 背景服務介面評估」保留作歷史比較；其中 Edge＋Quick／Named Tunnel 架構及 Quick Tunnel 下一步已被本方向取代。
+
+**新增原型**
+- 新增 `scripts/prototypes/mapion-local-worker.mjs`，Node 原生 HTTP server，只能 bind `127.0.0.1`；拒絕其他 bind host，並核對 Host hostname／port，避免 DNS rebinding 將外部網域導向 loopback。
+- `GET /health` 回報原型服務狀態；`POST /v1/mapcode/convert` 僅接受 `requestId`、`latitude`、`longitude`，不接收 Trip／使用者資料。
+- CORS 使用精確 Origin allowlist，預設為 `https://ghub-howard29.github.io`；只允許 GET／POST 及 Authorization／Content-Type，支援瀏覽器送出的 Local Network Access 舊式 private-network preflight header。CORS 不作為認證。
+- Worker 以環境變數 `MAPION_WORKER_TOKEN` 接受至少 32 字元的 Bearer token，採固定時間比較；Token 不寫入 PWA source、repository 或 log。測試時由本機程序注入一次性 token。
+- 目前尚未完成 PWA 安全配對／取得短期 token 的流程；不可把環境變數 token 硬編碼到前端。正式整合前仍需設計使用者明確觸發的本機配對方式，且不能讓未授權頁面只靠 CORS 就呼叫轉換。
+- Worker 同時只執行一個轉換；全域冷卻 60 秒；同一 requestId／相同座標在 5 分鐘內去重，requestId 重用但座標不同回 409；冷卻或忙碌回 429／Retry-After。
+- 只做日本群島的粗略座標外框檢查（lat 20–46、lon 122.9–154.3），可先拒絕明顯台灣／境外座標；這不是日本行政邊界或 Zone 判定。既有產品時區／地點資格條件仍須由 PWA 呼叫端遵守，不可用此粗略外框取代。
+- MAPCODE 格式及回應座標由 Worker 再驗證；錯誤使用穩定分類，包括 INVALID_REQUEST、UNAUTHORIZED、RATE_LIMITED、MAPION_TIMEOUT、MAPION_UNAVAILABLE、INVALID_MAPCODE_RESPONSE。
+- Worker 對整支 runner 設 45 秒硬逾時；為保留清理時間，runner 的 CDP 啟動等待縮至 10 秒、Mapion bridge 等待縮至 25 秒，讓 runner 能在 Worker deadline 前執行 finally、終止 Chrome process tree 並清除暫存 profile。相關修改僅在獨立 prototype scripts。
+
+**驗證結果**
+- 新增 `scripts/prototypes/mapion-local-worker.test.mjs`，Node test runner **11 passed／0 failed**：loopback bind／弱 token 拒絕、health、CORS preflight、Origin／Host 防護、Bearer 驗證、輸入白名單及粗略座標框、JSON 回應、requestId 去重／衝突、單工／每分鐘冷卻、runner 逾時終止、回傳座標／碼值格式驗證。
+- 真實 HTTP 整合測試使用獨立背景 Worker process 及臨時 port：`/health` HTTP 200、PWA origin preflight HTTP 204；POST 透過 Headless Chrome／Mapion 成功回傳高松 `60 635 628*37`，requestId／輸入座標一致。
+- 整合測試結束後，Worker listener 數量為 0；Mapion 暫存 profile 測試前後均為 0。另以既有 runner 單獨重跑高松，仍成功取得相同 MAPCODE。
+- Node 執行環境：HOWARD-NEWPC，`C:/nvm/v22.23.2/node.exe` v22.23.2／npm 10.9.8。
+
+**尚未驗證／未實作**
+- 尚未從實際 Chrome 中的 HTTPS PWA tab 發出 fetch；瀏覽器管理工具本輪無法建立 tab。因此 Chrome Local Network Access 權限提示、使用者授權後的真實瀏覽器 CORS／fetch 行為仍未驗證。PowerShell preflight 成功不能替代此項驗證。
+- 尚未建立 Windows 登入自動啟動／背景常駐管理；本輪 Worker 是受控啟動並在測試後停止。
+- 尚未建立 PWA token 配對流程、尚未修改 PWA、Edge Function、DB、Schema、Secrets；未安裝 cloudflared、未建立 Tunnel、未部署、未 commit／push。
+- 本機 Worker 目前沒有 Supabase 使用者 JWT／Trip 權限判斷；因它只接受 loopback 請求且仍是原型，正式 PWA 整合前必須讓既有 PWA 儲存／權限流程作為唯一呼叫入口，並完成 token 配對與呼叫端安全驗證。不能把目前原型描述成已具備正式產品安全性。
+
+**目前結論與唯一 Next Move**
+- 已證明同一台 Windows 電腦可同時提供 PWA 的 localhost HTTP 入口，並在背景啟動 Headless Chrome、取得 MAPCODE JSON、完成後清理程序；不需要 24 小時第二台主機或 Tunnel。
+- 下一步先用實際 Chrome PWA tab 驗證 Local Network Access permission 與 HTTPS → localhost fetch；再設計最小本機配對 token 生命週期及 Windows 登入自啟。這兩項完成前不修改正式 PWA／Edge／DB，不宣稱已完成無感產品整合。
+- 依使用者指示不執行離島／Zone 邊界測試。
+
+### 2026-12-19 — 本機 Supabase／DEV PWA 隔離驗證
+
+**本機資料庫準備**
+- 專案主機為 HOWARD-NEWPC；本機 Supabase Docker stack 原本已運行約 47 小時，API 綁定 loopback `127.0.0.1:54321`，Postgres 綁定 `127.0.0.1:54322`，本機資料庫版本為 PostgreSQL 17.6。
+- `.env.local` 的 `VITE_SUPABASE_URL` 指向 `localhost`；根目錄 `.env` 則保留遠端 Supabase URL。當前程序環境沒有覆寫 `VITE_SUPABASE_URL`，Vite 以 `.env.local` 覆蓋 `.env`，因此本輪 DEV PWA 使用本機 API。
+- 本機資料庫原先已套用 59 筆 migration，repo 有 67 筆；本機最新版本停在 `20261127120000`。檢查 8 筆待套用 migration 後，以明確的 `supabase migration up --local` 套用，沒有使用 reset、drop volume、dump/import 或遠端部署。
+- 待套用 migration 中，兩筆會將舊 `itinerary-covers` deletion queue 項目先歸檔再從操作 queue 移除；執行前本機該 queue 為 0 筆。其餘變更為函式定義、ACL、RLS policy 與 schema 對齊。
+- 套用後以 `supabase db query --local` 唯讀核對：本機 migration 67 筆、最新 `20261215190000`；六張測試業務表均存在；cleanup archive／intent／deletion task tables 均存在；舊 itinerary queue 仍為 0。Trip 筆數維持 5，未清空本機測試資料。當時六表筆數為 trips 5、checklists 24、checklist_items 5、expenses 0、exchange_purchases 0、other_info_items 2。
+- **CLI 注意：** 本輪曾執行 `supabase migration list --local`，但輸出同時出現 Local／Remote 欄位；僅憑該輸出無法排除 CLI 讀取 linked remote migration metadata。該命令未執行遠端寫入；後續嚴格隔離檢查改用 `supabase db query --local` 直接讀取本機 `supabase_migrations.schema_migrations`，不再使用 migration list 比對遠端。
+
+**本機 PWA 與 Worker 實測**
+- 啟動本機 Vite DEV：`http://127.0.0.1:5173/Travel-Companion/`；使用獨立 Chrome Profile，不接管使用者原本的 Chrome Profile。
+- PWA 頁面正常載入；瀏覽器資源主機只有 `127.0.0.1:5173` 與 `localhost:54321`，沒有對 `.supabase.co` 發出請求。唯讀核對 Performance Resource Timing：57 筆本機 Supabase 資源中，6 筆 HTTP 200（包含 `trips`、`trip_deletion_tombstones`、`other_info_items` 查詢），51 筆 HTTP 400 均為本機 Storage signed URL 請求；本機未同步相應圖片物件，因此不能把圖片載入視為通過。
+- Worker 僅在本輪測試期間允許本機 DEV Origin `http://127.0.0.1:5173`，使用一次性隨機 token，綁定 `127.0.0.1:41880`。由該 PWA 頁面實際 fetch：`GET /health` HTTP 200；`POST /v1/mapcode/convert` HTTP 200，座標 `34.350688, 134.046934` 回傳 `60 635 628*37`，requestId 與座標一致。
+- 測試結束後已停止 Worker、關閉隔離 Chrome 並移除暫存 Profile；確認 Worker／Chrome debug ports 無 listener。後續 HTTPS 測試結束時亦已停止本機 Vite DEV、HTTPS reverse proxy，刪除短效憑證／PFX 與兩組隔離 Chrome Profile；5173、41880、4443、9226、9227 均無 listener。
+
+**驗證界線**
+- 已驗證：本機 DB migration 對齊、本機 PWA 對本機 Supabase 的 REST 查詢、本機 PWA 到 localhost Worker 的真實瀏覽器 fetch／CORS，以及 Worker 到 Mapion 的實際轉換。另重新執行 `node --test scripts/prototypes/mapion-local-worker.test.mjs`，11 passed／0 failed。
+- HTTP loopback DEV 的結果不能代表 HTTPS／LNA。後續另以 HTTPS 本機代理與公開 HTTPS 測試頁分別驗證，詳見下方 2026-12-19 HTTPS DEV／LNA 測試紀錄。
+- 本輪未修改 PWA／Edge Function／測試程式碼／Secrets，未部署或對正式資料庫寫入；唯一 DB 變更是明確限定在本機的 8 筆 migration。未執行 Git commit／push。
+- 下一步：公開 HTTPS Origin 的 LNA 請求目前停在 permission prompt 狀態，尚未取得使用者核准；需由使用者在 Chrome 明確允許後，才能完成同一請求的成功回應驗證。
+
+**HTTPS 隔離測試失敗紀錄（同日後續）**
+- 曾嘗試以隔離 Chrome 開啟正式 HTTPS PWA，並在導覽前透過 CDP 設定封鎖 `*supabase.co*`。封鎖未能達成隔離；頁面 Performance Resource Timing 顯示 71 筆 Supabase 資源，其中 55 筆 `responseStatus=200`、16 筆 `responseStatus=0`。
+- 因此這次正式 PWA 頁面確實取得了遠端 Supabase 回應資料，不能視為本機資料庫測試。當時沒有登入、點擊儲存或執行任何明確寫入操作；但未保存每筆請求的 HTTP method，故不能以現有證據絕對排除頁面自動請求中的寫入。沒有執行任何遠端 SQL、migration、deploy 或手動資料寫入命令。
+- 已立即關閉該隔離 Chrome 並刪除臨時 Profile；確認 HTTPS 測試 Chrome debug port 與 Worker port 均無 listener。不得再以正式 PWA 作為本機測試入口，也不得假設 CDP URL block 已生效，必須先以可驗證的網路層隔離方式建立測試環境。
+- 後續 HTTPS 測試改為本機 DEV PWA + 本機 Supabase，並使用可控的 HTTPS reverse proxy／測試憑證；先確認瀏覽器所有 Supabase 請求都只到 `localhost:54321`，再測試 HTTPS → localhost Worker。
+
+### 2026-12-19 — 本機 HTTPS DEV 與公開 Origin LNA 實測
+- 建立暫時 HTTPS reverse proxy `https://mapcode-test.local:4443`，只綁定本機 LAN IP `192.168.31.140`，上游 Vite 仍只綁定 `127.0.0.1:5173`。使用短效自簽憑證及獨立 Chrome Profile（僅此 Profile 使用 `--ignore-certificate-errors`）；Chrome 回報 `isSecureContext=true`。未修改 repo Vite 設定或正式 PWA。
+- Chrome 啟動時以 host resolver rule `MAP *.supabase.co ~NOTFOUND` 阻斷遠端 Supabase 網域。HTTPS DEV 頁面只連到 `mapcode-test.local:4443` 與 `localhost:54321`；主動探測正式 Supabase host 得到 `TypeError: Failed to fetch`，其唯一 Performance Resource Timing 項目 `responseStatus=0`、`transferSize=0`。沒有取得遠端 Supabase HTTP 回應。
+- HTTPS DEV 的 57 筆本機 Supabase 資源中，6 筆 HTTP 200（trips、trip_deletion_tombstones、other_info_items），51 筆 HTTP 400 是本機 Storage signed URL；本機沒有相應圖片物件。這不影響確認 DB API host 為 localhost，但圖片／Storage 本機資料尚未完整。
+- Worker 暫時允許 `https://mapcode-test.local:4443` 後，由 HTTPS DEV 頁面呼叫 `POST http://127.0.0.1:41880/v1/mapcode/convert` 成功 HTTP 200，取得 `60 635 628*37`。此測試曾使用 `--ignore-certificate-errors`，且未依 Chrome 新版要求查詢／宣告 granular `loopback-network`／`targetAddressSpace`；只能記為 HTTPS fetch PoC，不可當作 LNA 權限驗收。
+- 先前 `https://example.com/` 測試只查詢舊權限名稱 `local-network-access`，且 fetch 未宣告 `targetAddressSpace`；其 7 秒 timeout 不能單獨作為 LNA prompt 證據，已由下方使用新版 granular permission 的同專案 Origin 測試取代。
+- Chrome 版本 `159.0.8154.59`。兩次 Worker 測試均使用一次性 token，測後停止；未將 token 寫入 repo、PWA 或 Secrets。
+- 本輪未修改程式碼、Vite 設定、正式 DB、Edge Function、Secrets，未部署或 commit/push。短效憑證與代理均為暫存測試資產；結束時應移除暫存 Profile／憑證檔及停止代理。
+- **結論：** 本機 HTTPS DEV → localhost Worker 的 fetch PoC 已成功，但因測試憑證略過驗證，不列為 LNA PASS。公開 Origin 的正式 LNA 驗收改用下方同專案 Origin、granular `loopback-network` 與 `targetAddressSpace:'loopback'` 測試；目前等待使用者在 Chrome 明確觸發並允許該請求。
+
+**使用者回報 `https://mapcode-test.local:4443/Travel-Companion/` 顯示不安全網站 — 憑證與監聽設定診斷**
+- 檢查 Windows 憑證存放區，找到指紋 `22D384985E159A0C840732559BFFBC57A766B18A`，Subject／Issuer 均為 `CN=mapcode-test.local`（自簽葉憑證），有效期僅 2026-12-19 至 2026-12-21。該憑證位於 `CurrentUser\CA`（中繼憑證存放區），不在 `CurrentUser\Root`（受信任根憑證存放區）；Root 中找不到相同指紋。這足以解釋一般 Chrome 將網站判為不安全；之前隔離 Chrome 使用 `--ignore-certificate-errors` 只是略過錯誤，不是建立可信任憑證。
+- `Resolve-DnsName mapcode-test.local` 未取得 DNS 記錄，hosts 檔也沒有對應項目；`.local` 會涉及 mDNS 名稱解析，不適合作為這個 Windows 本機測試的固定名稱。
+- 4443 代理曾監聽 `192.168.31.140`（LAN 介面），不是 `127.0.0.1` loopback。這超出本機測試所需暴露面；後續代理必須只綁定 `127.0.0.1`。
+- 本次檢查時代理程序與 4443 listener 已不存在。未匯入／安裝任何根憑證、未更動 Windows 憑證信任設定。
+- 修正方向：改用解析至 loopback 的 `*.localhost` 測試名稱或 `localhost`，使用含正確 SAN 的憑證，並由使用者明確同意後才將專用本機 CA 安裝至 `CurrentUser\Root`；代理固定綁定 `127.0.0.1`。不可用 `--ignore-certificate-errors` 作為驗收方式。
+
+### 2026-12-19 — Chrome 新版 LNA granular permission／同專案 Origin 驗證
+- 依 Chrome 官方 Local Network Access 指南（https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access）：Chrome 已拆分 `local-network` 與 `loopback-network`；由 public 或 local origin 存取 `127.0.0.1`／`localhost` 必須檢查 `loopback-network`。對 HTTP localhost endpoint，`fetch`／`Request` 必須宣告 `targetAddressSpace: 'loopback'`；權限為 `prompt` 時，必須由明確使用者手勢觸發。舊 `local-network-access` 不再作為本專案實測依據。
+- Chrome 159.0.8154.59 的獨立 Profile 開啟 `https://ghub-howard29.github.io/Travel-Companion/robots.txt`。該 URL 回 HTTP 404，使用 GitHub Pages 靜態錯誤頁；**不是 Travel-Companion PWA**，沒有載入應用程式 JS、沒有觸發 Supabase 請求。Chrome 以 host resolver rule 阻斷 `*.supabase.co`。
+- 此頁 Origin 與正式 PWA 完全相同：`https://ghub-howard29.github.io`。granular 權限查詢結果：`local-network=prompt`、`loopback-network=prompt`；`targetAddressSpace` RequestInit 支援。
+- Worker 只允許該精確 Origin，仍綁定 `127.0.0.1:41880`，使用一次性隨機 Bearer token。頁面已放置「測試 Travel-Companion 本機服務」按鈕；按鈕事件會以使用者手勢建立 `Request`，指定 `targetAddressSpace:'loopback'`，再呼叫 `/v1/mapcode/convert`。**目前尚未按下按鈕，亦未送出 Worker 請求**；Chrome 視窗與 Worker 暫時保持開啟，等待使用者操作。
+- 使用者按下頁面按鈕後，若 Chrome 顯示 Local Network Access／Loopback network 權限提示，請選擇「允許」。完成後再核對 `loopback-network=granted`、同一請求 HTTP 200 與 MapCode `60 635 628*37`；未經使用者允許前不得自動授權或標記 PASS。
+- 這次使用的是正式 PWA 的同一 Origin，但只載入靜態 404 頁，不是正式 PWA，也不連正式 Supabase；因此可驗證瀏覽器對該 Origin 的 loopback 權限，而不重犯正式 PWA 資料隔離錯誤。測試完成後須停止 Worker、關閉隔離 Chrome 並移除暫存 Profile。
+
+### 2026-12-20 - Chrome Loopback LNA test result and CSP root cause
+
+**Result: FAIL at the browser policy layer; Loopback LNA itself is not yet evaluated.**
+
+- Reused the existing Chrome 9230 profile `mapion-lna-project-origin-test`; did not run the blocked 9226 flow and did not delete any profile.
+- PWA loaded at `https://ghub-howard29.github.io/Travel-Companion/`. Chrome permissions read back as `loopback-network=granted` and `local-network=granted`.
+- After the user clicked `TEST LOOPBACK ACCESS`, the page returned `TypeError: Failed to fetch`.
+- Worker PID 15192 remained listening on `127.0.0.1:41880`, but its log received no `/health` request.
+- Chrome Log explicitly reported CSP blocking `http://127.0.0.1:41880/health`: the document `connect-src` is `'self'`, the configured Supabase HTTPS/WSS origins, and `https://upload.wikimedia.org`; the loopback Worker origin is absent. The browser blocked the request before it reached the Worker.
+- Source inspection confirms `vite.config.ts` builds production `connect-src` from `'self'`, Supabase origins, and `https://upload.wikimedia.org`; it does not include the local Worker origin. DEV mode removes the CSP meta placeholder.
+- Therefore this result does NOT prove a Loopback LNA failure or success. The immediate confirmed blocker is the PWA CSP `connect-src` allowlist. A previous direct PowerShell 403 was caused by an unapproved Origin and is not evidence about the browser request.
+- Antivirus blocked a separate legacy 9226 / `mapion-local-db-https-chrome` PowerShell command. It was not allowed. The existing 9230 environment and Worker remain running.
+- Next: use an isolated test build with the minimum loopback CSP allowlist (`http://127.0.0.1:41880`) only; do not modify or deploy the production PWA. Re-test browser-to-Worker delivery, then test the real MapCode conversion endpoint.
+- This round changed only this decision record. No application code, production PWA, database, Secrets, or deployment was changed; no commit or push was made.
+### 2026-12-20 - Same-origin PWA Loopback LNA and MapCode end-to-end test
+
+**Result: PASS in the isolated test session.**
+
+- The user allowed both loopback-network (Chrome UI: Apps on your device) and local-network (Chrome UI: Local network) for the PWA Origin. CDP readback showed both permissions as granted; the page was a secure context.
+- The first button test was blocked by the page CSP before reaching the Worker. The confirmed cause was the missing http://127.0.0.1:41880 origin in connect-src, not a Worker failure or an LNA permission denial.
+- Without changing repository files or the deployed PWA, a one-time Chrome CDP Document-response override was applied to the isolated test tab. The original CSP was preserved and only http://127.0.0.1:41880 was added to connect-src.
+- After the user clicked again, fetch to http://127.0.0.1:41880/health with targetAddressSpace=loopback returned HTTP 200 and status=ok. This confirms the authorized same-origin HTTPS page reached the localhost Worker.
+- The same PWA tab then called POST /v1/mapcode/convert with latitude=34.3428, longitude=134.0466, a UUID requestId, and the Worker Bearer token. The endpoint returned HTTP 200 and MapCode 60 605 687*05. Provider was Mapion page runtime; experimental=true. The token was not written to this document or repository.
+- Conclusion: Chrome granular Loopback permission, same-origin HTTPS-to-localhost fetch/CORS, and the Mapion runtime conversion endpoint all passed in this isolated session. This remains an experimental PoC. Because CSP was overridden only for one page response, the production PWA CSP has not been changed or validated for this integration.
+- Application source, production database, Secrets, and deployment were not changed. No commit or push was made. The Chrome 9230 test profile and Worker remain available for follow-up testing.
+### 2026-12-20 - Headless runner background execution and process cleanup verification
+
+**Result: Headless execution and per-request Chrome cleanup PASS; Windows logon auto-start not yet configured.**
+
+- Ran the existing worker test suite: 11/11 tests passed, including loopback-only bind, exact Origin allowlist, CORS preflight, bearer-token enforcement, payload validation, idempotency, one-at-a-time/cooldown, hard timeout, and invalid runner response rejection.
+- Executed mapion-headless-runner.mjs directly on the same Windows machine with coordinates 34.3428,134.0466. It started a separate headless Chrome with an ephemeral profile and dynamic CDP port, obtained Mapion result 60 605 687*05, then exited successfully.
+- Post-run process verification found 0 Chrome processes using a mapion-headless temporary profile, 0 remaining mapion-headless temporary profile directories, and 0 runner-owned listeners. The pre-existing isolated Chrome 9230 test session was not terminated. The localhost Worker on 127.0.0.1:41880 remains running as intended for this test session.
+- Syntax checks for mapion-headless-runner.mjs and mapion-coordinate-bridge.mjs passed; git diff --check passed.
+- Windows Task Scheduler currently has no Mapion/MapCode scheduled task. No logon task or Startup-folder entry was created; auto-start at Windows login remains unverified and unconfigured.
+- **Integration gap identified:** the Worker requires a Bearer token, but the PWA does not yet have a supported secure way to obtain the per-process token. The current successful PWA API call used a test token supplied through the isolated CDP test harness. This must be resolved before claiming unattended PWA-to-Worker integration; do not embed a permanent secret in the PWA bundle.
+- Current execution model supported by evidence: a local Worker process stays available on the same PC; each conversion starts a hidden headless Chrome instance and automatically closes it and removes its temporary profile after completion. It does not require a separate 24-hour computer, but the same Windows PC must be powered on and the Worker must be running when conversion is requested.
+- No application source, production database, Secrets, deployment, Windows startup configuration, or scheduled tasks were changed. No commit or push was made.
+
+### 2026-12-20 - On-demand launcher investigation (no Windows logon auto-start)
+
+**User scope correction**
+- Windows logon auto-start, Startup-folder entries, Task Scheduler, and a permanently running Worker are NOT requirements. The previous entry describing unconfigured logon auto-start as a gap was scope expansion and is superseded by this correction.
+- Required execution model: the PWA requests a conversion; a local launcher starts the Worker only when needed; the Worker exits and cleans up after the request. No second 24-hour computer is required.
+
+**Local environment findings**
+- A web page cannot directly spawn a Windows Node.js or EXE process. Fetch to localhost can only contact a listener that is already running; it cannot start that listener.
+- The machine has an Open Browser Use Chrome Native Messaging host registered as com.ifuryst.open_browser_use.extension. Its manifest allows only chrome-extension://bgjoihaepiejlfjinojjfgokghnodnhd/, not the Travel-Companion HTTPS origin. The PWA therefore cannot call this existing host directly.
+- The host uses the extension-only stdio Native Messaging channel. This investigation only read its registry entry and manifest; it did not modify or reuse the Open Browser Use installation.
+- The prototype Worker is currently a standalone HTTP server with no idle shutdown. The Headless Chrome child already exits and removes its temporary profile after each conversion. Thus per-request Chrome cleanup is PASS; Worker on-demand startup and shutdown are not implemented or verified.
+
+**Architecture assessment**
+- A PWA-triggerable local entry point is required. One candidate is a custom Windows URL protocol handler: a user click in the PWA launches a short-lived local launcher, which starts the Worker; the PWA then polls and calls localhost. This requires a one-time local protocol registration and validation of Chrome's external-app consent, argument validation, launcher lifecycle, and Worker idle shutdown. No handler has been registered and no Windows settings have been changed.
+- A dedicated Chrome extension plus Native Messaging is another option, but adds extension installation and maintenance. The existing Open Browser Use host cannot be reused by the PWA because its allowlist excludes the PWA origin.
+- The protocol-launcher design remains a candidate, not an accepted decision.
+
+**Browser constraints and evidence**
+- Chrome's official PWA protocol-handler guidance says the first invocation displays a user consent dialog; a rejected handler is ignored. Programmatic non-user-initiated navigation may not open an app, and the protocol URL must be used in a top-level browsing context. Therefore fully silent first-run activation cannot be assumed; the trigger must be an explicit user gesture. Reference: https://developer.chrome.com/docs/web-platform/best-practices/url-protocol-handler
+- Chrome Native Messaging documentation confirms that the host is launched as a separate process and communicates with an extension over stdin/stdout; the host manifest allowlist identifies extension origins. Reference: https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
+
+**Scope and next step**
+- This was a read-only inspection of registry, Native Messaging manifest, and repository prototypes. No protocol registration, extension installation, persistent service, logon auto-start, scheduled task, PWA/DB/Secrets change, or deployment was performed.
+- Next: validate a user-gesture protocol launch from the Chrome PWA and safe argument handling before any persistent registration. If viable, build an isolated launcher prototype and verify launcher-to-Worker startup plus Worker idle shutdown.
+- Secure token pairing remains a separate integration gap. Never embed a permanent Bearer token in the PWA bundle.
+
+### 2026-12-20 - User-confirmed conversion process lifecycle correction
+
+**This section supersedes the per-request Worker shutdown model recorded above.**
+
+- Start the local conversion process only when the user initiates a MapCode conversion from Travel-Companion. Do not require a Windows logon trigger, Startup-folder entry, Task Scheduler, always-on host, or background execution.
+- Once started, keep the conversion process available across subsequent conversions. Do not automatically terminate it when an individual conversion finishes.
+- The process/session becomes invalid when the user closes the process, closes the browser, or shuts down the computer. The exact browser-close termination mechanism remains to be technically verified; do not claim it is implemented until tested.
+- If the process is closed while a conversion is in progress, treat that request as interrupted. On the next conversion request, detect that the local process is unavailable and start it again; do not require the user to manually launch a background service.
+- A process explicitly closed by the user must not be silently resurrected in the absence of a new conversion request.
+- Keep the existing per-conversion Headless Chrome cleanup behavior: the temporary headless browser instance/profile used for Mapion interaction is still cleaned up after that conversion. This is distinct from the lifetime of the local conversion Worker.
+- This is a user-confirmed local execution lifecycle requirement, not approval to register a Windows protocol handler, modify Windows startup settings, install an extension, change production PWA/Edge/DB/Secrets, deploy, or commit/push.
+
+**Implementation implications / acceptance checks**
+- The local entry point must be triggered by an explicit conversion action in the PWA and must be able to start the Worker if it is absent.
+- Repeated conversions during the same valid process session must reuse the existing Worker rather than spawn duplicate listeners.
+- Closing the Worker during an active request must cause a clear interrupted/unavailable result; the next user conversion action must start a fresh Worker and succeed.
+- Browser-close feasibility investigation (2026-12-20): Chrome's Page Lifecycle documentation identifies `visibilitychange` to `hidden` as an observable event when a tab is closed or the browser is minimized/closed, but the same event also occurs when switching tabs; it is therefore not a precise browser-close signal. Chrome documents that hidden pages can be frozen (suspending timers/fetch callbacks) or discarded without lifecycle events, and `pagehide`/`unload` cannot be treated as guaranteed cleanup callbacks. A PWA-only heartbeat or unload callback cannot reliably guarantee Worker termination on browser close. Reference: https://developer.chrome.com/docs/web-platform/page-lifecycle-api
+- Chrome Native Messaging offers the best current candidate for the requested lifecycle: `runtime.connectNative()` starts the host and keeps it running until its messaging port is destroyed. A dedicated extension can open that port only when the PWA requests conversion, keep the host/Worker available across repeated conversions, and let Chrome close the connection when the browser shuts down. If the user closes the host process during work, the extension can detect disconnection and reconnect on the next conversion request. This is event-driven and does not require a 24-hour Windows service, logon auto-start, or scheduled task; it does require an extension service worker (a Chrome-managed background component) plus one-time extension and Native Messaging host registration. Reference: https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
+- The existing Open Browser Use host cannot be reused because its allowlist excludes the Travel-Companion origin. A dedicated extension/host is therefore a new installation and maintenance item. No extension was installed and no registry/manifest was changed.
+- Current technical conclusion: PWA + custom protocol alone cannot reliably guarantee browser-close termination. Native Messaging is the leading candidate if an event-driven Chrome extension service worker is acceptable; if the user rejects any extension background component, the browser-close termination requirement cannot currently be guaranteed without changing that constraint. This remains a proposal, not an accepted implementation decision.
+- Verify that the process does not require hidden/background operation, Windows logon auto-start, scheduled tasks, or a second computer.
+- Keep the Bearer token out of the PWA bundle, command line, protocol URL, and logs; secure per-session pairing remains unresolved and must be addressed before PWA-to-Worker integration can be called complete.
+
+**2026-12-20 recommendation and mobile compatibility assessment (research only; not implementation approval):**
+- Recommendation: prefer browser-owned termination (Option 1) over leaving the Worker alive after browser closure (Option 2). It avoids orphaned local processes and naturally matches the requested session boundary. Chrome Native Messaging `runtime.connectNative()` keeps the host alive while its port exists; browser/extension connection teardown can end the host. Source: https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
+- Important constraint: this requires a Chrome Extension service worker to broker PWA messages and hold the native port. It is Chrome-managed/event-driven, not a Windows logon service or 24-hour daemon, but it is technically a background extension component. If “no background execution” means absolutely no background extension component, Option 1 conflicts with that constraint; a PWA + custom protocol alone cannot reliably detect whole-browser shutdown. This distinction must be accepted before implementation.
+- Android: the desktop Chrome Native Messaging + Windows host design cannot run directly on Android. Google's Chrome Web Store help says extensions can only be installed on computers, not mobile devices. Source: https://support.google.com/chrome_webstore/answer/1698338
+- Mobile PWA can still initiate a conversion only if a separate bridge routes the request to an available Windows PC. That PC must be powered on and its conversion host/session active; the current Worker listens only on 127.0.0.1, so a phone cannot reach it via the phone's own localhost. A secure LAN or authenticated relay path would need separate design and implementation. No 24-hour host is inherently required, but the PC must be available at conversion time.
+- Running conversion wholly on Android would require a separate Android-native execution/browser-automation approach; this is not provided by the desktop Native Messaging design and has not been investigated or approved.
+
+**Current status:** lifecycle requirement recorded; implementation, browser-close behavior, launcher startup/reuse, interruption recovery, and secure token pairing remain unimplemented/unverified.
+
+**Live local-process observation (2026-12-20):**
+- Read-only process inspection found the existing Worker running as PID 15192, listening on 127.0.0.1:41880; `GET /health` with the Travel-Companion Origin returned HTTP 200 and `{ status: "ok" }`.
+- The isolated Chrome test session remained on CDP port 9230 (PID 38844). Neither process was stopped or modified during this check.
+- This confirms the current Worker implementation can remain alive and answer repeated health checks; it does not prove on-demand launcher startup, browser-close invalidation, process recovery, or secure PWA token delivery.
+
+### 2026-12-20 — M-02-MAPCODE-DESKTOP-01：桌面 MapCode Worker 瀏覽器工作階段生命週期（Accepted）
+
+- **ID：** M-02-MAPCODE-DESKTOP-01
+- **標題：** 桌面 MapCode Worker 採用 Chrome Extension + Extension Service Worker + Native Messaging host。
+- **狀態／核准日期：** Accepted；使用者於 2026-12-20 明確同意方案一。
+- **決策：** Travel-Companion 桌面版在使用者發起 MapCode 轉換時，透過專用 Chrome Extension 建立 Native Messaging 連線並啟動本機 host／Worker。連線與 Worker 在同一瀏覽器工作階段內保持可用，後續轉換重用既有程序；單次轉換完成不關閉 Worker。瀏覽器關閉導致 Native Messaging port 失效後，host／Worker 應結束；若轉換期間連線中斷，該次請求回報中斷，下一次使用者發起轉換時重新建立連線及啟動程序。
+- **適用範圍：** Windows 桌面 Chrome／Travel-Companion PWA 的本機 MapCode 轉換入口與 Worker 生命週期。每次轉換所使用的 Headless Chrome 暫存 browser/profile 仍依既有規則在單次轉換結束後清理，不改變其生命週期。
+- **限制與排除：** 不使用 Windows 登入自動啟動、Startup folder、Task Scheduler、24 小時常駐服務或第二台主機；不得將永久 Bearer token 放入 PWA bundle、命令列、protocol URL 或 log。Android 不支援此桌面 Extension 路徑；手機透過 Windows Worker 的安全 LAN／relay 橋接屬獨立待評估範圍，不在本決策內。此決策不授權安裝 Extension、註冊／修改 Native Messaging host registry 或 manifest、修改正式 PWA／Edge／DB／Secrets、部署、commit 或 push。
+- **理由與證據：** PWA 的 `unload`／`pagehide`／heartbeat 無法可靠保證整個瀏覽器關閉時清理程序；Chrome Native Messaging 的 `runtime.connectNative()` 可按需啟動 host，並以 port 生命週期管理連線。這是目前最符合「需求時啟動、同工作階段重複使用、瀏覽器關閉後結束」的桌面機制。參考：https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging 及 https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle。
+- **驗收／失效條件：** 實作前及實作中須證明：使用者轉換動作才啟動；連續多次轉換重用同一 Worker；單次完成不關閉；瀏覽器關閉後 Native Messaging port 斷開且 host 與其子程序確實終止；工作中途關閉可回報中斷；下一次使用者轉換重新啟動成功；不產生重複 listener／孤兒程序；安全配對不暴露永久 token。若 Chrome 無法確實終止 host 子程序，須修正程序管理設計並重新驗收，不得降低瀏覽器關閉即失效的要求。
+- **權威規格：** 本節及 M-02 §6 的 MapCode 產品行為為決策依據；本節只核准桌面啟動／連線／生命週期架構，不核准正式整合或安裝作業。
+
+**目前執行狀態：** 架構方向已 Accepted；專用 Extension／Native Messaging host 尚未建立，host 子程序終止行為、重複連線、崩潰恢復及安全配對尚未實測。下一步僅進行隔離 PoC 與驗收設計；任何安裝、registry／manifest 寫入或正式應用整合須另依明確授權執行。
