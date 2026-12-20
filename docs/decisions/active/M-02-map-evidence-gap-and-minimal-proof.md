@@ -144,21 +144,25 @@
 
 ## 6. 下一步
 
-**MAPCODE 功能方案（ACCEPTED；2026-12-18；2026-12-20 修正日本判定並核准卡片保存後非阻塞轉換；實作仍須依專案流程另行授權）**
+**MAPCODE 功能方案（ACCEPTED；2026-12-18 起案；2026-12-20 依最新 Mapion 網頁自動化方向修正取碼方式、輸出驗證及地理資格範圍；實作仍須依專案流程另行授權）**
 
 ### 需求目標與已定案行為
-- 將行程中已確認的日本地點座標（Google Maps／Places 的 latitude、longitude）轉換為可供支援 MAPCODE 的日本車機輸入的 MAPCODE，並將轉換結果保存於該地點資料，使行程在無網路時仍可讀取目的地代碼。
+- 將行程中已確認地點的座標（Google Maps／Places 的 latitude、longitude）透過 Mapion 網頁轉換為 MAPCODE，並將轉換結果保存於該地點資料，使行程在無網路時仍可讀取代碼。MAPCODE 是否適用於特定日本車機，由使用者依卡片地點資訊自行判斷。
 - MAPCODE 是日本自駕目的地識別資訊，補充原始座標及既有 Google Maps 路線規劃結果；不是路線服務商或 Google Routes Transit Provider。不替換 Google Maps、既有 `travel-route`、Transit 封鎖、Drive／Walk 路線計算，也不改變 Google Maps 外部規劃入口。
 - 本功能採離線優先而非完全離線：景點卡片可先依既有流程保存；符合條件且有有效最終座標時，卡片保存成功後才在背景呼叫轉換服務。轉換成功後的 MAPCODE 隨該卡片資料保存，可離線查閱。離線或桌面轉換服務不可用時，卡片仍正常保存，MAPCODE 保持待轉換／未取得狀態，日後可重試。
-- 啟用條件必須同時符合：旅程型態為 `selfGuided`（Trip Editor 現有選項標示「自助 / 自駕」），且旅程預設幣別為 `JPY`。兩項成立後，只有在景點卡片成功保存且具有有效最終座標時才呼叫 MAPCODE API；JPY 只是旅程層級的轉換啟動門檻，不代表地點位於日本。實際是否顯示日本 MAPCODE，必須依同一次 API 的完整回應判定：`territories` 必須是有效陣列且包含 `alphaCode === "JPN"`，並且 `local.territory === "JPN"`、`local.mapcode` 為有效非空字串；任一條件不成立即不顯示／不保存 MAPCODE，不得退回 international code。不得以 `Asia/Tokyo` 時區作為日本判定或呼叫前置條件，也不得先用 `territory=JPN` filter 取代完整回應檢查。跟團旅程或非 JPY 旅程不呼叫轉換。
+- **唯一旅程啟用門檻：** 旅程型態為 `selfGuided`（Trip Editor 現有選項標示「自助 / 自駕」），且旅程預設幣別為 `JPY`。符合兩項條件後，不論景點座標位於日本或其他國家／地區，都允許進行 Mapion `/m2/` 網頁轉換；不建立 JPN 地理資格 gate、不使用日本行政區域 Polygon、不以時區或粗略座標範圍限制轉換。只有在景點卡片成功保存且具有有效最終 WGS84 座標時，才透過桌面轉換橋接操作 Mapion 網頁；不呼叫 Mapcode Foundation API、不複製 Mapion 演算法／bundle，也不自行計算 MAPCODE。`JPY` 是使用者選擇的旅程功能啟用條件，不宣稱代表地點位於日本。Mapion 對非日本座標也可能回傳數字 MAPCODE；結果只代表 Mapion 對該座標產生了碼值，不保證可供日本車機導航。使用者依卡片上的地點資訊自行判斷是否使用。跟團旅程或非 JPY 旅程不呼叫轉換。
 - **轉換觸發時機（最新 Accepted）：** 不在搜尋候選、確認／替換地點或編輯草稿時執行轉換。使用者按下景點卡片「儲存」時，先依既有流程保存卡片及本次最終有效地點座標；卡片保存成功後，再以剛保存的最終座標於背景啟動 MAPCODE 轉換。此轉換不得等待或阻擋卡片保存，也不得阻擋使用者繼續操作其他卡片／功能；不需要鎖定搜尋地圖景點按鈕，也不要求使用者額外按轉換按鈕。單純搜尋、瀏覽候選、選擇候選但尚未儲存卡片，均不觸發轉換。
-- **結果回寫與資料一致性：** 轉換結果不再回寫尚未保存的編輯草稿。只有在背景轉換成功且通過完整日本資格檢查後，才更新該張已保存的景點卡片並顯示 MAPCODE。若卡片尚未保存、儲存失敗或沒有有效最終座標，不得啟動轉換；若地點／座標在轉換期間再次改變，回傳結果必須確認卡片仍存在且目前保存座標仍與本次請求座標相同，否則丟棄結果，不得覆蓋較新的卡片資料。此處採最終保存資料比對作為必要防護，不要求另建座標版本／revision 系統。
+- **結果回寫與資料一致性：** 轉換結果不再回寫尚未保存的編輯草稿。只有在背景轉換成功且通過座標關聯、碼值格式及本次請求新鮮度檢查後，才更新該張已保存的景點卡片並顯示 MAPCODE；不另做日本國別資格檢查。若卡片尚未保存、儲存失敗或沒有有效最終座標，不得啟動轉換；若地點／座標在轉換期間再次改變，回傳結果必須確認卡片仍存在且目前保存座標仍與本次請求座標相同，否則丟棄結果，不得覆蓋較新的卡片資料。此處採最終保存資料比對作為必要防護，不要求另建座標版本／revision 系統。
 - **舊碼清除：** 若卡片保存時地點或座標已變更，先隨該次卡片保存清除原 MAPCODE，再以新保存的有效座標背景轉換；若只有文字或沒有有效座標，不保留舊 MAPCODE，也不呼叫轉換。取消編輯或卡片保存失敗，不得改寫已保存卡片或其 MAPCODE。
-- **非阻塞失敗處理：** 轉換尚未回傳、桌面服務未啟動、離線、逾時、HTTP error、invalid payload、no-result 或不符合日本資格，均不得回滾或阻止已成功保存的卡片，也不得阻止其他功能。待轉換／失敗狀態可供後續重試；失敗或不合格結果不得顯示／保存 MAPCODE。手機端因無法直接執行桌面 Extension，卡片仍正常保存，顯示待轉換提醒且不得假報成功；桌面端可自動處理符合條件的卡片，並保留「再次執行轉換」作為待轉換／失敗時的人工備援入口。
+- **Mapion 結果檢核與非阻塞失敗處理：** 轉換成功不能只以「DOM 有非空文字」判定。必須同時確認：(1) Mapion 右鍵選單實際顯示的座標可解析，且與本次輸入 WGS84 座標四捨五入至頁面顯示的 6 位小數後一致；(2) `data-mapcode` 是符合 DENSO 數字 MAPCODE 格式的有效字串（總數字長度及分組格式須按已驗證格式規則檢查，可選擇性包含 `*NN` 高精度尾碼）；(3) 結果來自本次新觸發的 Mapion 選單，不可沿用上一筆／舊 DOM 值。缺少選單座標、座標不符、碼值空白／格式錯誤、頁面逾時或無結果，一律拒絕回寫。不檢查座標是否位於日本；Mapion 對非日本座標產生的有效結果也照常顯示。轉換尚未回傳、桌面服務未啟動、離線、逾時、HTTP error、invalid payload 或 no-result，均不得回滾或阻止已成功保存的卡片，也不得阻止其他功能；待轉換／失敗狀態可供後續重試。手機端因無法直接執行桌面 Extension，卡片仍正常保存，顯示待轉換提醒且不得假報成功；桌面端可自動處理符合條件的卡片，並保留「再次執行轉換」作為待轉換／失敗時的人工備援入口。
 - MAPCODE 不得成為地點主鍵，不得覆寫 latitude／longitude。若卡片保存時地點或座標變更，該次保存須先清除舊 MAPCODE；背景轉換成功後，只有在卡片仍存在且目前保存座標與本次請求座標相同時才可回寫。座標與 MAPCODE 不要求同一個交易內完成，也不要求額外座標 revision 系統；以「先保存／清舊碼、後背景轉換／回寫前核對最終座標」維持一致性。
-- 已定案的是上述產品觸發行為及資料一致性規則；API 正式服務供應、授權／使用限制、資料欄位與狀態表示、失敗重試機制及資料庫實作細節仍須調查與設計。桌面端已另行核准採專用 Chrome Extension + Extension Service Worker + Native Messaging host；此決策不授權安裝 Extension、修改 Registry／Manifest、修改正式 PWA／DB／Secrets／Edge Function、部署或 Git 操作。
+- 已定案的是 `selfGuided + JPY` 唯一旅程啟用門檻、符合條件後對所有有效保存座標無差別轉換、Mapion 網頁自動化取碼、卡片保存後非阻塞觸發、桌面 Extension + Extension Service Worker + Native Messaging host 架構，以及結果座標／碼值檢核原則。明確不建立 JPN 地理資格 gate，也不引入 Polygon 或其他國別資料。卡片資料欄位與狀態表示、重試機制及既有保存／同步管線整合仍須依現有契約設計。此決策不授權安裝 Extension、修改 Registry／Manifest、修改正式 PWA／DB／Secrets／Edge Function、部署或 Git 操作。
 
-### 外部證據與原始碼審查（2026-12-18 查證）
+### 歷史 API／演算法研究（2026-12-18；SUPERSEDED，不作現行實作依據）
+
+> 本節以下 Mapcode Foundation API、`territories`／`local.territory`、`mapcode-ts`、Bespired、自行 host、DENSO Posting Policy／API provider 等研究，均屬先前候選路線的歷史沿革。現行取碼方式已改為操作 Mapion `/m2/` 網頁並讀取 `data-mapcode`；不得再把 API 欄位、API 授權／費率、`mapcode-ts` 或 DENSO Posting Policy 當成現行實作前置條件。後續 2026-12-20 Accepted amendment 已明確取消 JPN 地理資格 gate；本節任何日本 territory／邊界判定均僅供歷史追溯，不是現行規格。
+
+### 外部證據與原始碼審查（2026-12-18 歷史資料；非現行 provider 契約）
 - DENSO SOLUTION 官方說明 MAPCODE 是將日本地點緯度／經度轉為代碼；日本以 1,162 個 zone 組成，之後分成 block、unit；一般 unit 約 30m × 30m，支援 High Resolution Expansion 的車機可使用約 3m × 3m 的 S core。只有相容車機才能輸入 MAPCODE，不能推定所有租車車機都支援。來源：[DENSO MAPCODE 說明](https://www.denso-solution.com/mapcode/en/whats.html)。DENSO 官方也指示租車使用者先向租車店確認車載導航是否支援 MAPCODE。來源：[DENSO 使用說明](https://www.denso-solution.com/mapcode/en/howto.html)。
 - DENSO 官方表示搜尋及使用 MAPCODE 免費；公開刊載於印刷品／網站亦不需事先申請，但須遵守 Posting Policy：應附 MAPCODE logo，無法放置 logo 時須依政策在號碼旁標示 MAPCODE，並加註 DENSO 註冊商標聲明；高精度擴充須依規定標示 `MAPCODE-HR`，並須確保車機有 `*` 輸入能力。這些公開使用政策不等於取得 DENSO 專有演算法／資料表授權。來源：[DENSO 商業使用說明](https://www.denso-solution.com/mapcode/en/howto02.html)、[DENSO Posting Policy](https://www.denso-solution.com/mapcode/en/ad.html)。
 - `mapcode-ts` 是 Mapcode Foundation 的 Apache-2.0 TypeScript port，README 明確稱其對應 `mapcode-java` 2.4.19；宣告可在 browser／Node.js 執行且無外部依賴。GitHub 目前可見 release v1.0.3（2026-10-30），main 最新列出的更新為 2026-11-01。來源：[mapcode-ts repository](https://github.com/mapcode-foundation/mapcode-ts)、[package.json](https://github.com/mapcode-foundation/mapcode-ts/blob/main/package.json)。
@@ -167,7 +171,9 @@
 - 重要 territory 邊界限制：`mapcode-ts` 明確指出基礎 encoder 使用 Mapcode territory rectangles；靠近／位於多 territory 區域時，可能回傳多個有效代碼，並不能僅由 `Territory.JPN` 存在推論座標在政治／行政邊界內。`mapcode-ts-borders` 使用 OpenStreetMap 行政邊界 polygon 對 territory 候選排序，資料來源為 OSM，license ODbL；其目前邊界 snapshot 標示 2026-05。這是另一份獨立資料及額外約 23 MB binary，不得在未評估 PWA bundle／下載量、ODbL 義務及離線快取策略前直接引入。來源：[mapcode-ts README](https://github.com/mapcode-foundation/mapcode-ts)、[mapcode-ts-borders README](https://github.com/mapcode-foundation/mapcode-ts-borders)。
 - Mapcode Foundation 公開 REST API 文件僅建議用於 demo、trial、light use；正式或高頻使用建議自行 host。此限制代表公開 demo API 尚不能直接視為正式產品依賴。已定案的產品行為是在符合旅程與卡片條件、景點卡片成功保存後，以最終保存座標於背景觸發轉換；正式環境應先確認服務供應者、production 使用權／限制、可用性、費用、速率限制、隱私及服務條款，再決定採用 Mapcode Foundation 公開 API、自行 host 或其他具授權的 API。來源：[Mapcode REST API 文件](https://www.mapcode.com/en/api-docs)、[Mapcode 開發指引](https://www.mapcode.com/en/developers)。
 
-### 相容性與尚待確認事項
+### 歷史 API 方案相容性與尚待確認事項（SUPERSEDED）
+
+> **SUPERSEDED（2026-12-20）：** 本節及緊接的「歷史已定案方案」屬 Mapcode Foundation API 候選路線，已由後續 Mapion 網頁自動化 Accepted amendment 取代。`territories`、`local.territory`、API provider／授權／費率／SLA、DENSO Posting Policy 及 JPN gate 均不是現行實作條件；現行規格以本文件最新 Mapion amendment 為準。以下保留原文只作決策沿革。
 - **與既有 Accepted 決策相容：** 使用地點既有座標轉換，不新增路線供應商、不呼叫 Google Routes API，不影響 M-02 已 Accepted 的日本 Transit 限制；MAPCODE 是離線可讀的目的地識別資訊，不取代既有路線規劃及地圖功能。
 - **日本資格判定：** 不使用時區 resolver。旅程 `selfGuided + JPY` 僅決定是否呼叫 API；日本地理證據及可用碼值一律依同一次未加 territory filter 的完整 API 回應檢查 `territories`、`local.territory` 與 `local.mapcode`。
 - **API 正式使用條件：** 公開 Mapcode Foundation REST API 的 demo／trial／light-use 限制不能直接視為 production 授權。須確認正式服務的使用權、SLA／可用性、費用、rate limit、隱私／座標處理及服務條款，再選擇具正式使用權的服務或自行 host。
@@ -176,7 +182,7 @@
 - **授權／商標邊界：** Apache-2.0 程式碼授權不自動授予 DENSO 商標背書，也不代表專有資料／實作授權。須遵循 DENSO Posting Policy 的標示要求。
 - **資料來源衝突：** Mapcode 不可作為 Google Place ID、地點主鍵或路線估算資料，不可覆寫原始 latitude／longitude。
 
-### 已定案方案
+### 歷史已定案方案（Mapcode Foundation API；SUPERSEDED 2026-12-20）
 1. **旅程資格：** 只在 Trip Editor 的旅程型態為 `selfGuided`（目前 UI 顯示「自助 / 自駕」）且旅程預設幣別為 `JPY` 時呼叫 MAPCODE API；`guided` 跟團旅程或非 JPY 旅程不呼叫。
 2. **呼叫與結果資格：** 只有 `selfGuided` 且旅程預設幣別為 `JPY` 才呼叫 MAPCODE API；觸發時必須已有成功保存的景點卡片及有效的最終保存座標。呼叫後檢查同一次完整回應：`territories` 必須是有效陣列且包含 `alphaCode === "JPN"`，同時 `local.territory === "JPN"` 且 `local.mapcode` 是有效非空字串，才顯示／保存。缺欄位、null、空陣列、不含 JPN、local territory 不符或 local mapcode 無效，一律不顯示／不保存；不得退回 international code。不可使用 `territory=JPN` filter 取代完整回應。
 3. **觸發時機：** 使用者儲存景點卡片時，先依既有流程保存卡片及最終有效座標；卡片保存成功後才在背景啟動轉換。搜尋候選、瀏覽候選、選擇候選但尚未儲存卡片，以及單純編輯草稿均不觸發。不得等待轉換完成才回報卡片保存成功，不得鎖定地點搜尋／選擇操作，也不要求額外的轉換按鈕。
@@ -188,18 +194,25 @@
 9. **資料與離線：** MAPCODE 不得成為地點主鍵，不得覆寫 latitude／longitude。已保存的 MAPCODE 與行程資料一起供離線查閱；首次離線保存且尚未取得 MAPCODE 時，卡片照常保存並標示待轉換，不顯示舊碼或猜測值。
 10. **不變條件：** 不修改原始座標、不以 MAPCODE 取代地點 ID／Place ID，不變更 Google Maps 路線及現有 Transit／Drive／Walk 行為。
 
-### TDD 規劃（尚未建立實際測試檔）
-- **RED — 旅程呼叫門檻與 API 結果資格：** 只有 `selfGuided + JPY + saved card + valid final coordinates` 才呼叫；`guided`、非 JPY、未保存候選、純文字及無效座標不得呼叫。呼叫後須同時驗證完整回應含 JPN territory、`local.territory === "JPN"` 及有效 `local.mapcode` 才顯示；境外／缺少 territories／沒有 JPN local code 均不得顯示或退回 international code。
-- **RED — 觸發時機與保存先後：** 搜尋／瀏覽／選擇候選及編輯草稿不得呼叫；只有景點卡片成功保存後才以最終保存座標啟動背景轉換。保存結果不得等待轉換完成。
-- **RED — 非阻塞保存：** 以 deferred／never-resolving converter 驗證卡片保存先成功返回，轉換未回傳或失敗時仍可操作其他卡片及功能；不得鎖定地點搜尋按鈕。
-- **RED — 結果回寫與舊碼清除：** 卡片地點／座標變更時保存動作先清除舊 MAPCODE；轉換成功後才更新已保存卡片，不回寫草稿；取消編輯或卡片保存失敗不得觸發轉換或改寫舊卡片。
-- **RED — 手機提醒與電腦重試按鈕：** 手機端卡片照常保存、不呼叫桌面 localhost／Native Messaging，待轉換時提醒且不得顯示成功；電腦端保存後自動背景轉換，並保留「再次執行轉換」作為待轉換／失敗備援。
-- **RED — API 與離線失敗：** network offline／timeout／HTTP error／invalid payload／no-result 均不得阻止卡片保存；保留待轉換／失敗狀態，恢復可用後只依目前已保存的有效座標重試。
-- **RED — 背景回寫防護：** 轉換回應晚到時，若目標卡片已刪除或目前保存座標已不同，必須丟棄結果；若卡片仍存在且座標相同，才可回寫。驗證不需額外 revision／版本系統。
-- **RED — 固定碼值與邊界：** 建立獨立已知日本地點座標→DENSO MAPCODE fixture；涵蓋有效日本點、境外、離島、海岸及 territory 邊界、無效座標、格式及 HR；`mapcode-ts` round-trip 僅作輔助測試，不取代 API／DENSO 參考碼值比對。
-- **GREEN：** 先加入最小卡片保存後轉換 adapter／API contract；卡片先成功保存，背景轉換再使用最終保存座標執行，合格結果回寫同一張已保存卡片。API provider 必須使用已確認具正式使用權的服務，不得直接將 demo API 上線。
-- **REFACTOR：** 收斂旅程／地點資格判斷、座標驗證、MAPCODE API client、狀態分類及一致性保護，不改變已通過的 fixture／保存行為；重跑 focused tests 及相關 Trip save／sync regressions。
-- **人工驗收限制：** 確認租用車機品牌／型號支援 MAPCODE，並在車機上輸入固定碼值確認落點；單元測試或 API 回應不能取代真實車機驗收。
+### TDD 規劃與既有測試狀態
+
+**已建立的測試檔（目前均為工作樹未追蹤檔案；測試結果以最新實際執行紀錄為準）：**
+- `scripts/test-mapcode-card-layout.test.mjs`：景點卡片說明展開控制位置與三行截斷契約。
+- `scripts/test-mapcode-card-ui-contract.test.mjs`：純數字 MAPCODE 顯示、`轉換中` 文案、手機端重試連結。
+- `scripts/test-mapcode-sync-contract.test.mjs`：MapCode 候選欄位在 daysData merge／equality／ID normalization 的行為；其中 `mapCode`／`mapCodeStatus` 仍是測試候選欄位，不代表已核准正式資料契約，後續須依既有保存／同步結構重新確認。
+
+**後續 RED 驗證（不以 Mapcode Foundation API 契約為基礎）：**
+- **Mapion 輸入／輸出一致性：** 有效 WGS84 座標才可送出；讀取本次 Mapion 右鍵選單的 `#popup-item-coord`，解析後須與輸入座標四捨五入至 6 位小數一致；缺少座標、格式無法解析或座標不符均拒絕結果。既有原型目前只回傳 `selectedCoordinates`，Worker／Native Host 尚未完整驗證該欄位，這是優先補測缺口。
+- **MAPCODE 輸出處理：** 以 Mapion 網站實際回傳為唯一格式依據；網站提供幾碼、何種分組或位數，就原樣接受並記錄，不得自行增加首組位數、總長度、分組或字元白名單。只做必要的傳輸完整性／空值檢查：Mapion 確實回傳非空 MAPCODE 就保存及顯示；沒有回傳或結果為空就不顯示。不得以專案自訂 regex 拒收 Mapion 已提供的值。
+- **新鮮度／結果關聯：** 每次轉換必須在本次 Mapion 事件後取得新選單結果；不能讀取上一筆留下的 DOM 值。回應中的輸入座標、選單座標與 requestId 必須屬於同一請求，任何一項不一致即丟棄。
+- **日本地理資格：不適用。** 依 2026-12-20 最新 Accepted amendment，取消獨立 JPN gate；台北、首爾、檀香山等非日本座標的有效 Mapion 結果亦屬允許結果，不新增國別判定測試或資料。
+- **旅程呼叫門檻與觸發時機：** 只有 `selfGuided + JPY + saved card + valid final coordinates` 才符合呼叫條件；`guided`、非 JPY、未保存候選、純文字及無效座標不得呼叫。搜尋／瀏覽／選擇候選及編輯草稿不得呼叫；只有景點卡片成功保存後才以最終保存座標啟動背景轉換。
+- **非阻塞保存：** 以 deferred／never-resolving converter 驗證卡片保存先成功返回；轉換未回傳或失敗時仍可操作其他卡片及功能，不得鎖定地點搜尋。
+- **舊碼清除／取消／保存失敗：** 地點或座標變更時隨成功保存先清舊 MAPCODE；無有效座標不呼叫；取消或保存失敗不得呼叫、不得改寫已保存卡片。
+- **回寫防護與同步：** 轉換回應晚到時，若卡片已刪除或目前保存座標已不同，丟棄結果；卡片仍存在且座標相同才回寫。同步測試必須先確認實際資料契約，不得把候選欄位當成定案。
+- **裝置路由／重試／失敗：** 手機不呼叫桌面 Extension／Native Messaging，正常保存並顯示待轉換提醒；桌面保存後自動背景轉換並保留人工重試。離線、timeout、host unavailable、HTTP error、invalid payload、no-result、座標不符及碼值格式錯誤均不得阻止卡片保存，並依暫時失敗分類處理；不設 JPN gate 或地理資格失敗狀態。
+- **GREEN／REFACTOR：** 目前僅核准文件與測試規劃；未核准產品程式修改。後續如取得實作授權，才依現有保存／同步管線建立最小轉換 adapter，並完成 focused tests、相關 regressions、lint／build。不得引入 API provider、Mapcode Foundation client 或自製演算法。
+- **人工驗收：** 五組 WGS84 fixture 與高松重複結果已提供初步 Mapion 一致性證據；Chrome 真實 `runtime.connectNative()` lifecycle、browser-close、Extension restart／reconnect 及最終 PWA 整合仍需隔離驗證。真實車機輸入測試可作為使用者端相容性補充，不作為 Mapion 網頁取碼功能的 API／演算法替代驗收。
 
 ### 2026-12-20 — 使用者修正 MapCode 自動觸發規則（Accepted amendment；後續日本資格判定已再修正）
 - **SUPERSEDED（2026-12-20）：** 本次曾核准「確認有效地點後立即轉換、結果先回寫草稿、儲存時持久化」；此觸發時機及草稿回寫方式已由同日較新的「景點卡片成功保存後才背景轉換」Accepted amendment 完整取代，不再是現行規則。
@@ -207,33 +220,44 @@
 - 手機端無法呼叫桌面 Extension／Native Messaging；依最新規則，卡片仍先正常保存，待轉換時顯示提醒且不得假報成功。電腦端保留「再次執行轉換」按鈕供待轉換／失敗時備援。
 - 程式／測試整合、正式 API provider、DB／Secrets／Edge、Extension 安裝及部署仍未授權。
 
-### 2026-12-20 — 使用者再次更正日本資格判定（Accepted amendment）
-- 使用者確認的規則：先由旅程預設幣別決定是否呼叫轉換；只有 `selfGuided` 且預設幣別為 `JPY` 才呼叫。JPY 是旅程層級的功能啟動門檻，不是地理判定結果。
-- 對每張符合旅程條件、已成功保存且具有有效最終座標的景點卡片，呼叫時不得帶 `territory=JPN` 等篩選條件，必須檢查同一次 API 的完整回應。只有 `territories` 為有效陣列且包含 `alphaCode === "JPN"`，並且 `local.territory === "JPN"`、`local.mapcode` 是有效非空字串，才顯示／保存日本 MAPCODE。
-- `territories` 缺失、null、空陣列或不含 JPN，或 local territory／mapcode 不符合條件，一律放棄、不顯示／不保存；不得以 international code、JPN local code 或其他欄位補足缺失的 territories 證據。
-- 本次修正取代本文件先前所有以 `Asia/Tokyo`、Weather timezone resolver 或 `travel-route` timezone resolver 判定日本的 Accepted／Proposed 文字。時區不參與 MapCode 呼叫資格或日本資格判定；Place ID → 有效座標取得路徑已完成測試，不再列為待調查阻塞。
+### 2026-12-20 — 使用者再次更正日本資格判定（Accepted amendment；API 專屬判斷已由 Mapion 路線取代）
+- **仍有效部分：** 只有 `selfGuided` 且旅程預設幣別為 `JPY` 才啟動轉換；JPY 是旅程層級的功能啟動門檻，不是地理判定結果。時區不參與 MapCode 呼叫資格或日本資格判定；Place ID → 有效座標取得路徑已完成測試，不再列為待調查阻塞。
+- **SUPERSEDED（Mapcode Foundation API 專屬回應契約）：** `territories` 陣列、`alphaCode === "JPN"`、`local.territory === "JPN"`、`local.mapcode` 三項檢查只適用於先前已放棄的 Mapcode Foundation API 回應，不能套用到 Mapion DOM，也不再要求呼叫該 API。
+- **SUPERSEDED（後續 Mapion 非日本實測已證實）：** Mapion DOM 沒有等價的 `JPN` territory 欄位，且會對台北、首爾、檀香山產生數字 MAPCODE；現行粗略座標範圍亦會放行首爾。必須使用獨立地理資格 gate，不能由 Mapion 結果推定 JPN。
 - 當時保留的「確認地點即觸發」及「結果先回寫草稿」已由 2026-12-20 同日較新的 Accepted amendment 取代；現行觸發時機以景點卡片成功保存後背景轉換為準。手機提醒／桌面重試方式及桌面 Extension + Native Messaging host 生命週期仍保留。此修正不授權程式、測試、DB、Secrets、Edge Function、Extension 安裝、部署或 Git commit／push。
 
-### 2026-12-20 — 使用者核准景點卡片保存後非阻塞轉換（最新 Accepted amendment）
+### 2026-12-20 — 使用者核准景點卡片保存後非阻塞轉換（產品行為仍 Accepted；API 結果門檻已被後續 Mapion amendment 取代）
 
 - **觸發點：** 只有使用者按下景點卡片儲存，且卡片及最終有效地點座標已成功保存後，才啟動 MapCode 轉換。搜尋候選、瀏覽候選、選擇候選但尚未儲存，以及編輯草稿期間均不觸發；`confirmPlaceCandidate()` 不再是轉換入口。
 - **執行方式：** 卡片先依既有流程保存成功，再於背景使用本次最終保存座標呼叫轉換服務。MapCode 尚未回傳或轉換失敗，都不得延遲／阻止卡片保存、鎖定搜尋地點操作或影響其他功能；MapCode 是卡片附加資訊，不是保存必要條件。
-- **結果：** 只有轉換成功且同一次完整回應通過三項日本檢查（`territories` 有效陣列含 `alphaCode === "JPN"`、`local.territory === "JPN"`、`local.mapcode` 有效非空）才更新並顯示於該張已保存卡片。不回寫尚未保存的草稿；不合格或失敗結果不顯示／不保存。
+- **SUPERSEDED（2026-12-20 後續 amendment）：** 本段當時要求獨立日本地理資格檢查，已由下方「Mapion 網頁自動化取碼、輸出檢核及非日本座標無差別轉換」Accepted amendment 取代。現行結果只需通過座標關聯、碼值格式及本次請求新鮮度檢查，不做 JPN 地理判定。
 - **舊碼清除：** 卡片保存時若地點或座標已變更，先隨該次保存清除舊 MAPCODE，再以新座標背景轉換；沒有有效座標時清除舊碼且不呼叫。取消編輯或卡片保存失敗，不得改寫已保存卡片或 MAPCODE。
 - **背景回寫防護：** 回傳結果準備寫入前，確認卡片仍存在且目前保存座標與本次請求座標相同；卡片已刪除或座標已變更就丟棄結果。以這項最終資料比對防止舊結果覆蓋，不另建座標版本／revision 系統。
-- **失敗與裝置差異：** 服務未啟動、離線、逾時、HTTP error、invalid payload、no-result 或不符合日本資格時，卡片及其他功能照常使用，狀態維持待轉換／失敗以供重試。手機端不呼叫桌面 Extension／Native Messaging，卡片照常保存並顯示待轉換提醒，不得假報成功；電腦端卡片保存後自動背景轉換，並保留人工再次執行作為待轉換／失敗備援。
-- 本 amendment 完整取代同日先前「確認地點後立即轉換、草稿回寫、儲存時持久化」的觸發與資料流程規則；旅程資格、三項日本判斷、桌面 Extension + Extension Service Worker + Native Messaging host 生命週期及不改動既有地圖／路線功能等其他規則不變。此產品行為定案不授權程式、測試、DB、Secrets、Edge Function、Extension 安裝、部署或 Git commit／push。
+- **失敗與裝置差異：** 服務未啟動、離線、逾時、HTTP error、invalid payload 或 no-result 時，卡片及其他功能照常使用，狀態維持待轉換／失敗以供重試。非日本座標不是失敗或不適用條件。手機端不呼叫桌面 Extension／Native Messaging，卡片照常保存並顯示待轉換提醒，不得假報成功；電腦端卡片保存後自動背景轉換，並保留人工再次執行作為待轉換／失敗備援。
+- 本 amendment 完整取代同日先前「確認地點後立即轉換、草稿回寫、儲存時持久化」的觸發與資料流程規則；旅程資格、桌面 Extension + Extension Service Worker + Native Messaging host 生命週期及不改動既有地圖／路線功能等其他規則不變。API 專屬三項日本檢查已由後續 Mapion amendment 取代。此產品行為定案不授權程式、測試、DB、Secrets、Edge Function、Extension 安裝、部署或 Git commit／push。
 
-- **既有資料模型核對：** `TripEditorModal.tsx` 的旅程型態選項為 `guided`（跟團）及 `selfGuided`（自助 / 自駕）；先前核對 `ConfirmedPlace` 僅有 `placeId`，沒有經緯度或 MAPCODE 欄位。Place ID → 有效 latitude／longitude 的取得路徑已完成測試，本輪不重開座標取得調查。`ItineraryPage.tsx` 的 `confirmPlaceCandidate()` 只負責確認地點及更新 draft，不是 MapCode 轉換觸發點；實作應接在景點卡片成功保存後，使用最終保存的座標。不可誤用 `travelModeToNext` 的單段 `drive` 作為旅程資格。日本資格由完整 MAPCODE API 回應判定，不使用時區。
+### 2026-12-20 — Mapion 網頁自動化取碼、輸出檢核及非日本座標無差別轉換（Accepted amendment）
+
+- **取碼來源：** 使用已驗證的 Mapion `/m2/` 網頁流程，輸入卡片最終保存的 WGS84 latitude／longitude，觸發 Mapion 頁面既有右鍵選單處理，讀取 `.custom-popup-content [data-mapcode]`；不呼叫 Mapcode Foundation API、不複製 Mapion bundle／演算法、不自行實作轉換演算法。
+- **結果檢核一 — 座標關聯：** 讀取同一選單的 `#popup-item-coord`，解析為座標後，與本次請求座標四捨五入至頁面顯示的 6 位小數比對；不一致、缺失或無法解析即拒絕結果。既有五組 fixture 已顯示選單座標與輸入座標在 6 位小數一致，但 Worker／Native Host 尚未完成此項檢查。
+- **結果檢核二 — Mapion 原樣輸出：** 以 Mapion 網站實際回傳為唯一格式依據；Mapion 提供非空 `data-mapcode` 就原樣接受、記錄及顯示，沒有提供或結果為空就不顯示。不得自行限制位數、分組、總長度或字元格式；只做必要的傳輸完整性與空值檢查。
+- **結果檢核三 — 本次請求新鮮度：** 結果必須由本次新觸發的選單產生，並與同一 requestId／輸入座標關聯；不得沿用前一筆殘留的 DOM 值。選單座標、請求座標或 requestId 任一不一致即丟棄。
+- **非日本座標實測與後續決策：** 2026-12-20 實際操作 Mapion `/m2/`，以臨時測試副本解除原型程式的日本粗略座標限制，分別輸入台北 `25.033,121.5654`、首爾 `37.5665,126.978`、檀香山 `21.3069,-157.8583`。三者均成功取得 `data-mapcode` 數字碼，且 `#popup-item-coord` 顯示座標與輸入值一致（六位小數）。使用者定案：只要旅程符合 `selfGuided + JPY`，所有有效保存座標一律交由 Mapion 網站轉換；Mapion 有提供 MAPCODE 就記錄並顯示，沒有提供就不顯示。不得自行依座標是否位於日本而拒絕轉換。
+- **核准決策與範圍（2026-12-20）：** `selfGuided + JPY` 是唯一旅程啟用條件；符合後，所有成功保存且有有效最終 WGS84 座標的景點均交由 Mapion 網頁轉換，不論座標是否在日本。明確取消獨立 JPN 地理資格 gate，不採用 MLIT N03、日本行政區域 Polygon、OSM 邊界、時區或粗略經緯度範圍；不增加外部地理資料、下載量或維護工作。Mapion 有提供 MAPCODE 就照網站回傳原樣保存及顯示，沒有提供就不顯示；不自行制定碼值位數、分組、總長度或字元格式限制。保留輸入座標與選單座標關聯及本次請求新鮮度檢查。
+- **排除項：** Mapcode Foundation API provider／使用權／費率／SLA、`territories`／`local.territory` 三欄位 API 契約、`mapcode-ts`、DENSO Posting Policy，以及 MAPCODE 車機相容性調查，均不是目前 Mapion 網頁取碼路線的實作阻塞或驗收條件。不得再調查或質疑 Mapion 回傳值是否適用日本車機。
+- 此 amendment 僅定案取碼來源與輸出驗證原則；不授權產品程式、正式 PWA／DB／Secrets／Edge Function 修改、Extension 安裝、Registry／Manifest 寫入、部署或 Git commit／push。
+
+- **既有資料模型核對：** `TripEditorModal.tsx` 的旅程型態選項為 `guided`（跟團）及 `selfGuided`（自助 / 自駕）；先前核對 `ConfirmedPlace` 僅有 `placeId`，沒有經緯度或 MAPCODE 欄位。Place ID → 有效 latitude／longitude 的取得路徑已完成測試，本輪不重開座標取得調查。`ItineraryPage.tsx` 的 `confirmPlaceCandidate()` 只負責確認地點及更新 draft，不是 MapCode 轉換觸發點；實作應接在景點卡片成功保存後，使用最終保存的座標。不可誤用 `travelModeToNext` 的單段 `drive` 作為旅程資格。旅程 `selfGuided + JPY` 是唯一功能啟用條件，不做地理國別檢核。
 - **產品程式現況：** 本次對 `src/` 搜尋未找到 MapCode 生產程式或資料欄位；目前只有 `scripts/prototypes/` 下的 Mapion PoC。故本輪只修正文檔與決策索引，尚未實作 PWA 自動觸發或手機提醒 UI。
 - **地點座標取得路徑（已測試；非本輪待辦）：** Place ID → 有效 latitude／longitude 的取得路徑已完成測試。MapCode 整合直接使用景點卡片保存流程取得並即將保存的最終座標，不另依賴 Weather 的 `showWeather` 篩選、30 天座標快取或 timezone resolver；不新增 `placeGeography` 時區 action，也不改動 Weather 流程。
 
 ### 尚待解決（不推翻已定案產品行為）
-- 正式 MAPCODE API provider、production 使用權、費率／配額／SLA／隱私政策及服務可用性。
-- 景點卡片保存流程中，MAPCODE 欄位／待轉換狀態的最小落點，以及背景結果如何透過既有保存／同步管線更新卡片；依現有資料契約設計，不預設新增 DB 欄位。
-- 背景回寫時的最小防護：確認目標卡片仍存在且目前保存座標與本次請求座標相同；不另建座標 revision／版本系統。
-- API 回傳與 DENSO 官方日本碼值的獨立 fixture、標準／HR 格式及實際車機相容性。
-- 上述是實作前待調查技術細節；產品行為已定案。未授權程式、測試、DB、Secrets、Edge Function、Git commit／push 或部署。
+- **日本地理資格 gate：已由 2026-12-20 使用者 Accepted amendment 明確取消。** 不採用 MLIT N03、日本行政區域 Polygon、OSM 邊界、時區或粗略經緯度範圍；非日本座標亦可轉換及顯示，使用者自行依卡片地點資訊判斷碼值用途。
+- **Mapion 結果驗證：** 將選單顯示座標解析並與請求座標核對；確認本次事件／requestId 與 DOM 結果關聯，防止讀到舊選單值。`data-mapcode` 不再設數字格式、位數、分組或長度白名單；Mapion 有提供非空值即原樣接受，沒有提供就不顯示。現有 Worker／Native Host 尚未完整驗證 `selectedCoordinates`。
+- **既有資料管線整合：** 景點卡片保存流程中，MAPCODE 欄位／待轉換狀態的最小落點，以及背景結果如何透過既有保存／同步管線更新卡片；依現有資料契約設計，不預設新增 DB 欄位。
+- **桌面橋接與端到端驗收：** Chrome 真實 `runtime.connectNative()` lifecycle、browser-close、Extension restart／reconnect、安全配對，以及 PWA 保存後自動轉換與重試仍未完成驗收。
+- **既有資料一致性：** 背景回寫前確認目標卡片仍存在且目前保存座標與本次請求相同；不另建座標 revision／版本系統。
+- 以上是實作前待驗證技術細節；Mapion 網頁自動化是目前已選定的取碼路徑，不再把 API provider、Mapcode Foundation 使用權／費率／SLA、`mapcode-ts` 或 DENSO Posting Policy 列為目前阻塞。未授權產品程式、正式 PWA／DB／Secrets／Edge Function、Extension 安裝、部署或 Git commit／push。
 
 ### 2026-12-18 — MAPCODE 時區取得與座標資料生命週期補充討論（歷史 PROPOSED；時區判定及其當時轉換觸發／資料流程均非現行規則，已由 2026-12-20 Accepted amendments 取代）
 
@@ -1786,12 +1810,12 @@
 - Worker 以環境變數 `MAPION_WORKER_TOKEN` 接受至少 32 字元的 Bearer token，採固定時間比較；Token 不寫入 PWA source、repository 或 log。測試時由本機程序注入一次性 token。
 - 目前尚未完成 PWA 安全配對／取得短期 token 的流程；不可把環境變數 token 硬編碼到前端。正式整合前仍需設計使用者明確觸發的本機配對方式，且不能讓未授權頁面只靠 CORS 就呼叫轉換。
 - Worker 同時只執行一個轉換；全域冷卻 60 秒；同一 requestId／相同座標在 5 分鐘內去重，requestId 重用但座標不同回 409；冷卻或忙碌回 429／Retry-After。
-- 只做日本群島的粗略座標外框檢查（lat 20–46、lon 122.9–154.3），可先拒絕明顯台灣／境外座標；這不是日本行政邊界或 Zone 判定。既有產品時區／地點資格條件仍須由 PWA 呼叫端遵守，不可用此粗略外框取代。
-- MAPCODE 格式及回應座標由 Worker 再驗證；錯誤使用穩定分類，包括 INVALID_REQUEST、UNAUTHORIZED、RATE_LIMITED、MAPION_TIMEOUT、MAPION_UNAVAILABLE、INVALID_MAPCODE_RESPONSE。
+- **已被 2026-12-20 Accepted 決策取代：** 原型曾設定日本群島粗略座標外框檢查（lat 20–46、lon 122.9–154.3），2026-12-21 已依後續決策移除；僅保留 WGS84 有效範圍檢查。
+- Worker 只做 request 輸入完整性、回傳座標對應及 MAPCODE 非空字串檢查；不自行驗證 MAPCODE 格式／位數。錯誤使用穩定分類，包括 INVALID_REQUEST、UNAUTHORIZED、RATE_LIMITED、MAPION_TIMEOUT、MAPION_UNAVAILABLE、INVALID_MAPCODE_RESPONSE。
 - Worker 對整支 runner 設 45 秒硬逾時；為保留清理時間，runner 的 CDP 啟動等待縮至 10 秒、Mapion bridge 等待縮至 25 秒，讓 runner 能在 Worker deadline 前執行 finally、終止 Chrome process tree 並清除暫存 profile。相關修改僅在獨立 prototype scripts。
 
 **驗證結果**
-- 新增 `scripts/prototypes/mapion-local-worker.test.mjs`，Node test runner **11 passed／0 failed**：loopback bind／弱 token 拒絕、health、CORS preflight、Origin／Host 防護、Bearer 驗證、輸入白名單及粗略座標框、JSON 回應、requestId 去重／衝突、單工／每分鐘冷卻、runner 逾時終止、回傳座標／碼值格式驗證。
+- 新增 `scripts/prototypes/mapion-local-worker.test.mjs`，Node test runner **11 passed／0 failed**：loopback bind／弱 token 拒絕、health、CORS preflight、Origin／Host 防護、Bearer 驗證、WGS84 輸入驗證、JSON 回應、requestId 去重／衝突、單工／每分鐘冷卻、runner 逾時終止、回傳座標及非空 MAPCODE 檢查。
 - 真實 HTTP 整合測試使用獨立背景 Worker process 及臨時 port：`/health` HTTP 200、PWA origin preflight HTTP 204；POST 透過 Headless Chrome／Mapion 成功回傳高松 `60 635 628*37`，requestId／輸入座標一致。
 - 整合測試結束後，Worker listener 數量為 0；Mapion 暫存 profile 測試前後均為 0。另以既有 runner 單獨重跑高松，仍成功取得相同 MAPCODE。
 - Node 執行環境：HOWARD-NEWPC，`C:/nvm/v22.23.2/node.exe` v22.23.2／npm 10.9.8。
@@ -1973,4 +1997,263 @@
 - **驗收／失效條件：** 實作前及實作中須證明：使用者轉換動作才啟動；連續多次轉換重用同一 Worker；單次完成不關閉；瀏覽器關閉後 Native Messaging port 斷開且 host 與其子程序確實終止；工作中途關閉可回報中斷；下一次使用者轉換重新啟動成功；不產生重複 listener／孤兒程序；安全配對不暴露永久 token。若 Chrome 無法確實終止 host 子程序，須修正程序管理設計並重新驗收，不得降低瀏覽器關閉即失效的要求。
 - **權威規格：** 本節及 M-02 §6 的 MapCode 產品行為為決策依據；本節只核准桌面啟動／連線／生命週期架構，不核准正式整合或安裝作業。
 
-**目前執行狀態：** 架構方向已 Accepted；專用 Extension／Native Messaging host 尚未建立，host 子程序終止行為、重複連線、崩潰恢復及安全配對尚未實測。下一步僅進行隔離 PoC 與驗收設計；任何安裝、registry／manifest 寫入或正式應用整合須另依明確授權執行。
+**目前執行狀態：** 架構方向已 Accepted；專用 Extension／Native Messaging host 尚未建立，host 子程序終止行為、重複連線、崩潰恢復及安全配對尚未實測。現有 Mapion HTTP Worker 本身可跨多筆轉換維持同一程序；它尚未由 Native Messaging port 管理，因此不能視為瀏覽器關閉即結束的生命週期已完成。每筆轉換仍各自啟動並清理 Headless Chrome 與暫存 profile。下一步僅進行隔離 PoC 與驗收設計；任何安裝、registry／manifest 寫入或正式應用整合須另依明確授權執行。
+
+### 2026-12-20 — MapCode 實作前就緒度盤點與三項前置工作
+
+**範圍與基線**
+- 使用者要求持續完成：(1) 將已定案的 MapCode／卡片 UI 行為整理為 TDD RED 測試；(2) 核對景點卡片保存、座標來源、MapCode 持久化與同步契約；(3) 完成 Chrome Extension／Native Messaging 的隔離整合驗證，並持續記錄。
+- 本輪基線：`develop`，HEAD／`origin/develop` 均為 `71044cbff4a43e025217b4f59571dc3a32a04c04`；工作樹只有既存未追蹤 `scripts/prototypes/`，未修改或清理。Node `v22.23.2`／npm `10.9.8`。
+- 僅依既有 M-02 Accepted 決策盤點；沒有修改應用程式、測試、資料庫、Secrets、Edge Function、Extension 安裝／Registry／Native Messaging manifest、部署或 Git。
+
+**工作 1 — TDD RED 測試範圍（測試案例已拆解；尚未執行 RED）**
+- 既有 `scripts/prototypes/mapion-local-worker.test.mjs` 11/11 PASS，覆蓋 Worker loopback／Origin／Host／Bearer、輸入驗證、requestId 去重、單工／冷卻、逾時與回傳格式；它不是 PWA 產品整合測試。
+- **歷史 RED 規劃更正：** 本段原先列出的 `territories`／`local.territory`／`local.mapcode` 三欄位 API 驗證已由 Mapion 網頁自動化路線取代，不再作為測試條件。
+- 現有三個產品層 TDD 檔已建立：卡片 layout 1 項 RED、卡片 UI 3 項 RED、sync contract 3 項 RED／2 項 PASS。這些是刻意建立的 RED 規格測試，不代表產品功能已實作；sync 測試的 `mapCode`／`mapCodeStatus` 仍是未核准候選欄位。
+- Mapion 輸出尚需補測：非空 `data-mapcode` 原樣接受、空值不顯示、`selectedCoordinates` 與請求 WGS84 座標一致，以及本次選單／requestId 新鮮度。不得測試或增加專案自訂 MAPCODE 格式有效性規則。2026-12-20 非日本實測證實 Mapion 對台北、首爾、檀香山均可產生數字 MAPCODE；依使用者最新 Accepted amendment，這是允許的行為，不建立 JPN gate。
+- **其餘未覆蓋 RED：** 旅程門檻、保存成功後才觸發、非阻塞保存、取消／保存失敗不觸發、舊碼清除、背景回寫卡片存在及座標一致性、手機不呼叫桌面橋接、桌面自動轉換及人工重試、離線／timeout／host unavailable／invalid payload 分類。需先依實際保存／同步管線確認資料契約，不得猜測正式欄位。
+
+**工作 2 — 卡片保存／資料契約核對**
+- `src/types/trip.ts`：`ItineraryItem` 目前含可選 `id`、`place?: { placeId }`、`showWeather`、`travelToNext` 等欄位；沒有卡片層級 `latitude`／`longitude`、`mapCode` 或 MapCode 狀態欄位。`ConfirmedPlace` 只保存 Google Place ID。
+- `src/services/itineraryCloudSaveService.ts`：正式每日行程雲端保存呼叫 `tc_save_itinerary_days`，傳入整份 `daysData` JSONB、client ID、expected version、operation ID；RPC 回傳 CAS／version 結果。`supabase/migrations/20261120120000_adr001_stage1_trip_itinerary_edit_enforcement.sql` 顯示 RPC 會驗證使用者、Trip 編輯權限、有效 Lease、Trip row lock、expected version，並透過 transaction-bound authorization marker 允許 `daysData` 更新；版本由 trigger 單一負責。
+- 因此 MapCode 欄位若最終放入 `ItineraryItem`，其保存載體可沿用既有 `daysData` JSONB，不代表可直接對 `trips.content` 做 PATCH。背景結果回寫必須遵守既有 Lease／CAS／Pending／sync／history 邊界，不能以舊版 `daysData` 整份覆蓋使用者較新的卡片編輯。
+- 已找到可沿用的現有寫入入口：`useTripWorkspace` 的 `saveOptions.mutateLatestTrip`（型別定義約第 113 行）會在 `tryRunWithItineraryTripWriteCoordinator` 內，以最新 `storedRecord`／Pending `daysData` 建立 `latestLocalTrip`，再將 mutation 結果送入原本 Pending、Lease、CAS 及雲端保存流程。現有 Weather Effect 的自動停用卡片也使用此入口（`ItineraryPage.tsx` 約第 1079–1090 行）。MapCode 回寫可用同樣模式，只在 latestTrip 中重新定位 cardId，核對 Place ID 與本次座標後更新 MapCode 欄位；不得自行呼叫 RPC 或 PATCH `trips.content`。此為沿用既有機制的候選，不需先新增資料表。
+- 座標解析能力與卡片保存整合必須分開判定：Place ID → Google Places Details `location.latitude/longitude` 的 API 路徑已在 `weather-forecast` Edge Function 測試過（`getCoordinates()` 與 `diagnostics_test.ts`）；但該 helper 是 Weather 私有流程，會讀寫 `weather_place_coordinates` 30 天快取，且 `getStoredCandidateValidation()` 明確要求 `showWeather === true` 及有效預報日期。它不能直接當成現行 MapCode 的座標取得入口，也不得為 MapCode 改動／繞過 Weather 規則。`travel-route` 的 `placeAutocomplete` 只回傳 Place ID／名稱／地址；`placePhotos` 的 Place Details FieldMask 只有 `photos`。`confirmPlaceCandidate()` 只將 Place ID 寫入 draft；卡片保存 handler 建立 `nextEvent` 後呼叫 `onSaveTripDetail()`，沒有取得或攜帶 latitude／longitude。因此，既有 Place ID → 座標 API 路徑有測試證據，但「卡片成功保存後、不依賴 Weather、取得本次最終座標」尚未接通。最小候選是新增獨立、受既有 trip manager 權限保護的 Places Details coordinate lookup action（沿用既有 Google Maps API key，不寫 Weather cache），由保存成功後的背景流程呼叫；結果回寫前再確認卡片仍存在、Place ID 未變，並以同一解析來源核對當前座標。這是設計候選，尚未實作／授權。
+- **資料契約結論：** 不需因 `daysData` JSONB 欄位增加就預設新增資料表；但目前不能定案 `mapCode`／pending 狀態如何表達、失敗狀態是否持久化、背景回寫如何安全通過 Lease/CAS，以及舊卡片缺欄位相容方式。未經使用者授權不得改 DB／migration。
+
+**工作 3 — Extension／Native Messaging 隔離整合驗證**
+- 已有證據：Worker 11/11 單元測試 PASS；同機 DEV PWA → localhost Worker → Mapion 端到端 HTTP fetch 曾成功；相同 HTTPS PWA Origin 的隔離測試，在只對測試頁暫時覆寫 CSP 後，Loopback LNA／CORS／Mapion 轉換成功。正式 PWA CSP 尚未修改；測試使用的 Bearer token 由隔離 harness 提供。
+- 已知阻塞：Worker 目前需要 Bearer token，PWA 沒有安全配對／取得短期 token 的正式流程；不得把永久 token 放進 bundle、命令列、protocol URL 或 log。專用 Chrome Extension、Extension Service Worker、Native Messaging host 尚未建立；既有 Open Browser Use Native Messaging host 的 allowlist 不包含 Travel-Companion Origin，不能重用。
+- Chrome Native Messaging 的真實 host 啟動、stdio framing、port 斷線後子程序終止、瀏覽器關閉清理、重連與安全配對，均尚無實測證據。現有 LNA fetch PoC 不等於 Native Messaging PASS。
+- M-02-MAPCODE-DESKTOP-01 已核准架構方向，但明確未授權 Extension 安裝、Registry／manifest 寫入或正式 PWA 整合。本輪因此不執行註冊／安裝；可先完成不接觸系統註冊的 protocol harness 設計，但不能把模擬測試宣稱為 Chrome 真實生命週期驗收。
+- **安全配對候選（尚未實測／Accepted）：** 不把既有 HTTP Worker 的 Bearer token 配對搬進 PWA。PWA 只向固定 Extension ID 發 `runtime.sendMessage`；Extension manifest 的 `externally_connectable.matches` 僅列正式 PWA 精確 Origin，`onMessageExternal` 再核對 `sender.url`／Origin 及嚴格訊息 schema。Extension 透過 `runtime.connectNative()` 建立長連線；Native host manifest `allowed_origins` 只列該 Extension ID，Host 再核對 Chrome 傳入的 caller origin。這是雙層 Origin／Extension allowlist，不是把 Extension ID 當秘密；可避免永久 Bearer token 進入 PWA、命令列或 protocol URL。Chrome 官方文件確認網頁可透過 `externally_connectable` 向指定 Extension 發訊息，並可由 `sender.url` 驗證呼叫來源；Native Messaging host 只允許 manifest 中列出的 Extension origin。來源：[Chrome message passing](https://developer.chrome.com/docs/extensions/develop/concepts/messaging)、[Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)。
+- **隔離 protocol harness 驗收設計：** 用 Node `node:test` 子程序啟動未註冊的 Native Host 測試程式，stdin/stdout 使用 4-byte native-endian length prefix + UTF-8 JSON frame；stdout 僅輸出協定 frame，診斷只寫 stderr。測試需涵蓋 partial frame／多 frame 合併、超長 frame、非法 JSON／schema、未允許 caller origin、requestId 去重、單工及 timeout、轉換結果回傳、stdin EOF 時取消工作並終止 Chrome／Runner process tree、下一次新 host process 可重新啟動。測試 Host 不寫 Registry、不安裝 Extension、不呼叫正式 PWA，也不使用真實永久 token。Chrome 官方 Native Messaging 規格確認 32-bit native-endian 長度前綴、UTF-8 JSON、`runtime.connectNative()` port 存續期間 Host 保持執行，port 銷毀後 Host 結束；模擬 harness 只能驗證 framing／Host 邏輯，最終仍須另做真實 Chrome port／browser-close 驗收。
+
+**阻塞與下一步**
+1. 先查明卡片儲存流程中最終座標的實際來源、作用域與保存成功回呼順序，並確認背景回寫如何安全取得現行 Lease／CAS；這是 TDD 可執行化前的必要資料契約。
+2. 取得正式可採用的 DENSO 數字 MAPCODE 轉換來源／授權，或由使用者明確決定是否接受目前 Mapion 網頁自動化 PoC 的使用風險。現有 PoC 的技術成功不等於合法、穩定的產品 provider；此項仍是產品轉換器選型阻塞。
+3. 安全配對方案及 Extension／Native Messaging 的安裝／註冊授權未完成前，只能進行離線 protocol harness／測試設計，不能完成 Chrome 真實整合驗收。
+4. 上述資料契約明確後，建立最小可執行 RED 測試並先確認因目標行為缺失而失敗，再進入 GREEN；不得先寫正式 PWA 功能。
+
+**本輪狀態：** 三項前置工作已完成證據盤點與測試範圍拆解；尚未完成可執行 RED、最終資料契約或真實 Native Messaging 驗收。技術上仍有明確阻塞，尚不能宣稱可直接進入正式功能實作。
+### 2026-12-20 — 後續執行紀錄：TDD RED、回寫契約與 Native Messaging 安全設計
+
+**工作 1 — TDD**
+- 新增隔離測試 `scripts/test-mapcode-card-layout.test.mjs`，使用專案既有 Node `node:test`，不新增套件。
+- 首次執行得到預期 RED：`bottom action row must follow the expand control`。失敗精確指出目前 `CollapsibleItineraryDescription` 把「展開／收合」放在底部 actions row，而不是本文後面；三行 `line-clamp-3` 行為目前仍存在。這是目標行為尚未實作造成的預期失敗，不是測試環境錯誤。
+- 既有 Worker 原型測試重新執行：11/11 PASS。
+- 既有 `scripts/test-p0-pending-autosync-idempotency.mjs` 重新執行：PASS。
+- 尚未建立 MapCode 完整 UI／轉換 RED：持久化欄位與狀態值仍是設計候選，且 DENSO 數字碼 provider 尚未選定；目前不以猜測欄位或 mock provider 自身的方式製造假 RED。
+- 專案未安裝 Vitest／React Testing Library／JSDOM；目前相鄰回歸驗證採 Node 腳本式 source contract。若後續需要元件互動測試，優先沿用現有驗證架構或用實際 Chrome 驗收，不為單一功能引入大型測試依賴。
+
+**工作 2 — 保存／座標／回寫契約**
+- 更正前次紀錄：Place ID → Google Places Details location 的解析能力已由 Weather Edge Function `getCoordinates()` 及 `diagnostics_test.ts` 測試；但該路徑是 Weather 專用，依賴 `showWeather`、預報日期與 30 天 Weather 座標快取。它不是現行 MapCode 可直接呼叫的入口；依 Accepted 規則，不可為 MapCode 修改或依賴 Weather。
+- 現行景點卡片保存 handler 只保存 Place ID，沒有在保存流程取得／攜帶最終 latitude／longitude。候選最小整合為新增獨立 Places Details coordinate lookup action，沿用既有 Google Maps API key 與 trip manager 權限，不寫 Weather cache；卡片成功保存後才呼叫。
+- 找到安全回寫路徑：`saveOptions.mutateLatestTrip` 已由既有保存協調器在最新本機／Pending 資料上執行，後續沿用 Lease、Pending Sync、CAS 與既有雲端保存。Weather Effect 已有實際 caller。MapCode 回寫可沿用此入口，先重新定位 cardId，核對 Place ID 及重新解析的座標，再只更新目標卡片；不得用轉換開始時的舊 daysData 覆蓋較新編輯。
+- 資料欄位候選（尚未 Accepted）：在 `ItineraryItem` JSONB 加入可選 `mapCode?: string` 及 `mapCodeStatus?: "pending" | "failed" | "not-applicable"`；成功狀態由有效 `mapCode` 本身表示，避免再增加冗餘 `ready`。不保存額外 latitude／longitude 快照，不新增資料表／migration。新卡片保存後標 pending；轉換進行中由 UI 暫態顯示「轉換中」；失敗保留 failed 供重試；有效回應確認非日本時標 not-applicable，避免每次載入重複查詢；地點變更時同次保存清除舊碼並重設 pending。此欄位方案仍需在 RED／相容性審查後確認，不是已定案規格。
+
+**工作 3 — Extension／Native Messaging**
+- 重新核對既有原型：目前 HTTP Worker 依賴 Bearer token；這是 PoC 的安全設計，不應直接複製為正式 PWA 配對。
+- 根據 Chrome 官方文件整理出較小的雙層來源限制候選：PWA 透過固定 Extension ID 傳訊；Extension 的 `externally_connectable.matches` 只列 PWA 精確 Origin，並在 `onMessageExternal` 再驗證 `sender.url`；Native Host manifest `allowed_origins` 只列專用 Extension ID，Host 也驗證 Chrome 傳入的 caller origin。這可避免永久 Bearer token 放入 PWA、命令列或 protocol URL；仍需實作／隔離驗證，不能宣稱已完成安全配對。
+- 已寫出未註冊 protocol harness 的驗收清單：4-byte native-endian length prefix + UTF-8 JSON framing、partial／multiple frames、超長 frame、非法 JSON/schema、caller origin、requestId 去重、單工／timeout、stdout/stderr 分離、stdin EOF 中止並清理 Chrome／Runner process tree、下一次新程序重啟。
+- 目前沒有專用 Native Host／Extension 原型，亦未完成真實 Chrome lifecycle 測試。未寫 Registry、未安裝 Extension、未修改 manifest 或正式 PWA。
+
+**目前判定**
+- TDD：卡片展開位置已有一項真實 RED；MapCode 轉換與回寫 RED 尚待資料欄位／provider 契約確認。
+- 保存：已找到可沿用的安全寫入協調器；最終座標仍缺獨立非 Weather lookup action。
+- Native Messaging：安全來源限制及 protocol 驗收方案已有可執行設計；Host 實測仍未完成。
+- 仍有實質阻塞：DENSO 數字 MAPCODE 來源／演算法的獨立固定碼值驗證、座標 lookup action、MapCode 狀態欄位相容方案，以及 Native Host 真實生命週期驗收。
+- 本次只新增一個預期 RED 測試檔並更新本文件；沒有修改產品程式、資料庫、Secrets、Edge Function、Extension 安裝／Registry、部署或 Git commit／push。
+
+### 2026-12-20 — 交接續作：MapCode 同步 RED 與 Native Messaging Host protocol harness
+
+**工作 1 — TDD／RED**
+- 既有 `scripts/test-mapcode-card-layout.test.mjs` 重新執行仍為預期 RED：展開／收合控制目前仍位於底部 actions row，尚未移至本文之後；原三行截斷 class 仍存在。
+- 新增 `scripts/test-mapcode-card-ui-contract.test.mjs`，3 項預期 RED：成功時顯示純 MapCode 數值、不加「MapCode」標籤；pending 顯示「轉換中」；手機顯示可操作文字「請在電腦版瀏覽器下再次嘗試」並重新進入轉換流程。現有產品 UI 尚無這些元素，故 3/3 RED。
+- 新增 `scripts/test-mapcode-sync-contract.test.mjs`，共 5 項：3 項預期 RED、2 項 PASS。PASS 證實 `ensureItineraryDaysDataIds()` 保留可選欄位，且 `sameItineraryDaysData()` 會察覺 MapCode 狀態差異。RED 確認一個新的實質資料同步缺口：`mergeCardFields()` 只複製 `CARD_FIELD_GROUPS` 列出的欄位，現有清單沒有 MapCode；當雲端 MapCode 背景回寫與本機其他卡片欄位編輯併發時，MapCode 會被丟失；兩端 MapCode 不同也不會產生衝突；舊卡片與新狀態合併時狀態同樣會丟失。
+- 後續實作時必須把 `mapCode` 與其狀態作為同一個原子欄位群組納入 `CARD_FIELD_GROUPS`，確保併發合併不丟值且能正確報衝突；目前只建立 RED，未修改同步程式。
+- 本輪新增的 UI／同步 RED 都是依已接受產品行為及現行同步函式建立，不代表已核准正式 UI、資料欄位或 provider 實作。
+
+**工作 2 — 保存／資料契約補充核對**
+- `ensureItineraryDaysDataIds()` 對既有卡片保留原物件；補 ID 時以 `{ ...item, id }` 展開，因此可選 MapCode 欄位不會被這個步驟清除。
+- `sameItineraryDaysData()` 使用遞迴完整值比較，會察覺 MapCode 欄位差異；真正缺口在 `mergeCardFields()` 的白名單群組，不是 JSONB 或完整相等比較。
+- `useTripWorkspace` 的 `saveOptions.mutateLatestTrip` 會以最新 stored record／Pending `daysData` 建立 `latestLocalTrip`，再交回既有 Pending、Lease、CAS 與雲端保存流程；MapCode 背景回寫應沿用此入口，不直接 PATCH `trips.content`，也不可用轉換開始時的舊 `daysData` 覆蓋最新卡片。
+- `confirmPlaceCandidate()` 只把 `getConfirmedPlace(candidate)` 寫入 draft，而 `getConfirmedPlace()` 只回傳 `{ placeId }`；沒有取得座標。
+- `saveItem()` 建立 `nextEvent` 後，直接把包含 Place ID、但不含 latitude／longitude 的卡片交給 `onSaveTripDetail()`。只有 `saveResult.localSaved === true` 才結束保存流程。故目前不存在「Google Places Details 已取得最終座標、但卡片保存尚未發生」的確切位置；此版本的卡片 save path 完全尚未取得該座標。
+- `travel-route` 的 Places Details `FieldMask: location` 僅出現在 `resolvePlaceTimeZone(origin.placeId)`，而且只在 Transit route cache miss／reservation 流程中呼叫；取得的 origin 座標只用於 Time Zone API，不回傳／保存至景點卡片。Autocomplete FieldMask 僅取 Place ID／名稱／地址；`placePhotos` 的 Details FieldMask 僅取 `photos`。
+- Weather Edge `getCoordinates()` 雖會取得 Google Places Details `id,location`，但需有 Weather 候選卡片／預報條件，使用獨立 `weather_place_coordinates` 快取及 `tc_weather_store_coordinates` RPC。它不屬卡片保存，也不能改用此 Weather 專用路徑當 MapCode 座標來源。
+- **結論：** 最終座標取得尚未與 ItineraryPage save handler 接線，不是已存在卻未保存。下一個整合點應在既有卡片 save 成功後的背景階段，經獨立非 Weather Places Details lookup 取得該 Place ID 的 WGS84，再進 Mapion 流程；本次只定位問題，沒有實作 lookup action 或更改產品流程。
+- `saveOptions.mutateLatestTrip` 可在既有保存 coordinator 取得最新 stored／Pending daysData 後安全修改目標卡片，並重走既有 Lease、Pending Sync、CAS 路徑；但目前沒有座標 lookup action 或 MapCode 回寫 caller 接入此機制。
+- 欄位仍是候選、未 Accepted：`ItineraryItem.mapCode?: string`；`mapCodeStatus?: "pending" | "failed" | "not-applicable"`。成功以有效 `mapCode` 表示；新保存且待轉換的卡片為 pending；轉換／座標取得失敗為 failed。不得因座標位於日本以外而標示 not-applicable；旅程不符合 `selfGuided + JPY` 時不觸發轉換。舊卡片缺欄位必須保持可讀，不做全量回填或新增 DB migration。此候選尚待實作前相容性審查及正式定案。
+
+**工作 3 — Extension／Native Messaging 隔離驗證**
+- 新增 `scripts/prototypes/mapcode-native-host.mjs`：實作 4-byte native-endian length prefix + UTF-8 JSON framing、partial／multiple frame 解碼、64 KiB inbound frame 上限、嚴格 request schema、精確 Extension Origin 比對、requestId 去重與衝突偵測、單工序列處理、MapCode 回應格式／座標一致性驗證。
+- Host 將 Chrome 傳入的 caller origin（Node `process.argv[2]`）與 `MAPCODE_EXTENSION_ORIGIN` 設定值做精確比對；正式 Chrome Native Messaging 文件確認 caller origin 是 host 的第一個命令列參數，並確認 `connectNative()` port 存續期間 host 持續執行。此處以測試用 Extension ID 驗證，不代表已有正式 Extension ID 或 manifest。
+- Host stdin EOF 會 abort 當前轉換；`runMapionHeadlessRunner()` 收到 abort／timeout 時會終止 Runner process tree。stdout 僅輸出協定 frame，Runner 診斷導向 stderr；不含永久 Bearer token。
+- 新增 `scripts/prototypes/mapcode-native-host.test.mjs`，9/9 PASS：Origin allowlist、partial frame、multi-frame、requestId 去重／衝突、schema／JSON／座標驗證、超長 frame、EOF abort、Runner 及 descendant process tree 終止、真實 CLI stdio framing。
+- **驗證界線：** 這是離線 protocol harness，不是 Chrome 真實 Native Messaging 驗收；尚未安裝專用 Extension、建立正式 host manifest／Registry、驗證真實 `runtime.connectNative()` port、Chrome 關閉與 Extension Service Worker 重連生命週期。不得把 9/9 PASS 說成 Chrome 整合完成。
+
+**目前判定與阻塞**
+- TDD：卡片展開位置 1 項 RED、MapCode UI 3 項 RED、MapCode 同步合併 3 項 RED；尚未進入 GREEN。
+- 保存契約：最新資料回寫入口已確認；MapCode 欄位群組缺口已由可執行測試證實；獨立非 Weather 座標 lookup action 尚未建立。
+- Native Messaging：protocol harness 已完成且 9/9 PASS；真實 Chrome／Extension lifecycle 尚未驗收。
+- 仍未解除的產品阻塞：獨立非 Weather 座標 lookup action；MapCode 欄位候選定案與 merge group RED 修復；Mapion 選單座標／新鮮度驗證；專用 Extension／host 的真實 Chrome 驗收（需另行明確授權安裝／註冊）。DENSO API provider／使用權及其官方 fixture 已由 Mapion 取碼決策取代，不再是阻塞。
+- 本次新增兩個隔離 Native Host prototype 檔、兩個 MapCode RED 測試檔並更新本文件；未修改 `src/` 產品程式、`package.json`、DB、Secrets、Edge Function、正式 PWA CSP、Extension manifest／Registry；未安裝、部署、commit 或 push。
+
+**本次實際驗證結果**
+- `scripts/prototypes/mapion-local-worker.test.mjs`：11/11 PASS。
+- `scripts/prototypes/mapcode-native-host.test.mjs`：9/9 PASS。
+- `scripts/test-p0-pending-autosync-idempotency.mjs`：PASS。
+- 本次新增／既有 5 個 MapCode 測試檔及 Native Host prototype：ESLint PASS。
+- 三組 MapCode RED（卡片展開 1 項、UI 3 項、同步合併 3 項）均維持預期失敗，確認失敗點是尚未實作的目標行為，不是測試啟動或環境錯誤。
+
+### 2026-12-20 — 三項前置工作續行：Native Host 端到端 EOF、資料契約與標準衝突核對
+
+**工作 1 — TDD RED 測試補強**
+- 重新執行卡片展開位置測試：1/1 預期 RED，失敗點仍是展開控制尚未移到本文之後；三行截斷行為保留檢查已執行。
+- 調整 MapCode UI RED：pending 測試不再假設未 Accepted 的 `mapCodeStatus` 欄位；手機重試測試只要求核准文案及互動入口，不綁定尚未定案的 handler 函式名稱。3/3 預期 RED，分別缺少成功數值顯示、轉換中狀態文案及手機重試連結。
+- 同步合併測試維持 3 RED／2 PASS。RED 直接呼叫正式 `mergeItineraryDaysData()`，證實 MapCode 候選欄位目前未列入 `CARD_FIELD_GROUPS`；PASS 證實舊卡片補 ID 與完整資料比較不會清除／忽略可選欄位。
+- **測試界線：** 目前 UI 測試沿用專案既有 Node source-contract 方式，尚非 React 元件互動測試；它們只能證明現有程式碼尚無指定呈現片段，不能證明未來 handler 的完整行為。MapCode 欄位及狀態仍未 Accepted，故不得進入 GREEN 或據此修改產品型別／同步程式。
+
+**工作 2 — 保存／同步契約核對**
+- 重新核對 `ItineraryItem`：目前只有 `place?: ConfirmedPlace`（Place ID），沒有 latitude／longitude、MapCode 或狀態欄位。
+- `saveItem()` 建立 `nextEvent` 後呼叫 `onSaveTripDetail()`；只有 `saveResult.localSaved === true` 才結束保存流程。現行保存可能是 local pending、尚未 cloudSynced；這符合離線優先的保存形態，但 MapCode 背景轉換必須明確以本機已保存的最新卡片為來源，不可要求雲端同步先完成。
+- `mutateLatestTrip` 在既有 coordinator 中取得最新 stored record／Pending `daysData`；MapCode 背景回寫應在該 callback 內重新定位 cardId，重新讀取該卡片目前 Place ID／座標，通過核對後只修改目標卡片，再交回既有保存協調器。不能直接 PATCH `trips.content`，也不能以轉換開始時的舊 `daysData` 覆蓋新編輯。
+- `CARD_FIELD_GROUPS` 是卡片欄位三方合併的白名單；未列入欄位不會自動參與雲端／本機合併。若未來採用 `mapCode` 與狀態欄位，兩者應以單一原子群組處理，避免成功碼與狀態分裂；這是相容性必要條件，不代表欄位方案已核准。
+- Place ID → Places Details 座標能力已有 Weather 私有流程測試，但其 `showWeather`／預報日期／Weather 座標快取不是 MapCode 可用入口。景點卡片保存 handler 目前不取得最終座標；獨立非 Weather coordinate lookup action 仍是未完成設計，不可偷用 Weather 流程。
+- 不新增座標快照或 revision。背景回寫前必須確認卡片仍存在，且重新解析的目前有效座標與本次轉換座標一致；不一致即丟棄結果。
+
+**工作 3 — Native Messaging 隔離整合**
+- 在既有 9 項測試上新增一項組合測試：Native Host 收到有效轉換 frame 後啟動 Mapion Runner 與其 descendant，再以 stdin EOF 模擬 Native Messaging port 關閉；確認 Host abort、Runner 及 descendant process tree 均終止。
+- `scripts/prototypes/mapcode-native-host.test.mjs` 現為 **10/10 PASS**。這補上先前兩個分離測試之間的整合缺口（Host EOF abort → Runner signal → Windows process-tree termination）。
+- 此測試仍是離線模擬；不等同 Chrome 真實 `runtime.connectNative()` port disconnect、Chrome browser-close、Extension Service Worker restart／reconnect、安全配對或正式 Extension 安裝驗收。這些仍受未授權安裝／Registry 寫入限制。
+
+**外部標準／provider 衝突（SUPERSEDED；僅保留歷史研究，不再是現行阻塞）**
+- 以下曾比較 DENSO 官方 MAPCODE、Mapcode Foundation API 與 DENSO Posting Policy；當時的疑慮已由使用者確認的 Mapion 網頁自動化取碼方向取代。
+- 現行流程直接讀取 Mapion 頁面產生的日本數字 MAPCODE，不使用 Mapcode Foundation API，也不以其 `territories`／`local.territory` 回應作資格依據。
+- DENSO Posting Policy 不再列為此 PWA 景點卡片純數字顯示的前置阻塞；不得因此自行增加 logo／標籤或改變既定 UI。這不代表本專案開發 DENSO 商業導航服務，也不代表取得其專有演算法／資料授權；本專案不複製演算法，只讀取 Mapion 網頁結果。
+- 本段所列舊 API／政策研究只保留作為決策沿革，不再要求重新選 provider、申請 API、評估費率／SLA 或建立 DENSO API fixture。
+
+**本次重新核對（截至 2026-12-20 的既有狀態；2026-12-21 本輪測試另記於下方 Accepted amendment）**
+- 五個 MapCode 產品層測試檔合計 30 項：23 PASS、7 RED。7 項 RED 分別是 layout 1、UI 3、sync 3；均因產品功能／同步欄位尚未實作或測試候選欄位尚未進入正式資料契約，不是 Mapion Worker／Native Host 測試失敗。
+- `scripts/prototypes/mapion-local-worker.test.mjs`：截至該日 11/11 PASS。
+- `scripts/prototypes/mapcode-native-host.test.mjs`：截至該日 10/10 PASS。
+- `npm run verify:docs-links`：截至該日 197 份 Markdown、521 個本地目標通過。
+- `git diff --check`：截至該日 PASS。以上為 2026-12-20 歷史快照；本次 2026-12-21 測試、文件檢查及未修改範圍另見下方 Accepted amendment。
+
+**現行待辦**
+- 現行實作準備審查結論：**Not Ready**。先完成本文件末尾「2026-12-20 — MapCode 實作準備度技術審查」列出的阻塞；不得重開已定案的 Mapion 取碼路線或 JPN gate，也不得回到 API provider 比較。
+
+### 2026-12-20 — MapCode 實作準備度技術審查（Not Ready）
+
+**審查範圍與依據**
+- 依本 ADR 最新 Accepted 決策，檢查 ItineraryItem／ConfirmedPlace 型別、saveItem() → onSaveTripDetail() → saveItineraryTripDetail() 保存路徑、itinerarySync.ts 卡片合併規則、Mapion bridge／runner／Native Host 原型及五個 MapCode 測試檔。
+- 2026-12-20 原審查只做文件與技術審查，未修改 src/ 產品程式、原型程式、測試程式、資料庫、Secrets、Edge Function、Extension／Registry／Manifest；未安裝、部署、commit 或 push。原審查的測試狀態為該日快照，2026-12-21 原型更新測試結果見本文件末尾 amendment。
+
+**確定阻塞（未達實作標準）**
+1. **已解除（2026-12-21 Accepted）：輸入座標驗證。** Worker、Native Host、Headless runner、Mapion browser bridge 均改為只驗證 finite WGS84 合法範圍（latitude -90..90、longitude -180..180），不再設日本座標框；Worker／Native Host worldwide 座標回歸測試通過。
+2. **已解除（2026-12-21 Accepted）：MAPCODE 格式限制。** Worker 與 Native Host 已移除 `MAPCODE_PATTERN`，只檢查字串非空並原樣傳遞 Mapion 回傳值；不限制位數、長度、分組或字元。空白／空字串視為未提供，不顯示。
+3. **選單座標尚未真正驗證。** Bridge 會回傳 selectedCoordinates，但 Worker／Native Host 只核對 runner 回傳的 latitude／longitude（即輸入座標回傳值），沒有解析 selectedCoordinates 並與本次輸入比較。因此現有「座標一致」測試證據不足以證明 Mapion 選單實際選中的座標相同。
+4. **request freshness／關聯鏈未完成。** requestId 在 Worker／Native Messaging 外層處理，但 Mapion bridge 輸出的 DOM 結果沒有帶入並驗證同一請求關聯；目前也沒有明確的選單新結果事件／nonce 驗證。每次 runner 使用全新 Headless Chrome 可降低跨請求殘留風險，但不能取代選單座標及結果新鮮度的明確檢查。
+5. **資料欄位與同步契約尚未定案。** ItineraryItem 沒有 MapCode 欄位；itinerarySync.ts 的 CARD_FIELD_GROUPS 是明確白名單，尚未包含 MapCode 值／狀態欄位。同步 RED 已證實候選 MapCode 結果可能在三方合併時遺失或無法正確形成衝突。欄位名稱與狀態枚舉仍不得直接採用測試中的候選值；定案後值與狀態須作為同一原子群組，並同步納入衝突呈現／處理。
+6. **保存後安全回寫尚未接線。** saveItem() 只有在 saveResult.localSaved === true 才結束保存；saveItineraryTripDetail() 會先處理最新 Pending／rebase／路線重算，再保存本機資料。其回傳值只有 localSaved／cloudSynced，不回傳最終 rebase 後卡片。背景結果不可用轉換開始時的舊 daysData 覆蓋後續編輯；須沿用既有 write coordinator／mutateLatestTrip，重新定位 cardId 並核對目前 Place ID／WGS84 座標後，只更新目標卡片。另外 ItineraryPage 尚有複製卡片等其他保存入口；實作時須盤點所有會產生含已確認 Place ID 卡片的保存路徑，不能只接一般 saveItem() 而漏掉其他已保存卡片。
+7. **正式 Extension／Chrome 整合尚未存在。** Native Host protocol harness 截至 2026-12-21 為 11/11 PASS，只證明 framing、Origin 驗證、requestId、EOF abort 及子程序清理邏輯；專用 Extension、Extension Service Worker、正式 Native Messaging manifest／Registry、runtime.connectNative() 真實 port、browser-close、restart／reconnect、安全配對及 PWA 訊息入口均未實測。這是正式端到端驗收阻塞，且安裝／註冊仍須另行明確授權。
+
+**測試結果與有效性判讀**
+- 本輪實際執行五個 MapCode 測試檔：30 項，23 PASS、7 FAIL。其中 mapion-local-worker.test.mjs 11/11 PASS、mapcode-native-host.test.mjs 10/10 PASS；MapCode／卡片契約測試合計 9 項，2 PASS、7 FAIL。
+- 7 項 FAIL 分布：卡片展開位置 1 項、MapCode UI 3 項、同步 3 項。UI 3 項分別缺少成功碼值顯示、轉換中、手機端可操作重試連結；同步其中 2 項確實證明 MapCode 欄位未納入 merge／conflict 白名單，另 1 項仍期待 not-applicable，但此狀態隨 JPN gate 取消已不再適用，該測試案例應修正，不可當作現行需求。
+- 卡片展開位置測試是既有卡片 UI 契約，與 MapCode 轉換核心分開追蹤；它目前失敗是因展開／收合控制仍在底部 action row，尚未達該項 UI 契約。
+- UI 測試目前是 Node source-contract 測試，不是 React 元件互動測試；通過後仍需元件層級測試。現有 MapCode 測試尚未涵蓋旅程資格、保存成功後觸發、非阻塞保存、舊碼清除、取消／保存失敗、stale-result guard、手機不呼叫桌面橋接、桌面自動轉換／人工重試及離線／timeout／host unavailable。
+- 這些測試目前以手動 node --test 執行，package.json 尚未提供 MapCode 專用 test script；後續需納入可重複的標準驗證入口。
+
+**已確認可沿用的既有欄位**
+- 旅程資格不需要新增欄位：TripMeta 已有 currencyConfig.code，TripMeta.mode 與 TripDetail.content.mode 也已有旅程型態資訊。但 mode 對舊資料可能缺值，實作須沿用專案既有 legacy mode normalization／fallback，不可只讀某一個 optional mode 欄位；幣別應讀取旅程預設 currencyConfig.code，而非費用項目的個別幣別。
+
+**非阻塞風險／原型界線**
+- mapion-coordinate-bridge.mjs 透過 Mapion 頁面私有 React Fiber／hook 內部取得 MapLibre map instance，再觸發 contextmenu。這沒有複製 Mapion bundle／演算法，但屬非公開頁面內部結構；Mapion 前端更新可能使流程失效，需保留明確失敗回報並建立真實頁面 smoke test。
+- mapion-local-worker.mjs 與 mapcode-native-host.mjs 是隔離原型，尚不是已安裝的正式 Extension + Native Messaging 現行入口；日本座標限制與 MAPCODE regex 已依 2026-12-21 amendment 移除。Native Host 程序可在同一 Native Messaging session 內接收多筆 frame，透過 stdin EOF／close 終止並取消進行中 runner；實際 Chrome browser-close → port close → host termination 仍未在已安裝 Extension 中驗收。
+- 每次轉換建立及清理獨立 Headless Chrome 暫存 profile，與已 Accepted 的「Native Host／Worker 在同一瀏覽器工作階段重用」並不衝突；但必須由真實 Extension lifecycle 證明 Host 重用、單次 Chrome 清理及 browser-close 終止。
+
+**達到實作標準前的 Next Move**
+1. 已依 2026-12-21 Accepted amendment 修正原型：完整合法 WGS84 數值範圍、非空 MAPCODE 原樣傳遞，詳見本文件末尾更新紀錄。
+2. 尚待補齊 Mapion 選單座標解析／比對及 request freshness 關聯測試。
+3. 依實際 ItineraryItem／CARD_FIELD_GROUPS／衝突 UI 定案最小欄位契約，修正有效同步 RED，移除已失效的 not-applicable 測試期待。
+4. 補齊 save-success trigger、非阻塞、舊碼清除、stale-result guard、手機／桌面路由及重試測試；完成專用 Extension／Native Host 真實 Chrome lifecycle 驗收（安裝／註冊前另行取得授權）。
+5. 所有阻塞關閉、MapCode focused tests 與既有相關回歸通過、build／lint 通過後，才可判定達到程式實作標準。
+
+**結論：** Mapion 取碼路線、座標處理原則及輸出接受規則均已定案：所有有效 WGS84 座標送交 Mapion，Mapion 有回傳非空 MAPCODE 就原樣記錄／顯示，無回傳就不顯示；不設日本地理 gate、不自行限制 MAPCODE 位數／格式，也不調查車機相容性。尚未解除的技術阻塞限於選單座標／請求新鮮度關聯、資料同步、保存後安全回寫及真實 Chrome Extension lifecycle；座標取得路徑已測試，不列為待調查阻塞。**目前仍不應開始正式產品程式實作。**
+
+### 2026-12-20 — 使用者再次釐清 Mapion 結果接受規則（Accepted amendment；後續 2026-12-21 原型定案延續本規則）
+
+1. **座標範圍：** 只要旅程符合既定 `selfGuided + JPY` 啟用條件，所有有效 WGS84 座標一律送交 Mapion 網站處理，不論位於日本或非日本。Mapion 有提供 MAPCODE 就記錄並提供景點卡片顯示；Mapion 沒有提供就不顯示。不得增加日本地理 gate、國別判定、時區判定或日本附近座標框。
+2. **輸出格式：** Mapion 網站提供幾碼、何種分組或位數，就完整照收、保存及顯示。不得自行制定 MAPCODE 首組位數、總長度、分組或字元格式限制；不得以 regex 或其他專案自訂格式規則拒絕 Mapion 已回傳的值。只保留必要的傳輸完整性及空值處理：回傳非空值即接受，無回傳／空值即不顯示。
+3. **車機相容性：** 不再調查、驗證或質疑 Mapion 回傳值是否適用日本車機。此項不是技術審查、實作阻塞或驗收條件。
+4. **延續決策：** 本 amendment 只澄清座標範圍與 Mapion 輸出接受方式，並取代本文件先前任何相反的日本座標限制、MAPCODE 位數／格式白名單及車機相容性調查要求。既有 `selfGuided + JPY` 旅程門檻、卡片成功保存後背景轉換、非阻塞保存、手機／桌面路由、座標關聯、request freshness、保存後安全回寫及 Extension + Native Messaging 架構均維持原定案；沒有實際衝突不得重開。
+5. **授權界線：** 本 amendment 授權更新決策文件及索引，不代表授權修改產品程式、測試程式、資料庫、Secrets、Edge Function、安裝 Extension、寫入 Registry／Manifest、部署或 Git commit／push。
+
+### 2026-12-21 — Mapion 原型移除日本座標限制及自訂碼值限制（Accepted；使用者本次定案）
+
+**技術決策生效範圍**
+- 本節將 2026-12-20 已接受的「全球有效 WGS84、Mapion 非空碼值原樣接受」規則轉成 prototype 具體驗收條件；不重新開放 geo gate 討論。
+- 同一規則適用 Worker 與 Native Host 的 request ingress、runner response validation；Headless runner 與 browser bridge 亦只驗證 WGS84 數值有效性。此處的「碼數限制」指自訂 MAPCODE pattern／位數／長度限制，不涉及 JSON／IPC frame 或 stdout 傳輸安全上限。
+
+**卡片保存與 Google Places Details 時序調查（2026-12-21 更新；只記錄目前整合進度）**
+- `confirmPlaceCandidate()` 仍只把 `getConfirmedPlace(candidate)` 寫入 draft；`getConfirmedPlace()` 仍只回傳 `{ placeId }`，候選確認時不查座標。
+- `saveItem()` 建立 `nextEvent` 後仍先呼叫 `onSaveTripDetail()` 保存不含座標的卡片。只有 `saveResult.localSaved === true` 才會排入 MapCode 背景流程；因此座標查詢不阻塞卡片保存，也不在候選搜尋／選取時執行。
+- 已新增獨立 `travel-route` action `placeCoordinates`，使用既有 trip manager 權限及 `GOOGLE_MAPS_API_KEY`，Google Places Details FieldMask 僅取 `id,location`，核對回傳 Place ID 與 WGS84 後即時回傳座標；不讀寫 Weather cache，不新增 DB 欄位／表／migration。
+- 座標查詢抽出為 `supabase/functions/travel-route/placeCoordinates.ts`；`placeCoordinates.test.ts` 覆蓋精確 FieldMask、Place ID 不符、缺少 location、無效 WGS84、輸入錯誤及上游失敗。
+- `travel-route` 其他 Places Details 使用仍維持原狀：Transit timezone resolver 只供 Time Zone API；Autocomplete 只回 Place ID／名稱／地址；Photos action 只取 photos。
+- Weather Edge `getCoordinates()` 仍是獨立 Weather 生命週期，MapCode 不依賴或修改它。
+- App 透過已正規化的 `currentTrip.content.mode` 與 `selectedTripMeta.currencyConfig.code` 傳入 `isMapCodeEligible`；只有 `selfGuided + JPY` 旅程排入桌面轉換。
+- ItineraryPage 已在一般新增卡片、確認地點變更及跨日複製卡片的保存成功分支接入非阻塞轉換；複製卡片在建立新 ID 時會去除來源 MapCode，避免複製舊地點碼。轉換中的 pending／failed 僅為暫態 UI 狀態，不持久化。
+- MapCode 座標回寫使用 `saveOptions.mutateLatestTrip`，於最新 stored／Pending daysData 中重新定位唯一 cardId、核對 Place ID 與重新取得之 WGS84，僅更新目標卡片並走既有 Lease／Pending Sync／CAS。獨立 writeback tests 覆蓋最新其他欄位保留、卡片刪除／Place ID 變更／座標變更、重複 cardId 及六位小數核對。
+- **資料契約已於 2026-12-21 Accepted；產品實作尚未完成：** `ItineraryItem` 採用可選獨立字串欄位 `mapCode?: string`，只持久化 Mapion 成功回傳的非空碼值原文；不加入 `mapCodeStatus`，不把碼值併入 `desc`，也不保存 pending／failed／not-applicable 等持久化狀態。`CARD_FIELD_GROUPS` 必須新增只包含 `mapCode` 的獨立原子群組，讓既有三方 merge／conflict 流程涵蓋此欄位。未列入白名單前的同步 RED 仍是有效缺口；產品型別與 merge 尚未實作，跨裝置同步尚未達可用標準。舊卡片缺少 `mapCode` 時維持原樣，不回填、不新增 DB migration。
+- **Extension 界線：** PWA 已有以固定 Extension ID 訊息呼叫的候選 adapter，但本機尚無正式 Extension ID／Extension service worker 專案，亦未安裝／註冊；因此真實桌面轉換入口仍待既有 Extension 授權及整合。手機不呼叫桌面 adapter，手機提示／重試 UI 尚未接線。
+
+**本次原型改動與驗證**
+- `mapion-local-worker.mjs`、`mapion-headless-runner.mjs`、`mapion-coordinate-bridge.mjs`、`mapcode-native-host.mjs` 的輸入驗證統一為 finite WGS84：latitude `-90..90`、longitude `-180..180`；非日本台北、首爾、檀香山及 WGS84 四角極值可通過驗證，超出數值範圍仍拒絕。
+- Worker 與 Native Host 的 runner 輸出檢查及 Native Host 訊息回應不再使用數字 MAPCODE regex，接受任何非空字串並原樣傳回；只空白字串視為無碼，不回傳有效碼值。保留 stdout transport size guard，該限制是傳輸完整性保護，不是 MAPCODE 格式／碼數限制。
+- `scripts/prototypes/mapion-local-worker.test.mjs`：11/11 PASS，涵蓋全球 WGS84 與自訂非數字／不同長度碼值原樣輸出。
+- `scripts/prototypes/mapcode-native-host.test.mjs`：11/11 PASS，涵蓋全球 WGS84／界線、回傳非數字／不同長度碼值原樣輸出、空值與座標不一致拒絕、Native Messaging frame／EOF／子程序清理。
+- 另以隔離 CLI smoke check 驗證 Headless runner 的台北座標已通過 WGS84 gate 並進入 Chrome 啟動階段（用刻意不存在的 Chrome executable 得到 spawn ENOENT）；Bridge 的台北座標已通過 WGS84 gate 並進入 CDP 連線階段（本機 9222 未啟動時得到 ECONNREFUSED）；超出 WGS84 的 Bridge 輸入仍於入口以 exit 2 拒絕。未連接真實 Chrome／Mapion 重跑轉換。
+- Bridge 選單實際 selectedCoordinates 與輸入座標比對，以及 request freshness 仍未實作，屬既有獨立阻塞，非本次核准的座標範圍／碼值限制修正範圍。
+
+**生命週期落實邊界**
+- 延續 `M-02-MAPCODE-DESKTOP-01`：同一 Chrome session 的 Native Messaging host／Worker 重用；單筆 Headless Chrome／temporary profile 每次轉換建立並清理。
+- Native Host prototype 已可在單一 Native Messaging session 內處理多筆 frame；stdin EOF／close 會取消 active conversion 並終止 runner process tree。獨立 `mapion-local-worker.mjs` 仍是 HTTP 原型，尚未掛接 Native Messaging port；真正的 browser close → port disconnect → host termination 未安裝 Extension 實測。未改用每筆轉換結束關閉 Native Host，也未加入 Windows auto-start、Task Scheduler 或常駐服務設定。
+
+1. **輸入座標驗證：** Worker、Native Host、Headless runner、Mapion browser bridge 四層一致僅驗證 WGS84 數值有效性：latitude 為 finite number 且介於 -90 至 90；longitude 為 finite number 且介於 -180 至 180。不得加入日本或其他地理區域限制，不論輸入位於日本或其他國家／地區皆可繼續 Mapion 轉換流程。
+2. **MAPCODE 接受：** Worker 與 Native Host 不得以自訂 regex、位數、長度、分組或字元格式限制 Mapion 的輸出。Mapion 提供非空字串時，必須原樣傳遞；空字串／僅空白字串視為沒有提供結果，不傳遞為有效碼值。transport JSON／runner 輸出完整性限制仍可保留，但不得把它用作碼值格式白名單。
+3. **瀏覽器工作階段生命週期：** 延續既有 `M-02-MAPCODE-DESKTOP-01`，不重新定義：Native Messaging host／Worker 在同一個 Chrome 瀏覽器工作階段內保持可用並重用，單次轉換完成不可關閉 Worker；Chrome 關閉造成 Native Messaging port 失效時，host／Worker 應終止。每一筆轉換使用的 Headless Chrome 與暫存 profile 仍在該筆轉換結束後清理。不得將「每次轉換建立／清理 Headless Chrome」誤解為「每次轉換結束關閉 Worker」，亦不得啟用 Windows 開機／登入自動啟動或 24 小時常駐服務。
+4. **本輪原型落實：** 已更新 `mapion-local-worker.mjs`、`mapcode-native-host.mjs`、`mapion-headless-runner.mjs`、`mapion-coordinate-bridge.mjs` 的座標界線；Worker 與 Native Host 的兩階段輸出檢核均改為只檢查非空 MAPCODE，保留原始字串。Native Host session 可跨多筆 Native Messaging frames 重用；runner 每次仍建立隔離 Headless Chrome profile 並於結束清理。
+5. **生命週期驗證狀態：** Native Host stdin EOF／close → abort → runner process tree termination 已有隔離測試；但本輪沒有建立／安裝 Extension、Native Messaging host manifest 或 Registry，因此真正 Chrome browser-close → Native Messaging port disconnect → host 終止，仍須在既有隔離 Host／Chrome 整合驗收中證明，不得標示已完成。
+6. **授權範圍：** 本次核准只包含 Mapion 隔離 prototype、其針對性測試與 M-02／索引文件更新；不授權修改產品 `src/`、正式 PWA／Edge Function／DB／Secrets、Extension 安裝、Registry／Manifest、部署、commit 或 push。
+
+### 2026-12-21 — MapCode 簡化為卡片獨立持久化文字值及成功即時顯示（Accepted amendment）
+
+**使用者核准的資料契約**
+- MapCode 以一般卡片文字資料的持久化方式處理：在 `ItineraryItem` 使用可選獨立欄位 `mapCode?: string`。它與 `desc` 分開，不併入本文；本文編輯與 MapCode 保存／合併彼此獨立。
+- 只保存 Mapion 已成功回傳且通過既有座標關聯／request freshness 檢查的非空 MAPCODE 原始字串。保留 Mapion 原始分組、字元及格式，不另行正規化。
+- 不持久化 `mapCodeStatus` 或其他轉換狀態欄位；不保存 `pending`、`failed`、`not-applicable` 或冗餘的 `ready`。轉換中的 pending、失敗及重試提示只屬目前畫面的暫態 UI 狀態，不寫入旅程資料。舊候選 `mapCodeStatus` 與 `not-applicable` 全面標記為 SUPERSEDED，不得再作為產品型別或測試契約。
+- 舊卡片沒有 `mapCode` 欄位時保持可讀及不變；不做全量回填、不新增資料表／DB migration。MapCode 不得寫入 `desc`，也不得因本文變更而清除或重設。
+
+**觸發、顯示與刷新契約**
+- 只有卡片已成功保存（`localSaved === true`）後才啟動非阻塞背景流程；對已確認 Place ID 取得有效最終 WGS84 座標後才執行 Mapion 轉換。不得在搜尋／瀏覽／選擇候選或未保存草稿時轉換；不得等待 MapCode 完成才回報卡片保存成功。
+- 在背景轉換尚未完成且卡片尚無已保存碼值時，卡片不得顯示任何猜測或舊碼；桌面端應明確顯示暫態「轉換中」，手機端依既有桌面轉換限制顯示待桌面執行／重試提示。不得讓空白狀態看起來像已成功取得。
+- **成功回寫後必須主動讓使用者立即看見碼值。** 背景流程將 `mapCode` 經既有保存管線成功寫回後，必須同步更新目前畫面所使用的卡片資料／觸發必要 refresh，讓該卡片立即顯示剛保存的 MapCode；不可只在背景完成持久化卻讓畫面繼續停留在「轉換中」、空白或舊快照。成功碼值沿用既有 UI 規格，顯示在景點卡片底部操作列左側，不另加「MapCode」標籤。此為明確驗收條件：使用者不需手動重整頁面，也能確認已取得數值。畫面顯示的數值必須來自本次成功回寫的持久化值。
+- 若轉換或回寫失敗，不得顯示成功碼值；目前畫面可顯示暫態失敗／可重試提示。因失敗狀態不持久化，重新載入後不得假裝仍知道先前的失敗／待轉換狀態；應依目前保存資料及裝置能力呈現可執行的操作提示。
+
+**同步、地點變更及安全回寫**
+- 在 `src/services/itinerarySync.ts` 的 `CARD_FIELD_GROUPS` 新增獨立原子群組 `{ key: "mapCode", fields: ["mapCode"] }`（實際型別依現有定義），不可與 `desc` 或其他不相關欄位共組。沿用既有 base／local／cloud 三方 merge、conflict snapshot 及欄位衝突處理；MapCode 與本文可在不同端同時修改並各自保留。雙端對 MapCode 作不同修改時，交由現有 conflict 機制處理，不自行宣稱自動解決。
+- 欄位白名單是跨裝置同步必要條件；單靠 `mutateLatestTrip` 安全回寫不足以保證同步。MapCode 作為獨立 group 後，必須確保欄位衝突呈現／選擇可正確處理 `mapCode` 的新增與清除。
+- 卡片地點／有效座標變更時，須在該次卡片成功保存時先清除舊 `mapCode`，再以新保存地點的有效座標背景轉換；無有效座標則維持無碼且不呼叫。複製卡片不可複製來源卡片的 MapCode。轉換回寫前仍須以最新卡片重新核對唯一 cardId、Place ID 與本次 WGS84；卡片已刪除或地點／座標已變更即丟棄舊結果。
+- 背景結果仍必須透過既有 `saveOptions.mutateLatestTrip` 及 Lease／Pending Sync／CAS 保存流程；不得直接 PATCH `trips.content`，不得以轉換開始時的舊 `daysData` 覆蓋較新的本機編輯。
+
+**測試契約修正（只更新規格方向；本次未修改測試／產品程式）**
+- `scripts/test-mapcode-sync-contract.test.mjs` 現有以 `mapCodeStatus` 原子合併、legacy ID normalization 保留狀態、`sameItineraryDaysData()` 偵測 status 變更的案例，均基於已淘汰的候選狀態欄位，後續 TDD 應改為只驗證 `mapCode` 獨立欄位的 merge／equality／ID normalization。
+- 必須驗證雲端新增 MapCode 與本機同時編輯 `title`／`desc` 時，兩者都保留；本文編輯不影響 MapCode；雙端對 MapCode 不同修改會產生既有 conflict；MapCode 清除能同步；legacy card 缺欄位保持可讀；地點變更清除舊碼；成功回寫後目前 UI 立即顯示本次已保存數值。
+- UI 測試須驗證：保存後有效座標就緒才開始暫態「轉換中」；成功持久化後畫面立即從轉換中／無碼狀態更新為實際碼值；失敗不得假報成功。不得再以持久化 `pending`／`failed`／`not-applicable` 作為預期資料形狀。
+
+**決策界線及完成狀態**
+- 本次 Accepted 只核准以上資料契約、同步規則及可見性驗收規格，並授權更新 M-02 與決策索引；沒有授權修改產品程式、測試程式、資料庫、Secrets、Edge Function、Extension／Registry／Manifest、部署或 Git commit／push。
+- 所以本次文件更新不代表 MapCode 已能跨裝置保存或 UI 已能即時顯示。產品 `ItineraryItem` 型別、`CARD_FIELD_GROUPS`、衝突流程、背景回寫後的即時畫面刷新及相應 RED／GREEN 測試，仍是後續經明確實作授權後的必要工作。
