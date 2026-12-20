@@ -3,6 +3,7 @@ type RouteDiagnosticRecord = Record<string, unknown>;
 const ROUTE_ACTIONS = new Set([
   "routeEstimate",
   "placeAutocomplete",
+  "placeCoordinates",
   "placePhotos",
   "commonsPhotoSearch",
   "commonsPhotoCategories",

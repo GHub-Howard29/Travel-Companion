@@ -93,6 +93,7 @@ import {
 } from "../utils/itineraryOrder";
 import {
   getConfirmedPlace,
+  getConfirmedPlaceCoordinates,
   getRouteEstimate,
   RouteFunctionInvokeError,
   searchPlaceCandidates,
@@ -115,6 +116,11 @@ import { ITINERARY_COVER_BUCKET } from "../constants/appConstants";
 import { ITINERARY_COVER_CACHE_NAME } from "../services/itineraryCoverOfflineCache";
 import { getWeatherDescription, getWeatherReminders, getWeatherTimezoneLabel, getWeathernewsForecastUrl, isLongRangeForecast, loadWeatherForecastCache, requestTripWeather, storeWeatherForecastResults, type WeatherForecastItem } from "../services/weatherForecastService";
 import { disableWeatherForMatchingTargets } from "../services/itinerarySync";
+import {
+  coordinatesMatchAtSixDecimals,
+  requestMapCodeForCard,
+  updateCardMapCodeInLatestTrip,
+} from "../utils/mapCodeConversion";
 import {
   createRouteDiagnosticTraceId,
   createRouteDiagnosticOperationRef,
@@ -164,6 +170,7 @@ interface ItineraryPageProps {
   isSignedIn: boolean;
   isHistoricalTripReadOnly: boolean;
   isOnline: boolean;
+  isMapCodeEligible: boolean;
   onActiveDayChange: (day: number) => void;
   onSaveTripDetail: (
     trip: TripDetail,
@@ -481,6 +488,7 @@ export const ItineraryPage = ({
   isSignedIn,
   isHistoricalTripReadOnly,
   isOnline,
+  isMapCodeEligible,
   onActiveDayChange,
   onSaveTripDetail,
   onWaitForPendingSaves,
@@ -560,10 +568,142 @@ export const ItineraryPage = ({
   const managedLeaseApiRef = useRef<null | typeof import("../services/itineraryCardEditLeaseService")>(null);
   const [hasManagedTripLease, setHasManagedTripLease] = useState(false);
   const [isClaimingManagedLease, setIsClaimingManagedLease] = useState(false);
+  const [mapCodeStatusByCardId, setMapCodeStatusByCardId] = useState<Record<string, "pending" | "failed">>({});
+  const mapCodeRequestIdsRef = useRef(new Map<string, string>());
   const [draft, setDraft] = useState<ItineraryItem>(createEmptyItineraryDraft);
   const createFormRef = useRef<HTMLDivElement | null>(null);
+  const mapCodeEligibleRef = useRef(isMapCodeEligible);
+  mapCodeEligibleRef.current = isMapCodeEligible;
+  const tripRef = useRef(trip);
+  tripRef.current = trip;
 
   const canUseEditLeases = isSignedIn && hasEditPermission && !isHistoricalTripReadOnly && isOnline;
+
+  const sendMapCodeConversionRequest = useCallback(async (input: {
+    requestId: string;
+    latitude: number;
+    longitude: number;
+  }): Promise<{ requestId: string; latitude: number; longitude: number; mapcode: string }> => {
+    const extensionRuntime = (globalThis as typeof globalThis & {
+      chrome?: {
+        runtime?: {
+          sendMessage?: (
+            extensionId: string,
+            message: unknown,
+            callback: (response?: unknown) => void,
+          ) => void;
+          lastError?: { message?: string };
+        };
+      };
+    }).chrome?.runtime;
+
+    const extensionId = import.meta.env.VITE_MAPCODE_EXTENSION_ID;
+    if (!extensionId || !extensionRuntime?.sendMessage) {
+      throw new Error("桌面 MapCode Extension 尚未安裝或尚未完成安全配對。");
+    }
+
+    return new Promise((resolve, reject) => {
+      extensionRuntime.sendMessage!(
+        extensionId,
+        { type: "mapcode:convert", ...input },
+        response => {
+          const runtimeError = extensionRuntime.lastError;
+          if (runtimeError) {
+            reject(new Error(runtimeError.message || "MapCode Extension 無法連線。"));
+            return;
+          }
+          if (!response || typeof response !== "object") {
+            reject(new Error("MapCode Extension 沒有回傳有效結果。"));
+            return;
+          }
+          const result = response as Record<string, unknown>;
+          if (result.type === "error") {
+            reject(new Error(typeof result.message === "string" ? result.message : "MapCode 轉換失敗。"));
+            return;
+          }
+          if (result.requestId !== input.requestId ||
+              typeof result.latitude !== "number" ||
+              typeof result.longitude !== "number" ||
+              typeof result.mapcode !== "string") {
+            reject(new Error("MapCode Extension 回傳資料不完整或 requestId 不符。"));
+            return;
+          }
+          resolve({
+            requestId: result.requestId,
+            latitude: result.latitude,
+            longitude: result.longitude,
+            mapcode: result.mapcode,
+          });
+        },
+      );
+    });
+  }, []);
+
+  const runMapCodeConversionForSavedCard = useCallback(async (card: ItineraryItem) => {
+    const cardId = card.id;
+    const placeId = card.place?.placeId;
+    if (!mapCodeEligibleRef.current || !cardId || !placeId) return;
+    const initialTrip = tripRef.current;
+    const initialCard = Object.values(initialTrip.content.daysData)
+      .flatMap(items => Array.isArray(items) ? items : [])
+      .find(item => item.id === cardId);
+    if (!initialCard || initialCard.place?.placeId !== placeId) return;
+
+    const requestId = crypto.randomUUID();
+    mapCodeRequestIdsRef.current.set(cardId, requestId);
+    setMapCodeStatusByCardId(current => ({ ...current, [cardId]: "pending" }));
+
+    try {
+      const converted = await requestMapCodeForCard(
+        getConfirmedPlaceCoordinates,
+        initialTrip.id,
+        card,
+        requestId,
+        sendMapCodeConversionRequest,
+      );
+      if (mapCodeRequestIdsRef.current.get(cardId) !== requestId) return;
+      const currentTrip = tripRef.current;
+      const currentCard = Object.values(currentTrip.content.daysData)
+        .flatMap(items => Array.isArray(items) ? items : [])
+        .find(item => item.id === cardId);
+      if (!currentCard || currentCard.place?.placeId !== placeId) return;
+
+      const currentCoordinates = await getConfirmedPlaceCoordinates(supabase, initialTrip.id, placeId);
+      if (!coordinatesMatchAtSixDecimals(converted.coordinates, currentCoordinates)) return;
+
+      const writeResult = await onSaveTripDetail(
+        currentTrip,
+        currentTrip.content.daysData,
+        {
+          mutateLatestTrip: latestTrip => updateCardMapCodeInLatestTrip(
+            latestTrip,
+            converted,
+            converted.coordinates,
+            currentCoordinates,
+          ),
+        },
+      );
+      if (!writeResult.localSaved) throw new Error("MapCode 已取得，但卡片結果無法安全保存。");
+    } catch (error) {
+      if (mapCodeRequestIdsRef.current.get(cardId) !== requestId) return;
+      setMapCodeStatusByCardId(current => ({ ...current, [cardId]: "failed" }));
+      console.warn("MapCode background conversion failed.", error);
+    } finally {
+      if (mapCodeRequestIdsRef.current.get(cardId) === requestId) {
+        mapCodeRequestIdsRef.current.delete(cardId);
+        setMapCodeStatusByCardId(current => {
+          const next = { ...current };
+          delete next[cardId];
+          return next;
+        });
+      }
+    }
+  }, [onSaveTripDetail, sendMapCodeConversionRequest, supabase]);
+
+  useEffect(() => {
+    mapCodeRequestIdsRef.current.clear();
+    setMapCodeStatusByCardId({});
+  }, [trip.id, isMapCodeEligible]);
   const hasCurrentEditLeaseList = canUseEditLeases && editLeaseScope === trip.id && editLeaseStatus === "ready";
   const currentEditLeases = editLeaseScope === trip.id ? editLeases : {};
   const [releasedWaitingCardIds, setReleasedWaitingCardIds] = useState<string[]>([]);
@@ -1980,6 +2120,7 @@ export const ItineraryPage = ({
         copyTimeValidation.departureTime,
       );
       let routeFailures = 0;
+      const copiedCards: ItineraryItem[] = [];
       const routeEstimateDiagnostics: Array<Exclude<ReturnType<typeof createRouteEstimateSaveDiagnostic>, undefined>> = [];
       const routeEstimateSaveOperationRef = createRouteDiagnosticOperationRef();
       for (const dayNumber of copyTargetDays) {
@@ -1990,6 +2131,7 @@ export const ItineraryPage = ({
           !previousItems.some((previousItem) => previousItem.id === item.id),
         );
         if (!copiedItem?.id) continue;
+        copiedCards.push(copiedItem);
         const copiedIndex = nextItems.findIndex((item) => item.id === copiedItem.id);
         const routeSegments = getTravelSegmentsNeedingEstimate(nextItems, copiedIndex);
         for (const { originIndex, destinationIndex } of routeSegments) {
@@ -2018,6 +2160,11 @@ export const ItineraryPage = ({
         content: { ...trip.content, daysData: nextDaysData },
       }, stableDaysData, { routeEstimateDiagnostics });
       if (!saveResult.localSaved) throw new Error("目前無法完成複製保存，請確認編輯權限後再試一次。");
+      if (isMapCodeEligible) {
+        copiedCards.forEach(card => {
+          if (card.place?.placeId) void runMapCodeConversionForSavedCard(card);
+        });
+      }
       setAutoRouteError(routeFailures > 0
         ? `行程已複製，但有 ${routeFailures} 段路線自動查詢失敗；可在交通工具頁面重試。`
         : null);
@@ -3352,6 +3499,14 @@ export const ItineraryPage = ({
           cloudSynced: saveResult.cloudSynced,
         },
       });
+      const previousItem = editingIndex === null ? null : currentEvents[editingIndex];
+      const isNewConfirmedPlaceCard = editingIndex === null && Boolean(nextEvent.place?.placeId);
+      const confirmedPlaceChanged = editingIndex !== null &&
+        previousItem?.place?.placeId !== nextEvent.place?.placeId &&
+        Boolean(nextEvent.place?.placeId);
+      if (isMapCodeEligible && (isNewConfirmedPlaceCard || confirmedPlaceChanged)) {
+        void runMapCodeConversionForSavedCard(nextEvent);
+      }
       resetForm();
     } catch (error) {
       if (weatherOperationRef && isRouteDiagnosticsActive()) recordDiagnosticEvent({

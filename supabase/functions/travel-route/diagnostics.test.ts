@@ -27,15 +27,18 @@ Deno.test("Route action log requires a valid diagnostic correlation and uses a f
     assertEquals(correlationId, validCorrelationId);
     const edgeRequestId = "f0b37db7-7a26-42f0-a799-3a72b2e4a601";
     recordRouteRequestReceived({ action: "routeEstimate" }, correlationId, edgeRequestId);
+    recordRouteRequestReceived({ action: "placeCoordinates" }, correlationId, edgeRequestId);
     recordRouteRequestReceived({ action: "unexpected-secret-value" }, correlationId, edgeRequestId);
 
-    assertEquals(logs.length, 2);
+    assertEquals(logs.length, 3);
     const known = JSON.parse(logs[0]);
-    const unknown = JSON.parse(logs[1]);
+    const coordinates = JSON.parse(logs[1]);
+    const unknown = JSON.parse(logs[2]);
     assertEquals(known.event, "diagnostic_route_request_received");
     assertEquals(known.correlationId, validCorrelationId);
     assertEquals(known.edgeRequestId, edgeRequestId);
     assertEquals(known.action, "routeEstimate");
+    assertEquals(coordinates.action, "placeCoordinates");
     assertEquals(unknown.action, "unknown");
     assertEquals(Object.keys(known).sort(), ["action", "correlationId", "domain", "edgeRequestId", "event", "schemaVersion"]);
   } finally {

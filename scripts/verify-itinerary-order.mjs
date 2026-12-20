@@ -86,6 +86,8 @@ const original = [
     travelModeToNext: "walk",
     travelToNext: route,
     coverPhoto,
+    mapCode: "STALE SOURCE MAPCODE",
+    mapCodeStatus: "failed",
   }),
   item("b", "10:00", "B", { travelModeToNext: "transit", travelToNext: route }),
   item("c", "11:00", "C"),
@@ -106,6 +108,8 @@ assert.equal(copied.time, "13:30");
 assert.equal(copied.departureTime, "15:00");
 assert.equal(copied.travelModeToNext, undefined);
 assert.equal(copied.travelToNext, undefined);
+assert.equal(copied.mapCode, undefined, "新卡片不得沿用來源地點的 MapCode");
+assert.equal(copied.mapCodeStatus, undefined, "新卡片不得沿用來源卡片的轉換狀態");
 assert.equal(copied.title, "A");
 assert.equal(copied.typeColor, "bg-purple-50 text-purple-700");
 assert.equal(copied.desc, "保留說明");

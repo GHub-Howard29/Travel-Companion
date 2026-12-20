@@ -24,6 +24,7 @@ import {
   type RouteProviderResultKind,
 } from "./diagnostics.ts";
 import { getReferenceDeparture, isGoogleRoutesTransitUnsupportedTimeZone } from "./routeTime.ts";
+import { fetchPlaceCoordinates } from "./placeCoordinates.ts";
 
 type TravelRouteSupabaseClient = SupabaseClient;
 
@@ -655,6 +656,20 @@ Deno.serve(async (request) => {
         return [{ placeId: prediction.placeId, displayName: prediction.text.text, address: secondary }];
       });
       return json({ candidates });
+    }
+
+    if (body.action === "placeCoordinates") {
+      const placeId = typeof body.placeId === "string" ? body.placeId.trim() : "";
+      if (!/^[A-Za-z0-9_-]{10,300}$/.test(placeId)) {
+        return json({ error: "缺少有效的 Google Place ID。" }, 400);
+      }
+
+      const apiKey = requiredEnv("GOOGLE_MAPS_API_KEY");
+      const coordinates = await fetchPlaceCoordinates(placeId, apiKey);
+      if (!coordinates) {
+        return json({ error: "目前無法取得與已確認地點相符的有效 WGS84 座標。" }, 502);
+      }
+      return json(coordinates);
     }
 
     if (body.action === "placePhotos") {

@@ -137,6 +137,13 @@ export const createItineraryCopy = (
   const copy = { ...source, id: createId(), time, departureTime };
   delete copy.travelModeToNext;
   delete copy.travelToNext;
+  // A copied card has a new identity. Never duplicate location-derived MapCode state.
+  const mapCodeFields = copy as ItineraryItem & {
+    mapCode?: string;
+    mapCodeStatus?: string;
+  };
+  delete mapCodeFields.mapCode;
+  delete mapCodeFields.mapCodeStatus;
   return copy;
 };
 

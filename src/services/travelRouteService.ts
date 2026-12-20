@@ -143,6 +143,32 @@ export const searchPlaceCandidates = async (
   return result.candidates;
 };
 
+export interface PlaceCoordinates {
+  placeId: string;
+  latitude: number;
+  longitude: number;
+}
+
+export const getConfirmedPlaceCoordinates = async (
+  supabase: SupabaseClient,
+  tripId: string,
+  placeId: string,
+): Promise<PlaceCoordinates> => {
+  const result = await invokeTravelRoute<PlaceCoordinates>(supabase, {
+    action: "placeCoordinates",
+    tripId,
+    placeId,
+  });
+  if (result.placeId !== placeId ||
+    !Number.isFinite(result.latitude) ||
+    result.latitude < -90 || result.latitude > 90 ||
+    !Number.isFinite(result.longitude) ||
+    result.longitude < -180 || result.longitude > 180) {
+    throw new Error("Google Places Details 未回傳與已確認地點相符的有效座標。");
+  }
+  return result;
+};
+
 export const getPlaceCandidatePhotos = async (
   supabase: SupabaseClient,
   tripId: string,
