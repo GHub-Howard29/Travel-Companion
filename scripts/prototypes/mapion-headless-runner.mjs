@@ -7,7 +7,7 @@
  * process tree and removes the temporary profile.
  *
  * Usage:
- *   node scripts/prototypes/mapion-headless-runner.mjs <latitude> <longitude>
+ *   node scripts/prototypes/mapion-headless-runner.mjs <latitude> <longitude> <requestId>
  *
  * Optional:
  *   MAPION_CHROME_PATH=C:\\path\\to\\chrome.exe

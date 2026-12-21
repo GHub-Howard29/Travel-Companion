@@ -2249,11 +2249,52 @@
 - 卡片地點／有效座標變更時，須在該次卡片成功保存時先清除舊 `mapCode`，再以新保存地點的有效座標背景轉換；無有效座標則維持無碼且不呼叫。複製卡片不可複製來源卡片的 MapCode。轉換回寫前仍須以最新卡片重新核對唯一 cardId、Place ID 與本次 WGS84；卡片已刪除或地點／座標已變更即丟棄舊結果。
 - 背景結果仍必須透過既有 `saveOptions.mutateLatestTrip` 及 Lease／Pending Sync／CAS 保存流程；不得直接 PATCH `trips.content`，不得以轉換開始時的舊 `daysData` 覆蓋較新的本機編輯。
 
-**測試契約修正（只更新規格方向；本次未修改測試／產品程式）**
-- `scripts/test-mapcode-sync-contract.test.mjs` 現有以 `mapCodeStatus` 原子合併、legacy ID normalization 保留狀態、`sameItineraryDaysData()` 偵測 status 變更的案例，均基於已淘汰的候選狀態欄位，後續 TDD 應改為只驗證 `mapCode` 獨立欄位的 merge／equality／ID normalization。
-- 必須驗證雲端新增 MapCode 與本機同時編輯 `title`／`desc` 時，兩者都保留；本文編輯不影響 MapCode；雙端對 MapCode 不同修改會產生既有 conflict；MapCode 清除能同步；legacy card 缺欄位保持可讀；地點變更清除舊碼；成功回寫後目前 UI 立即顯示本次已保存數值。
-- UI 測試須驗證：保存後有效座標就緒才開始暫態「轉換中」；成功持久化後畫面立即從轉換中／無碼狀態更新為實際碼值；失敗不得假報成功。不得再以持久化 `pending`／`failed`／`not-applicable` 作為預期資料形狀。
+**測試契約修正（2026-12-21 implementation progress）**
+- 已將 `scripts/test-mapcode-sync-contract.test.mjs` 舊 `mapCodeStatus` 狀態測試改為只驗證獨立 `mapCode` 欄位：雲端 MapCode 與本機 title／desc 並行修改保留、雙端不同碼值產生單一 mapCode conflict、legacy 無欄位相容、ID normalization 保留可選值、增加／修改／清除 equality，以及雲端清除與其他本機修改並行。
+- `ItineraryItem` 已新增可選 `mapCode?: string`；`CARD_FIELD_GROUPS` 已加入獨立原子 mapCode 群組；衝突欄位名稱已納入 MapCode；複製卡片只清除來源 mapCode，不再使用任何狀態欄位契約。
+- 卡片 UI 已在一般卡片底部操作列左側（不只管理模式）顯示實際 `event.mapCode` 原始值；轉換中／失敗與重試只使用 component-local transient state。手機待桌面重試入口已加入。背景寫回通過 local save 且 latest-trip mutation 確實套用後，才以 React state 即時顯示本次持久化碼值；若 callback 回報 localSaved 但 mutation no-op，禁止顯示未保存碼值。
+- 針對性 Node tests：4 個 MapCode scripts 合計 16 tests，16 PASS／0 FAIL；複製卡片驗證 PASS；修改檔 ESLint PASS；`tsc -p tsconfig.app.json --noEmit` 與 `tsc -p tsconfig.node.json --noEmit` PASS；Vite production build／PWA generateSW PASS。
+- 完整 `npm run build` 曾在既有 `test:weather-diagnostic-recorder` 中止：Vite FSWatcher 對 `.baseline-cdb33f9/node_modules` junction 發生 UNKNOWN stat error（該路徑指向專案 node_modules）；非 MapCode 測試。之後已獨立完成兩個 TypeScript 專案編譯與 Vite production build。
+- 本次未實際連接 Chrome Extension／Native Messaging／Mapion 做端到端轉換；實機背景回寫與即時畫面效果尚未經 Extension 真實回傳驗收，不標示端到端 PASS。
 
 **決策界線及完成狀態**
 - 本次 Accepted 只核准以上資料契約、同步規則及可見性驗收規格，並授權更新 M-02 與決策索引；沒有授權修改產品程式、測試程式、資料庫、Secrets、Edge Function、Extension／Registry／Manifest、部署或 Git commit／push。
-- 所以本次文件更新不代表 MapCode 已能跨裝置保存或 UI 已能即時顯示。產品 `ItineraryItem` 型別、`CARD_FIELD_GROUPS`、衝突流程、背景回寫後的即時畫面刷新及相應 RED／GREEN 測試，仍是後續經明確實作授權後的必要工作。
+- 後續實作授權於 2026-12-21 明確取得，允許依上述契約修改產品型別、卡片同步 merge／conflict、複製卡片 MapCode 清除行為、相關測試及卡片即時顯示 UI；不包含 DB／migration、Secrets、Edge Function、Extension 安裝、Registry／Manifest 或部署。
+- 使用者於 2026-12-21 另行明確要求將目前工作樹全部提交，以便換電腦工作；本輪因此授權 commit／push 本次核對的工作樹變更，仍不包含部署。
+- 目前實作進度及測試證據以本 amendment 後續追加的 execution record 為準；未通過的實機／Extension 整合驗證仍不可標示 PASS。
+
+### 2026-12-21 — MapCode 生命週期缺陷修正、Mapion 五點實測與完整 build 驗證
+
+**本輪新增修正**
+- 修正 MapCode request lifecycle：原 Effect 依賴整個 `trip` 物件，每次旅程資料更新都清空 request IDs，可能讓另一張卡片的保存取消正在進行的轉換。現在最新 trip／eligibility refs 仍即時更新，但只有 trip ID 或 eligibility 改變時才清除 request IDs。
+- 修正失敗提示生命週期：原 `finally` 無條件刪除卡片 UI state，導致 catch 設定的 `failed` 立即消失。現在只清除 `pending`，保留 `failed` 供使用者看到失敗及重試。
+- 補上 trip identity stale guard：Mapion 回傳後、座標重新確認前後都核對仍在同一 trip；第二次非同步座標查詢完成後才重新讀取最新 trip／card，再進入安全回寫，避免切換旅程期間使用舊 trip snapshot。
+- 新增三項 UI source-contract regression，均先確認原實作 RED，修正後 3 PASS。
+- 修正 Headless runner／Bridge 使用說明，明確列出必要的 `requestId` 第三個參數。
+
+**產品與原型自動化驗證**
+- `npm run test:mapcode-contracts`：19/19 PASS，包含欄位同步合併／衝突、legacy 相容、清除、最新卡片安全回寫、即時顯示、失敗提示保留及 request lifecycle。
+- `npm run test:mapcode-prototypes`：25/25 PASS，涵蓋 Mapion selected-coordinate parser、全球 WGS84、非空碼值原樣傳遞、Native Messaging frame／requestId、Host EOF abort 與 runner process-tree 清理、Worker Origin／Host／Token／timeout／dedupe。
+- 上述兩個專用 npm scripts 均已納入 `npm run build`，避免 MapCode 產品契約及 prototype 回歸測試只靠人工手動執行。
+- 完整 `npm run build`：exit code 0。既有驗證、兩組 MapCode 測試、App／Node TypeScript、Vite production build、PWA `generateSW`、postbuild browser-security 及 weather bundle 全部通過。
+- 完整 build 的 Windows FSWatcher 阻塞已解除：根因是兩個 Vite middleware-mode 測試掃描 `.baseline-*` 暫存目錄內的 junction 時發生 UNKNOWN stat。已在 `test-weather-diagnostic-recorder.mjs` 與 `test-weather-request-diagnostics.mjs` 的測試 watcher 排除該暫存路徑；沒有刪除或修改 baseline 目錄／junction。
+
+**真實 Headless Chrome／Mapion 五點驗證**
+- 使用本機 Chrome、每次獨立暫存 profile，實際載入 Mapion `/m2/` 頁面、觸發 context menu、讀取選單座標及 `data-mapcode`，並核對本次 requestId。
+- 五個既有共同 fixture 均 5/5 通過；Mapion selectedCoordinates 與輸入 WGS84 六位小數完全一致，回傳碼值亦與既有 fixture 完全相同：
+
+| Fixture | WGS84 | Mapion 回傳 |
+|---|---|---|
+| TYO-01 東京 | `35.681691, 139.769029` | `647 380*86` |
+| TAK-01 高松 | `34.350688, 134.046934` | `60 635 628*37` |
+| KOT-01 琴平 | `34.183997, 133.809390` | `77 352 613*02` |
+| MAT-01 松山 | `33.845549, 132.765695` | `53 347 065*78` |
+| SHK-01 四國山區 | `33.467509, 132.962500` | `666 160 654*57` |
+
+- 五次 runner 均 exit code 0，回傳 requestId 與本次請求相同；測試後 Mapion 暫存 profile 數量為 0，runner 專用 Chrome process 數量為 0。這是實際 Mapion provider／座標選單的 Headless smoke evidence，不等同 PWA 背景回寫端到端驗收。
+
+**仍待完成的正式整合邊界**
+- PWA adapter 目前需要 `VITE_MAPCODE_EXTENSION_ID` 並呼叫 Chrome Extension messaging；本機 `.env*` 沒有設定該 ID。
+- Chrome Native Messaging registry 中沒有 MapCode Host 註冊項目；目前只有其他產品的 Native Messaging hosts。
+- 因此目前已證明產品資料／同步／回寫邏輯、Mapion Headless 真實取碼及 Native Host／Worker 隔離契約，但尚未完成「PWA 保存卡片 → 正式 Extension → Native Messaging Host → Mapion → PWA 安全回寫 → 畫面立即顯示」的真實整合驗收。
+- 不擅自安裝 Extension、建立／寫入 Registry 或 Native Host manifest、不修改 Secrets／DB／Edge Function，也不部署；這些仍在本輪既有授權界線之外。

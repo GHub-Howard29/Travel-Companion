@@ -26,28 +26,25 @@ test('cloud MapCode result survives a concurrent unrelated local card edit', () 
   assert.equal(result.status, 'merged');
   assert.equal(result.daysData['1'][0].title, '金刀比羅宮（已調整）');
   assert.equal(result.daysData['1'][0].mapCode, '60 635 628*37');
+  assert.deepEqual(result.conflicts, []);
 });
 
-test('MapCode value and status are merged atomically as one card field group', () => {
-  const base = { '1': [{ ...baseCard, mapCodeStatus: 'pending' }] };
-  const local = { '1': [{
-    ...baseCard,
-    mapCode: '60 635 628*37',
-  }] };
-  const cloud = { '1': [{
-    ...baseCard,
-    mapCode: '60 635 628*38',
-  }] };
+test('different local and cloud MapCode values create one independent field conflict', () => {
+  const base = { '1': [{ ...baseCard, mapCode: '60 635 628*36' }] };
+  const local = { '1': [{ ...baseCard, mapCode: '60 635 628*37' }] };
+  const cloud = { '1': [{ ...baseCard, mapCode: '60 635 628*38' }] };
 
   const result = mergeItineraryDaysData(base, local, cloud);
   assert.equal(result.status, 'conflict');
-  assert.ok(result.conflicts.some(conflict =>
+  const mapCodeConflicts = result.conflicts.filter(conflict =>
     conflict.cardId === baseCard.id && conflict.fields.includes('mapCode'),
-  ));
+  );
+  assert.equal(mapCodeConflicts.length, 1);
+  assert.deepEqual(mapCodeConflicts[0].fields, ['mapCode']);
   assert.equal(result.daysData['1'][0].mapCode, '60 635 628*37');
 });
 
-test('legacy cards without MapCode fields remain unchanged when another card field is merged', () => {
+test('legacy card without mapCode receives a concurrent cloud MapCode while retaining local description edits', () => {
   const base = { '1': [baseCard] };
   const local = { '1': [{ ...baseCard, desc: '補充說明' }] };
   const cloud = { '1': [{ ...baseCard, mapCode: 'Mapion value from a newer client' }] };
@@ -55,18 +52,47 @@ test('legacy cards without MapCode fields remain unchanged when another card fie
   const result = mergeItineraryDaysData(base, local, cloud);
   assert.equal(result.status, 'merged');
   assert.equal(result.daysData['1'][0].desc, '補充說明');
-  assert.equal(result.daysData['1'][0].mapCode, undefined);
+  assert.equal(result.daysData['1'][0].mapCode, 'Mapion value from a newer client');
 });
 
-test('legacy ID normalization preserves optional MapCode fields', () => {
-  const input = { '1': [{ ...baseCard, id: undefined, mapCodeStatus: 'pending' }] };
+test('legacy card without mapCode remains without the optional field after unrelated merges and ID normalization', () => {
+  const base = { '1': [baseCard] };
+  const local = { '1': [{ ...baseCard, title: '修改舊卡片' }] };
+  const cloud = { '1': [baseCard] };
+
+  const merged = mergeItineraryDaysData(base, local, cloud);
+  assert.equal(merged.status, 'merged');
+  assert.equal(Object.hasOwn(merged.daysData['1'][0], 'mapCode'), false);
+
+  const input = { '1': [{ ...baseCard, id: undefined }] };
   const normalized = ensureItineraryDaysDataIds(input, () => 'generated-card-id');
   assert.equal(normalized['1'][0].id, 'generated-card-id');
-  assert.equal(normalized['1'][0].mapCodeStatus, 'pending');
+  assert.equal(Object.hasOwn(normalized['1'][0], 'mapCode'), false);
 });
 
-test('full daysData equality detects MapCode status changes', () => {
-  const pending = { '1': [{ ...baseCard, mapCodeStatus: 'pending' }] };
-  const failed = { '1': [{ ...baseCard, mapCodeStatus: 'failed' }] };
-  assert.equal(sameItineraryDaysData(pending, failed), false);
+test('legacy ID normalization preserves optional mapCode when present', () => {
+  const input = { '1': [{ ...baseCard, id: undefined, mapCode: 'Mapion original value' }] };
+  const normalized = ensureItineraryDaysDataIds(input, () => 'generated-card-id');
+  assert.equal(normalized['1'][0].id, 'generated-card-id');
+  assert.equal(normalized['1'][0].mapCode, 'Mapion original value');
+});
+
+test('full daysData equality detects MapCode addition, modification, and clearing', () => {
+  const withoutMapCode = { '1': [baseCard] };
+  const withMapCode = { '1': [{ ...baseCard, mapCode: 'Mapion value' }] };
+  const changedMapCode = { '1': [{ ...baseCard, mapCode: 'Updated Mapion value' }] };
+  assert.equal(sameItineraryDaysData(withoutMapCode, withMapCode), false);
+  assert.equal(sameItineraryDaysData(withMapCode, changedMapCode), false);
+  assert.equal(sameItineraryDaysData(withMapCode, withoutMapCode), false);
+});
+
+test('cloud MapCode clearing survives a concurrent local unrelated card edit', () => {
+  const base = { '1': [{ ...baseCard, mapCode: 'Obsolete Mapion value' }] };
+  const local = { '1': [{ ...baseCard, mapCode: 'Obsolete Mapion value', desc: '更新說明' }] };
+  const cloud = { '1': [baseCard] };
+
+  const result = mergeItineraryDaysData(base, local, cloud);
+  assert.equal(result.status, 'merged');
+  assert.equal(result.daysData['1'][0].desc, '更新說明');
+  assert.equal(Object.hasOwn(result.daysData['1'][0], 'mapCode'), false);
 });

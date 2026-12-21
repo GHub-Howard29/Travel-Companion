@@ -6,8 +6,8 @@
  * Does not copy Mapion's algorithm or bundle. Private React internals may change.
  *
  * Usage:
- *   node scripts/prototypes/mapion-coordinate-bridge.mjs 34.350688 134.046934
- *   MAPION_CDP=http://127.0.0.1:9222 node scripts/prototypes/mapion-coordinate-bridge.mjs 34.350688 134.046934
+ *   node scripts/prototypes/mapion-coordinate-bridge.mjs 34.350688 134.046934 <requestId>
+ *   MAPION_CDP=http://127.0.0.1:9222 node scripts/prototypes/mapion-coordinate-bridge.mjs 34.350688 134.046934 <requestId>
  */
 import process from 'node:process';
 

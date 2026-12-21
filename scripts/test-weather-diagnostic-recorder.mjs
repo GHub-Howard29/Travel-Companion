@@ -79,7 +79,10 @@ let vite;
 try {
   vite = await createServer({
     configFile: "vite.config.ts",
-    server: { middlewareMode: true },
+    server: {
+      middlewareMode: true,
+      watch: { ignored: (path) => path.includes(".baseline-") },
+    },
     appType: "custom",
     logLevel: "error",
   });

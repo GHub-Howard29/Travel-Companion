@@ -12,7 +12,7 @@ test("itinerary description expand control sits immediately after the article bo
   const bodyStart = component.indexOf("className={`whitespace-pre-wrap");
   const bodyEnd = component.indexOf("</div>", bodyStart);
   const expandControl = component.indexOf('{isExpanded ? "收合" : "展開"}');
-  const actionRow = component.indexOf('className="mt-3 flex min-h-8 flex-wrap items-center gap-2 border-t');
+  const actionRow = source.indexOf('className="mt-3 flex min-h-8 flex-wrap items-center gap-2 border-t border-slate-100 pt-2"');
 
   assert.ok(bodyStart >= 0, "three-line article body must remain present");
   assert.ok(bodyEnd > bodyStart, "article body boundary must be identifiable");

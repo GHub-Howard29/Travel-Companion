@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   DndContext,
@@ -200,6 +200,7 @@ const ITINERARY_CONFLICT_FIELD_LABELS: Record<string, string> = {
   desc: "說明",
   location: "地點文字",
   place: "地圖地點",
+  mapCode: "MapCode 欄位",
   weather: "天氣顯示",
   travelKind: "交通類型",
   travelMode: "交通模式／計算設定",
@@ -229,6 +230,7 @@ const ITINERARY_CONFLICT_FIELD_GROUPS = [
   { key: "desc", label: "說明" },
   { key: "location", label: "地點文字" },
   { key: "place", label: "地圖地點" },
+  { key: "mapCode", label: "MapCode" },
   { key: "weather", label: "天氣顯示" },
   { key: "travelKind", label: "交通類型" },
   { key: "travelMode", label: "交通模式／計算設定" },
@@ -568,14 +570,34 @@ export const ItineraryPage = ({
   const managedLeaseApiRef = useRef<null | typeof import("../services/itineraryCardEditLeaseService")>(null);
   const [hasManagedTripLease, setHasManagedTripLease] = useState(false);
   const [isClaimingManagedLease, setIsClaimingManagedLease] = useState(false);
-  const [mapCodeStatusByCardId, setMapCodeStatusByCardId] = useState<Record<string, "pending" | "failed">>({});
+  const mapCodeUiScope = `${trip.id}:${isMapCodeEligible ? "enabled" : "disabled"}`;
+  const [mapCodeUiState, setMapCodeUiState] = useState<{ scope: string; values: Record<string, "pending" | "failed"> }>(() => ({
+    scope: mapCodeUiScope,
+    values: {},
+  }));
+  const [persistedMapCodeState, setPersistedMapCodeState] = useState<{
+    scope: string;
+    values: Record<string, { placeId: string; value: string }>;
+  }>(() => ({
+    scope: mapCodeUiScope,
+    values: {},
+  }));
+  const mapCodeUiStateByCardId = mapCodeUiState.scope === mapCodeUiScope ? mapCodeUiState.values : {};
+  const persistedMapCodeByCardId = persistedMapCodeState.scope === mapCodeUiScope ? persistedMapCodeState.values : {};
   const mapCodeRequestIdsRef = useRef(new Map<string, string>());
   const [draft, setDraft] = useState<ItineraryItem>(createEmptyItineraryDraft);
   const createFormRef = useRef<HTMLDivElement | null>(null);
   const mapCodeEligibleRef = useRef(isMapCodeEligible);
-  mapCodeEligibleRef.current = isMapCodeEligible;
   const tripRef = useRef(trip);
-  tripRef.current = trip;
+  const mapCodeRequestScopeRef = useRef(mapCodeUiScope);
+  useLayoutEffect(() => {
+    mapCodeEligibleRef.current = isMapCodeEligible;
+    tripRef.current = trip;
+    if (mapCodeRequestScopeRef.current !== mapCodeUiScope) {
+      mapCodeRequestIdsRef.current.clear();
+      mapCodeRequestScopeRef.current = mapCodeUiScope;
+    }
+  }, [trip, isMapCodeEligible, mapCodeUiScope]);
 
   const canUseEditLeases = isSignedIn && hasEditPermission && !isHistoricalTripReadOnly && isOnline;
 
@@ -651,59 +673,86 @@ export const ItineraryPage = ({
 
     const requestId = crypto.randomUUID();
     mapCodeRequestIdsRef.current.set(cardId, requestId);
-    setMapCodeStatusByCardId(current => ({ ...current, [cardId]: "pending" }));
+    setMapCodeUiState(current => ({
+      scope: mapCodeUiScope,
+      values: { ...(current.scope === mapCodeUiScope ? current.values : {}), [cardId]: "pending" },
+    }));
+    setPersistedMapCodeState(current => current.scope === mapCodeUiScope
+      ? current
+      : { scope: mapCodeUiScope, values: {} });
 
     try {
       const converted = await requestMapCodeForCard(
-        getConfirmedPlaceCoordinates,
+        (tripId, requestedPlaceId) => getConfirmedPlaceCoordinates(
+          supabase,
+          tripId,
+          requestedPlaceId,
+        ),
         initialTrip.id,
         card,
         requestId,
         sendMapCodeConversionRequest,
       );
-      if (mapCodeRequestIdsRef.current.get(cardId) !== requestId) return;
+      if (mapCodeRequestIdsRef.current.get(cardId) !== requestId ||
+          tripRef.current.id !== initialTrip.id) return;
+
+      const currentCoordinates = await getConfirmedPlaceCoordinates(supabase, initialTrip.id, placeId);
+      if (mapCodeRequestIdsRef.current.get(cardId) !== requestId ||
+          tripRef.current.id !== initialTrip.id) return;
+
       const currentTrip = tripRef.current;
       const currentCard = Object.values(currentTrip.content.daysData)
         .flatMap(items => Array.isArray(items) ? items : [])
         .find(item => item.id === cardId);
       if (!currentCard || currentCard.place?.placeId !== placeId) return;
-
-      const currentCoordinates = await getConfirmedPlaceCoordinates(supabase, initialTrip.id, placeId);
       if (!coordinatesMatchAtSixDecimals(converted.coordinates, currentCoordinates)) return;
 
+      let mapCodeAppliedToLatestTrip = false;
       const writeResult = await onSaveTripDetail(
         currentTrip,
         currentTrip.content.daysData,
         {
-          mutateLatestTrip: latestTrip => updateCardMapCodeInLatestTrip(
-            latestTrip,
-            converted,
-            converted.coordinates,
-            currentCoordinates,
-          ),
+          mutateLatestTrip: latestTrip => {
+            const nextDaysData = updateCardMapCodeInLatestTrip(
+              latestTrip,
+              converted,
+              converted.coordinates,
+              currentCoordinates,
+            );
+            mapCodeAppliedToLatestTrip = nextDaysData !== null;
+            return nextDaysData;
+          },
         },
       );
-      if (!writeResult.localSaved) throw new Error("MapCode 已取得，但卡片結果無法安全保存。");
+      if (!writeResult.localSaved || !mapCodeAppliedToLatestTrip) {
+        throw new Error("MapCode 已取得，但最新卡片／座標未符合回寫條件，沒有顯示未保存的碼值。");
+      }
+      setPersistedMapCodeState(current => ({
+        scope: mapCodeUiScope,
+        values: {
+          ...(current.scope === mapCodeUiScope ? current.values : {}),
+          [cardId]: { placeId, value: converted.mapCode },
+        },
+      }));
     } catch (error) {
       if (mapCodeRequestIdsRef.current.get(cardId) !== requestId) return;
-      setMapCodeStatusByCardId(current => ({ ...current, [cardId]: "failed" }));
+      setMapCodeUiState(current => ({
+        scope: mapCodeUiScope,
+        values: { ...(current.scope === mapCodeUiScope ? current.values : {}), [cardId]: "failed" },
+      }));
       console.warn("MapCode background conversion failed.", error);
     } finally {
       if (mapCodeRequestIdsRef.current.get(cardId) === requestId) {
         mapCodeRequestIdsRef.current.delete(cardId);
-        setMapCodeStatusByCardId(current => {
-          const next = { ...current };
-          delete next[cardId];
-          return next;
+        setMapCodeUiState(current => {
+          if (current.scope !== mapCodeUiScope) return current;
+          const next = { ...current.values };
+          if (next[cardId] === "pending") delete next[cardId];
+          return { ...current, values: next };
         });
       }
     }
-  }, [onSaveTripDetail, sendMapCodeConversionRequest, supabase]);
-
-  useEffect(() => {
-    mapCodeRequestIdsRef.current.clear();
-    setMapCodeStatusByCardId({});
-  }, [trip.id, isMapCodeEligible]);
+  }, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);
   const hasCurrentEditLeaseList = canUseEditLeases && editLeaseScope === trip.id && editLeaseStatus === "ready";
   const currentEditLeases = editLeaseScope === trip.id ? editLeases : {};
   const [releasedWaitingCardIds, setReleasedWaitingCardIds] = useState<string[]>([]);
@@ -4804,8 +4853,64 @@ export const ItineraryPage = ({
                   ) : undefined}
                 />
               </div>
-              {canManageItinerary && isManageMode && !isOrderMode && (
-                <div className="clear-both mt-3 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
+              <div className="clear-both mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2 text-xs">
+                  {(() => {
+                    const uiState = mapCodeUiStateByCardId[event.id ?? ""];
+                    const optimisticValue = persistedMapCodeByCardId[event.id ?? ""];
+                    const mapCodeValue = optimisticValue?.placeId === event.place?.placeId
+                      ? optimisticValue.value
+                      : event.mapCode;
+                    if (mapCodeValue) {
+                      return <span className="font-semibold tracking-wide text-slate-700" data-mapcode-value>{mapCodeValue}</span>;
+                    }
+                    if (uiState === "pending") {
+                      return <span className="text-slate-500" role="status" aria-live="polite">轉換中</span>;
+                    }
+                    if (uiState === "failed") {
+                      return (
+                        <span className="flex flex-wrap items-center gap-2 text-amber-700">
+                          <span role="status">MapCode 轉換失敗</span>
+                          {isMapCodeEligible && (
+                            <button
+                              type="button"
+                              onClick={() => void runMapCodeConversionForSavedCard(event)}
+                              className="font-semibold underline underline-offset-2"
+                            >
+                              重新轉換
+                            </button>
+                          )}
+                        </span>
+                      );
+                    }
+                    return null;
+                  })()}
+                  {isMapCodeEligible && !event.mapCode && !persistedMapCodeByCardId[event.id ?? ""] &&
+                    !mapCodeUiStateByCardId[event.id ?? ""] && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && (
+                    <button
+                      type="button"
+                      onClick={() => void runMapCodeConversionForSavedCard(event)}
+                      className="text-slate-500 underline underline-offset-2 hover:text-emerald-700"
+                    >
+                      重新轉換
+                    </button>
+                  )}
+                  {isMapCodeEligible && !event.mapCode && !persistedMapCodeByCardId[event.id ?? ""] &&
+                    !mapCodeUiStateByCardId[event.id ?? ""] && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && (
+                    <a
+                      href="#"
+                      onClick={(clickEvent) => {
+                        clickEvent.preventDefault();
+                        void runMapCodeConversionForSavedCard(event);
+                      }}
+                      className="font-semibold text-emerald-700 underline underline-offset-2"
+                    >
+                      請在電腦版瀏覽器下再次嘗試
+                    </a>
+                  )}
+                </div>
+                {canManageItinerary && isManageMode && !isOrderMode && (
+                  <div className="flex flex-wrap justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => openCoverPhotoDialog(originalIndex, event)}
@@ -4856,8 +4961,9 @@ export const ItineraryPage = ({
                   >
                     刪除
                   </button>
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
               {canAdjustItineraryTime &&
                 isTimeAdjustmentMode &&
                 isIncludedInTravelCalculation(event) && (
