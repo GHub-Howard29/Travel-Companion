@@ -2375,3 +2375,21 @@
 - PWA 下載連結與 ZIP 已進入本機 production build／public asset，但尚未部署；正式網站使用者需待日後獲授權部署後才能透過 PWA 下載。
 - 套件目前限定 Windows x64、已安裝 Google Chrome，並需網路連線至 Mapion。Chrome Extension 由使用者手動載入是目前明確流程，非安裝失敗。
 - 未部署、未修改 DB／Secrets／Edge Function／`.env*`，未 commit／push；工作分支仍為 `develop`，保留先前四個既有 dirty files。
+
+### 2026-12-21 — MapCode 轉換程式三輪調查與 Patch 識別
+
+**調查結論**
+- PWA 實際轉換入口要求 `VITE_MAPCODE_EXTENSION_ID` 且可呼叫 `chrome.runtime.sendMessage`；既有本機環境盤點顯示未設定此 ID，且沒有專用 MapCode Extension／Native Messaging Host 註冊。因此 PWA 的轉換失敗發生在呼叫 Mapion 之前，根因是桌面橋接入口尚未在該環境完成設定／安裝，不是 Mapion 沒有回傳 MAPCODE。
+- 本機重新建置桌面套件另有明確阻塞：`npm --prefix tools/mapcode-desktop run build:host` 在 Node 22.23.2 下因找不到 `tools/mapcode-desktop/node_modules/@yao-pkg/pkg/lib-es5/bin.js` 而失敗。`build-host.mjs` 直接依賴該本機套件路徑；本次未執行 npm install，也未變更依賴或 lockfile。這是本機重建失敗的根因，不代表現存 ZIP 內 EXE 損壞。
+- 另以隔離實驗確認 `scripts/prototypes/mapion-local-worker.mjs` 的 idempotency 對轉換失敗也保留 rejected promise；同一 requestId／座標立即重試仍回 502，converter 只執行一次。這是 HTTP Worker 原型的 retry 缺陷；現行桌面路徑採 Extension → Native Host，對 Host 做相同測試時第一次失敗、第二次成功且 converter 執行兩次，故該 Worker 缺陷不是本次桌面正式路徑的根因。
+- Bridge 的 requestId 目前由頁面腳本在觸發選單前寫入全域值，再從同一全域值讀回；此讀回本身不能獨立證明 DOM 選單結果由本次請求事件產生。這是 request freshness 證據強度不足，尚無證據顯示本輪實際回傳錯碼，不能據此宣稱為本次故障根因。
+
+**本次驗證**
+- `npm --prefix tools/mapcode-desktop test`：7/7 PASS。
+- `node --test scripts/prototypes/mapion-coordinate-contract.test.mjs scripts/prototypes/mapion-local-worker.test.mjs scripts/prototypes/mapcode-native-host.test.mjs`：25/25 PASS；另以上述兩項定向失敗重試實驗確認 Worker 與 Native Host 行為差異。
+- `git diff --check`：PASS。
+- 現存 `public/downloads/Travel-Companion-MapCode-Windows-x64.zip` 為 64,644,098 bytes，SHA-256 `C94E9AA7DD38FF4DFE752D579E49DB7D4EC5DBB7C58124B1BB376FFCD3433B4A`；本次未覆寫。其既有乾淨目錄 packaged Host → Runner → Bridge → Headless Chrome → Mapion 成功證據仍以本節上方既有紀錄為準。
+
+**版本識別與範圍**
+- 本次 MapCode 轉換程式調查／Patch 識別碼：`MAPCODE-PATCH-2026.12.21-01`。此為工作 Patch 識別碼，不代表已升級 package／Extension SemVer、產生新安裝包或發布。
+- 本次只完成根因判定、隔離重現及版本識別；沒有修改產品程式、測試程式、依賴、安裝套件、Extension／Registry／Manifest、`.env*`、DB／Secrets／Edge Function；未安裝、部署、commit 或 push。未經另行授權，不將調查發現直接改成程式修正。
