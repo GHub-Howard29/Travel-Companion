@@ -18,6 +18,11 @@ test('successful MapCode is rendered as the bare numeric value without a visible
   assert.doesNotMatch(valueContext, />\s*MapCode\s*</i, 'do not add a MapCode label beside the value');
 });
 
+test('cards without an optimistic MapCode value or confirmed place do not dereference an absent value', () => {
+  assert.match(cardRegion, /optimisticValue && event\.place\?\.placeId && optimisticValue\.placeId === event\.place\.placeId/,
+    'the optimistic value must exist before matching place IDs and reading its value');
+});
+
 test('pending conversion displays the exact compact status text without prescribing a persistence field', () => {
   assert.match(cardRegion, /轉換中/, 'pending conversion must display 轉換中');
 });
@@ -25,16 +30,19 @@ test('pending conversion displays the exact compact status text without prescrib
 test('first-install guidance explains the desktop components and offers an explicit recheck action', () => {
   assert.match(cardRegion, /data-mapcode-first-install-guide/, 'missing desktop components must show the first-install guide');
   assert.match(cardRegion, /尚未安裝 MapCode 轉換元件/, 'guide must use the accepted missing-component heading');
-  assert.match(cardRegion, /下載 Windows x64 安裝套件（ZIP，約 62 MiB）/, 'guide must identify the downloadable ZIP package and its size');
-  assert.ok(cardRegion.includes('downloads/Travel-Companion-MapCode-Windows-x64.zip'), 'download link must use the deployed PWA base path');
-  assert.match(cardRegion, /全部解壓縮/, 'guide must explain how to extract the ZIP');
-  assert.match(cardRegion, /install\.ps1/, 'guide must explain how to run the included PowerShell installer');
-  assert.match(cardRegion, /PowerShell 執行/, 'guide must identify the installer execution action');
+  assert.match(cardRegion, /下載 Windows x64 安裝程式（EXE，約 16 MiB）/, 'guide must identify the single-file Windows installer and its approximate size');
+  assert.ok(cardRegion.includes('downloads/Travel-Companion-MapCode-Setup.exe'), 'setup download link must use the deployed PWA base path');
+  assert.match(cardRegion, /雙擊 Travel-Companion-MapCode-Setup\.exe/, 'guide must explain the one-file installer launch action');
+  assert.match(cardRegion, /建立 Windows 解除安裝項目/, 'guide must explain the generated Windows uninstaller');
+  assert.match(cardRegion, /設定 → 應用程式 → 已安裝的應用程式/, 'guide must explain the Windows Settings uninstall route');
+
+
   assert.match(cardRegion, /Native Messaging Host/, 'guide must describe the native host prerequisite');
   assert.match(cardRegion, /chrome:\/\/extensions/, 'guide must explain that the user manually loads the Chrome Extension');
   assert.match(cardRegion, /載入未封裝項目/, 'guide must explain the Chrome Extension load action');
+  assert.match(cardRegion, /Windows「下載」資料夾，選取裡面的 Travel-Companion-MapCode-Extension 資料夾/, 'guide must point to the extension folder installed in Downloads');
   assert.match(cardRegion, /Windows 10／11 x64/, 'guide must state its supported Windows platform');
-  assert.match(cardRegion, /不需要另裝 Node\.js/, 'guide must state that the target PC does not need Node.js');
+  assert.match(cardRegion, /不需要解壓縮，也不需要另外安裝 Node\.js/, 'guide must state that the target PC does not need extraction or Node.js');
   assert.match(cardRegion, /我已完成安裝，重新檢查/, 'guide must let the user explicitly recheck after installation');
   assert.match(cardRegion, /不會靜默安裝 Chrome Extension/, 'guide must be explicit that extension installation requires user action');
   assert.match(source, /VITE_MAPCODE_EXTENSION_ID/);

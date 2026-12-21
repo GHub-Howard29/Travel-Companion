@@ -15,6 +15,7 @@ const serviceWorker = await readFile(path.join(root, "extension/service-worker.j
 const hostSource = await readFile(path.join(root, "host/mapcode-native-host.mjs"), "utf8");
 const installer = await readFile(path.join(root, "installer/install.ps1"), "utf8");
 const uninstaller = await readFile(path.join(root, "installer/uninstall.ps1"), "utf8");
+const buildHost = await readFile(path.join(root, "build-host.mjs"), "utf8");
 const repoRoot = path.resolve(root, "../..");
 const viteConfig = await readFile(path.join(repoRoot, "vite.config.ts"), "utf8");
 
@@ -73,6 +74,32 @@ test("installer checks prerequisites before writing registry and does not instal
   assert.match(installer, /HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts/);
   assert.match(installer, /Load unpacked/);
   assert.doesNotMatch(installer, /--load-extension|chrome\.exe.*--/);
+});
+
+test("desktop ZIP archive uses clean root-level paths that Windows Explorer can enumerate", () => {
+  assert.ok(buildHost.includes('"extension"') && buildHost.includes('"host"') && buildHost.includes('"installer"') && buildHost.includes('"runtime"') && buildHost.includes('"README.md"'));
+  assert.ok(buildHost.includes('"-C", packageDir'));
+  assert.ok(!buildHost.includes('"-C", packageDir,\n  "."'));
+});
+
+test("single-file installer package is configured to install all components and generate a Windows uninstaller", async () => {
+  const setup = await readFile(path.join(root, "installer/Travel-Companion-MapCode.iss"), "utf8");
+  assert.match(setup, /UseSetupLdr=yes/i);
+  assert.match(setup, /ArchitecturesInstallIn64BitMode=x64/);
+  assert.match(setup, /OutputBaseFilename=Travel-Companion-MapCode-Setup/);
+  assert.match(setup, /UninstallDisplayName=Travel-Companion MapCode/);
+  assert.match(setup, /Source: "\.\.\\dist\\Travel-Companion-MapCode-Windows-x64\\\*"; DestDir: "\{app\}"/);
+  assert.ok(setup.includes('{app}\\installer\\install.ps1'));
+  assert.ok(setup.includes('{app}\\installer\\uninstall.ps1'));
+  assert.equal((setup.match(/HostExecutablePath/g) || []).length, 2);
+  assert.equal((setup.match(/runtime\\mapcode-native-host\.exe/g) || []).length, 2);
+  assert.match(setup, /DefaultDirName=\{localappdata\}\\Programs\\Travel-Companion MapCode/);
+  assert.doesNotMatch(setup, /^\[Registry\]/m);
+  assert.match(setup, /ArchitecturesAllowed=x64compatible/);
+  assert.match(setup, /RunOnceId: "RemoveTravelCompanionMapCode"/);
+  const builder = await readFile(path.join(root, "build-installer.mjs"), "utf8");
+  assert.match(builder, /ISCC\.exe/);
+  assert.match(builder, /Travel-Companion-MapCode\.iss/);
 });
 
 test("uninstaller removes only the dedicated Travel-Companion host registration", () => {

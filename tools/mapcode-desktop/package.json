@@ -5,6 +5,9 @@
   "version": "1.0.0",
   "scripts": {
     "build:host": "node build-host.mjs",
+    "build:installer": "node build-installer.mjs",
+    "build:all": "npm run build:host && npm run build:installer",
+    "build:distributable": "npm run build:host && npm run build:installer",
     "test": "node --test tests/*.test.mjs"
   },
   "devDependencies": {

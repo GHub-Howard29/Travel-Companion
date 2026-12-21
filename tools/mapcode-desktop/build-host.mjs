@@ -64,7 +64,11 @@ const archivePath = path.join(distDir, "Travel-Companion-MapCode-Windows-x64.zip
 const archiveResult = spawnSync("tar.exe", [
   "-a", "-c", "-f", archivePath,
   "-C", packageDir,
-  "."
+  "extension",
+  "host",
+  "installer",
+  "runtime",
+  "README.md"
 ], { cwd: here, stdio: "inherit", windowsHide: true });
 if (archiveResult.error) throw archiveResult.error;
 if (archiveResult.status !== 0) throw new Error("Windows installer ZIP archive failed (exit " + archiveResult.status + ").");

@@ -4872,7 +4872,7 @@ export const ItineraryPage = ({
                   {(() => {
                     const uiState = mapCodeUiStateByCardId[event.id ?? ""];
                     const optimisticValue = persistedMapCodeByCardId[event.id ?? ""];
-                    const mapCodeValue = optimisticValue?.placeId === event.place?.placeId
+                    const mapCodeValue = optimisticValue && event.place?.placeId && optimisticValue.placeId === event.place.placeId
                       ? optimisticValue.value
                       : event.mapCode;
                     if (mapCodeValue) {
@@ -4887,22 +4887,21 @@ export const ItineraryPage = ({
                           <p className="font-semibold" role="status">尚未安裝 MapCode 轉換元件</p>
                           <p className="mt-1 leading-relaxed">這台 Windows 電腦尚未連接 Travel-Companion 專用 Chrome Extension，或 Native Messaging Host 尚未完成安裝設定。</p>
                           <a
-                            href={`${import.meta.env.BASE_URL}downloads/Travel-Companion-MapCode-Windows-x64.zip`}
-                            download="Travel-Companion-MapCode-Windows-x64.zip"
+                            href={`${import.meta.env.BASE_URL}downloads/Travel-Companion-MapCode-Setup.exe`}
+                            download="Travel-Companion-MapCode-Setup.exe"
                             className="mt-2 inline-flex min-h-9 items-center rounded-lg border border-amber-700 px-3 font-semibold text-amber-900 underline underline-offset-2 hover:bg-amber-100"
                           >
-                            下載 Windows x64 安裝套件（ZIP，約 62 MiB）
+                            下載 Windows x64 安裝程式（EXE，約 16 MiB）
                           </a>
-                          <p className="mt-2 text-sm font-semibold">下載後請依序完成以下安裝步驟：</p>
+                          <p className="mt-2 text-sm font-semibold">安裝方式：</p>
                           <ol className="mt-1 list-decimal space-y-1 pl-5 leading-relaxed">
-                            <li>在 Windows「下載」資料夾找到 ZIP，按右鍵選擇「全部解壓縮」，將資料夾放在固定位置。</li>
-                            <li>完全關閉 Google Chrome。在解壓縮資料夾開啟 installer 資料夾，對 install.ps1 按右鍵，選擇「使用 PowerShell 執行」；若 Windows 顯示安全確認，先核對檔案來源再決定是否允許。</li>
+                            <li>下載完成後，開啟「下載」資料夾，雙擊 Travel-Companion-MapCode-Setup.exe，依安裝精靈完成安裝；不需要解壓縮，也不需要另外安裝 Node.js。</li>
                             <li>安裝完成後開啟 Chrome，在網址列輸入 chrome://extensions，開啟右上角「開發人員模式」。</li>
-                            <li>按「載入未封裝項目」，選取安裝位置中的 %LOCALAPPDATA%\\Travel-Companion\\MapCode\\extension 資料夾。</li>
+                            <li>按「載入未封裝項目」，開啟 Windows「下載」資料夾，選取裡面的 Travel-Companion-MapCode-Extension 資料夾（安裝程式已自動放好，不必自行尋找系統路徑）。</li>
                             <li>確認「Travel-Companion MapCode Bridge」已啟用，重新啟動 Chrome。</li>
                             <li>回到此行程的景點卡片，按「我已完成安裝，重新檢查」。</li>
                           </ol>
-                          <p className="mt-2 text-xs leading-relaxed">套件適用 Windows 10／11 x64，需預先安裝 Google Chrome 並可連線 Mapion；不需要另裝 Node.js。ZIP 內 README.md 亦附完整圖文步驟與解除安裝方式。安裝程式只設定目前 Windows 使用者的 Native Messaging Host，不會靜默安裝 Chrome Extension；Chrome Extension 必須由使用者手動載入。卡片已正常保存，完成安裝及重新檢查前不會顯示 MapCode。</p>
+                          <p className="mt-2 text-xs leading-relaxed">安裝程式適用 Windows 10／11 x64，需預先安裝 Google Chrome 並可連線 Mapion。安裝程式會自動安裝 Native Messaging Host、必要執行檔並建立 Windows 解除安裝項目；不會靜默安裝 Chrome Extension，Chrome Extension 仍須依上方步驟手動載入。日後可到 Windows「設定 → 應用程式 → 已安裝的應用程式」，找到 Travel-Companion MapCode 並解除安裝。卡片已正常保存，完成安裝及重新檢查前不會顯示 MapCode。</p>
                           <button
                             type="button"
                             disabled={isMapCodeSetupChecking}
