@@ -2298,3 +2298,8 @@
 - Chrome Native Messaging registry 中沒有 MapCode Host 註冊項目；目前只有其他產品的 Native Messaging hosts。
 - 因此目前已證明產品資料／同步／回寫邏輯、Mapion Headless 真實取碼及 Native Host／Worker 隔離契約，但尚未完成「PWA 保存卡片 → 正式 Extension → Native Messaging Host → Mapion → PWA 安全回寫 → 畫面立即顯示」的真實整合驗收。
 - 不擅自安裝 Extension、建立／寫入 Registry 或 Native Host manifest、不修改 Secrets／DB／Edge Function，也不部署；這些仍在本輪既有授權界線之外。
+
+**手機端重試入口的實際限制**
+- 目前手機端文字連結的 `onClick` 仍呼叫目前裝置的 `runMapCodeConversionForSavedCard`；它只會嘗試在手機瀏覽器呼叫本機 Extension runtime，不會傳送任務給另一台桌面電腦。
+- Android Chrome 無桌面 Chrome Extension／Native Messaging runtime；因此不能把目前連結描述成「點擊後已觸發桌面轉換」。在尚未建立跨裝置訊號／任務通道前，這個入口只能視為提醒文案，手機端本機重試會失敗。
+- 若要保留「手機點擊即可喚醒桌面 PWA 轉換」的原始需求，必須另行核准並設計跨裝置任務傳遞及桌面端接收生命週期；若不增加跨裝置通道，則應改為純提醒，讓使用者在桌面 PWA 手動重新執行。此項待使用者決策，本輪未擅自變更既有 UI 行為。
