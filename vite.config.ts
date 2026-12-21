@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 const CSP_PLACEHOLDER = '__TRAVEL_COMPANION_CSP__'
+const MAPCODE_EXTENSION_ID = 'oakmbpkgpamojlklkbmfecoemdjonnpl'
 
 const getSupabaseConnectSources = (supabaseUrl: string | undefined) => {
   if (!supabaseUrl?.trim()) return []
@@ -48,6 +49,9 @@ export default defineConfig(({ mode }) => {
   const supabaseUrl = process.env.VITE_SUPABASE_URL || env.VITE_SUPABASE_URL
 
   return {
+  define: {
+    'import.meta.env.VITE_MAPCODE_EXTENSION_ID': JSON.stringify(MAPCODE_EXTENSION_ID),
+  },
   resolve: {
     alias: {
       process: 'process/browser',

@@ -1,0 +1,9 @@
+{
+  "name": "com.travel_companion.mapcode",
+  "description": "Travel-Companion MapCode Native Messaging Host",
+  "path": "__INSTALLER_WRITES_ABSOLUTE_PATH__",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://oakmbpkgpamojlklkbmfecoemdjonnpl/"
+  ]
+}

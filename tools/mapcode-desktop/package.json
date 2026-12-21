@@ -1,0 +1,16 @@
+{
+  "name": "travel-companion-mapcode-desktop",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "scripts": {
+    "build:host": "node build-host.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@yao-pkg/pkg": "6.26.3"
+  },
+  "dependencies": {
+    "travel-companion": "file:../.."
+  }
+}

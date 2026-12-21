@@ -22,12 +22,53 @@ test('pending conversion displays the exact compact status text without prescrib
   assert.match(cardRegion, /轉換中/, 'pending conversion must display 轉換中');
 });
 
-test('mobile retry text is an actionable link', () => {
+test('first-install guidance explains the desktop components and offers an explicit recheck action', () => {
+  assert.match(cardRegion, /data-mapcode-first-install-guide/, 'missing desktop components must show the first-install guide');
+  assert.match(cardRegion, /尚未安裝 MapCode 轉換元件/, 'guide must use the accepted missing-component heading');
+  assert.match(cardRegion, /下載 Windows x64 安裝套件（ZIP，約 62 MiB）/, 'guide must identify the downloadable ZIP package and its size');
+  assert.ok(cardRegion.includes('downloads/Travel-Companion-MapCode-Windows-x64.zip'), 'download link must use the deployed PWA base path');
+  assert.match(cardRegion, /全部解壓縮/, 'guide must explain how to extract the ZIP');
+  assert.match(cardRegion, /install\.ps1/, 'guide must explain how to run the included PowerShell installer');
+  assert.match(cardRegion, /PowerShell 執行/, 'guide must identify the installer execution action');
+  assert.match(cardRegion, /Native Messaging Host/, 'guide must describe the native host prerequisite');
+  assert.match(cardRegion, /chrome:\/\/extensions/, 'guide must explain that the user manually loads the Chrome Extension');
+  assert.match(cardRegion, /載入未封裝項目/, 'guide must explain the Chrome Extension load action');
+  assert.match(cardRegion, /Windows 10／11 x64/, 'guide must state its supported Windows platform');
+  assert.match(cardRegion, /不需要另裝 Node\.js/, 'guide must state that the target PC does not need Node.js');
+  assert.match(cardRegion, /我已完成安裝，重新檢查/, 'guide must let the user explicitly recheck after installation');
+  assert.match(cardRegion, /不會靜默安裝 Chrome Extension/, 'guide must be explicit that extension installation requires user action');
+  assert.match(source, /VITE_MAPCODE_EXTENSION_ID/);
+  assert.match(source, /尚未設定專用 Extension ID/, 'missing build configuration must be distinguished from a per-device install gap');
+});
+
+test('mobile retry link re-attempts in the current environment without invoking desktop conversion on unsupported devices', () => {
   const retryText = '請在電腦版瀏覽器下再次嘗試';
   const retryIndex = cardRegion.indexOf(retryText);
   assert.ok(retryIndex >= 0, 'mobile retry link must use the approved wording');
   const retryContext = cardRegion.slice(Math.max(0, retryIndex - 500), retryIndex + retryText.length + 300);
   assert.match(retryContext, /onClick=/, 'retry text must be interactive');
+  assert.match(retryContext, /handleMapCodeRetry\(event\)/,
+    'mobile retry must route through an environment-aware retry handler');
+
+  const handlerStart = source.indexOf('const handleMapCodeRetry =');
+  const handlerEnd = source.indexOf('  const hasCurrentEditLeaseList', handlerStart);
+  assert.ok(handlerStart >= 0 && handlerEnd > handlerStart, 'mobile retry handler must exist');
+  const handler = source.slice(handlerStart, handlerEnd);
+  assert.match(handler, /isMobileEnvironment/, 'retry must re-check the current environment');
+  assert.match(handler, /if \(isMobileEnvironment\) return;/,
+    'mobile retry must stop after checking that the current environment cannot convert');
+  assert.match(handler, /runMapCodeConversionForSavedCard\(card\)/,
+    'desktop retry must use the existing conversion flow');
+  assert.doesNotMatch(handler, /setMapCodeUiState|sendMapCodeConversionRequest/,
+    'mobile retry must not alter card status or invoke desktop messaging');
+
+  const failedUiStart = source.indexOf('if (uiState === "failed")');
+  const failedUiEnd = source.indexOf('return null;', failedUiStart);
+  const failedUi = source.slice(failedUiStart, failedUiEnd);
+  assert.match(failedUi, /isMobileEnvironment \? \([\s\S]*?請在電腦版瀏覽器下再次嘗試/,
+    'mobile failed state must retain the same retry link');
+  assert.match(failedUi, /: \([\s\S]*?重新轉換/,
+    'desktop failed state must retain its conversion retry button');
 });
 
 test('the actual saved MapCode is promoted to immediate card UI only after the latest-card write succeeded', () => {
@@ -55,8 +96,10 @@ test('failed conversion state survives the final pending-state cleanup', () => {
   const catchStart = conversion.indexOf('} catch (error) {');
   const finallyStart = conversion.indexOf('} finally {', catchStart);
   assert.ok(catchStart >= 0 && finallyStart > catchStart, 'conversion must expose catch and finally branches');
-  assert.match(conversion.slice(catchStart, finallyStart), /\[cardId\]: "failed"/,
-    'conversion failure must set a visible transient failed state');
+  assert.match(conversion.slice(catchStart, finallyStart), /const setupRequired = \/.*Native Messaging host.*\//,
+    'missing or inaccessible desktop components must be classified separately from a general conversion failure');
+  assert.match(conversion.slice(catchStart, finallyStart), /\[cardId\]: setupRequired \? "setup-required" : "failed"/,
+    'first-install guidance must only appear for an identified setup failure');
   assert.match(conversion.slice(finallyStart), /if \(next\[cardId\] === "pending"\) delete next\[cardId\]/,
     'finally may clear pending state but must preserve failed state for the retry UI');
 });

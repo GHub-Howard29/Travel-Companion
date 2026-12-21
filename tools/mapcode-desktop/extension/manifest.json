@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Travel-Companion MapCode Bridge",
+  "version": "1.0.0",
+  "description": "Connects the Travel-Companion PWA to its local Mapion conversion host.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0fZ1t2o8OINzkvKqRnMzEJksLkHFliOIG5i1XN1aXpNm7If/OaBsaBQUBHOmkF3ZC5QqS+ExBTvv7LrdGMPqvDPiXZ+PIz/ujRJgR6+7hnN2iumbGHy1qnzouxB9cSrlQK/7YtUPf1h9ABdBqps4LygTWwFFGVXiFxEr0gIh30fEr3/waUnFjAgcZfv72mjLMfRslmD69BnSbV7Uz4k1PnEqDZU5qOb+YLjRXQrmmXLT8KAqmwBV71ndIcr+FvOytLXMyraXG8xG7oukMfS/mAQObqP8/SP3en2lwNe8JE82p6dg5XvHeXHAEFkSW3VJtt5CsjQ7ebifj/zzJfHILwIDAQAB",
+  "background": { "service_worker": "service-worker.js" },
+  "externally_connectable": {
+    "matches": [
+      "https://ghub-howard29.github.io/Travel-Companion/*"
+    ]
+  },
+  "permissions": ["nativeMessaging"]
+}

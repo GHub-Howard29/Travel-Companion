@@ -2299,7 +2299,79 @@
 - 因此目前已證明產品資料／同步／回寫邏輯、Mapion Headless 真實取碼及 Native Host／Worker 隔離契約，但尚未完成「PWA 保存卡片 → 正式 Extension → Native Messaging Host → Mapion → PWA 安全回寫 → 畫面立即顯示」的真實整合驗收。
 - 不擅自安裝 Extension、建立／寫入 Registry 或 Native Host manifest、不修改 Secrets／DB／Edge Function，也不部署；這些仍在本輪既有授權界線之外。
 
-**手機端重試入口的實際限制**
-- 目前手機端文字連結的 `onClick` 仍呼叫目前裝置的 `runMapCodeConversionForSavedCard`；它只會嘗試在手機瀏覽器呼叫本機 Extension runtime，不會傳送任務給另一台桌面電腦。
-- Android Chrome 無桌面 Chrome Extension／Native Messaging runtime；因此不能把目前連結描述成「點擊後已觸發桌面轉換」。在尚未建立跨裝置訊號／任務通道前，這個入口只能視為提醒文案，手機端本機重試會失敗。
-- 若要保留「手機點擊即可喚醒桌面 PWA 轉換」的原始需求，必須另行核准並設計跨裝置任務傳遞及桌面端接收生命週期；若不增加跨裝置通道，則應改為純提醒，讓使用者在桌面 PWA 手動重新執行。此項待使用者決策，本輪未擅自變更既有 UI 行為。
+**手機端重試入口（既有 Accepted UX；依 2026-12-21 使用者更正釐清實作）**
+- 手機 PWA 發起 MapCode 流程時，卡片仍正常保存；手機端明確提示目前無法直接執行桌面 Chrome Extension／Native Messaging 轉換，並顯示可操作連結「請在電腦版瀏覽器下再次嘗試」。
+- 此連結只觸發目前裝置上的一次重新嘗試／環境能力檢查，不是遙控電腦端瀏覽器，也不向另一台裝置發送命令。若目前環境仍不具備轉換能力，維持原提示並再次顯示同一連結；不得改成建立雲端命令、跨裝置通知或命令佇列。
+- 手機本身不執行桌面 Chrome Extension／Native Messaging。只有目前環境具備桌面轉換能力時，才進入既有 `runMapCodeConversionForSavedCard` 流程；桌面端既有保存後自動背景轉換及人工重試行為不變。
+- 手機首次轉換失敗後亦必須維持相同提示與重試連結，不可改顯示桌面端的「重新轉換」按鈕。
+- **實作紀錄（2026-12-21）：** 修正 `ItineraryPage` 手機重試 handler，使手機點擊僅重新檢查目前環境並維持原狀；桌面環境則沿用既有卡片轉換流程。補上手機失敗狀態仍顯示相同連結的回歸測試。沒有新增跨裝置通訊、雲端命令或持久化轉換狀態。
+
+### 2026-12-21 — M-02-MAPCODE-INSTALL-01：桌面 MapCode 轉換元件安裝引導（Accepted）
+
+- **ID：** M-02-MAPCODE-INSTALL-01
+- **標題：** 桌面 PWA 偵測 MapCode 轉換元件並引導使用者安裝。
+- **狀態／核准日期：** Accepted；使用者於 2026-12-21 明確定案。
+- **決策：**
+  1. 使用者在電腦開啟 Travel-Companion PWA。
+  2. PWA 檢查目前瀏覽器是否具備可用的 MapCode 轉換能力，包含專用 Chrome Extension 與 Native Messaging Host。
+  3. 若未安裝或無法連線，顯示「尚未安裝 MapCode 轉換元件」。
+  4. 提供安裝指引或安裝程式下載，讓使用者自行完成安裝與必要設定。
+  5. 使用者完成安裝後，PWA 重新檢查元件可用性；確認可用後，啟用既有的桌面卡片保存後自動背景轉換流程。
+- **適用範圍：** 每一台需要使用桌面 MapCode 自動轉換功能的 Windows／Chrome 電腦。每台電腦均須具備自己的 Extension 與 Native Messaging Host 安裝及註冊；不要求未使用 MapCode 的裝置安裝。
+- **安裝與安全限制：** 這是明確告知並引導使用者自行安裝，不是靜默安裝。PWA 不得自行下載後執行安裝程式、寫入 Registry、註冊 Native Messaging Manifest 或繞過 Chrome／Windows 權限提示。安裝前不得假報轉換能力可用；安裝未完成或檢查失敗時，卡片仍依既有規則正常保存，MapCode 維持待轉換／未取得。
+- **與既有決策的關係：** 本決策補足 M-02-MAPCODE-DESKTOP-01 的每台桌面電腦安裝與首次使用引導，不改變 Chrome Extension + Extension Service Worker + Native Messaging Host 架構、按需啟動及瀏覽器工作階段生命週期，也不改變手機端既有 Accepted UX。
+- **驗收條件：** 未安裝時能正確偵測並顯示指定訊息及安裝入口；完成安裝後重新檢查能辨識元件可用並啟用自動轉換；元件缺失、未授權或 Host 無法啟動時不得誤判成功；整個流程不進行靜默安裝。
+- **權威規格：** 本節與 M-02 §6 的 MapCode 產品行為及 M-02-MAPCODE-DESKTOP-01 共同構成桌面 MapCode 安裝引導規格。此決策核准記錄與後續實作，不代表本輪已授權實際安裝、Registry／Manifest 寫入、正式 PWA 修改、部署或 Git commit／push。
+
+### 2026-12-21 — 本機 PWA 首次實際轉換失敗診斷
+
+- 使用者已在本機 PWA 看到 MapCode 轉換失敗狀態；卡片本身已正常顯示，失敗發生於背景 MapCode 流程。
+- 檢查 `src/components/ItineraryPage.tsx` 的 `sendMapCodeConversionRequest()`：PWA 必須同時取得 `VITE_MAPCODE_EXTENSION_ID`，並能呼叫 `chrome.runtime.sendMessage`，才會向專用 Extension 發送 `mapcode:convert`。任一條件缺失即在呼叫 Extension 前拒絕，訊息為「桌面 MapCode Extension 尚未安裝或尚未完成安全配對」。
+- 本機 `.env*` 未設定 `VITE_MAPCODE_EXTENSION_ID`；既有 M-02 環境盤點亦確認專用 MapCode Extension／Service Worker 尚未安裝，Chrome Native Messaging Registry 沒有 MapCode Host 註冊。故目前失敗點是 **PWA → 專用 Extension 的入口尚未建置／配對**，不是 Mapion 對座標沒有回傳 MAPCODE，也不是五點 Mapion Headless 測試失敗。
+- Mapion 五點 Headless 真實查詢仍維持 5/5 PASS；這只能證明隔離 runner 可從 Mapion 取得碼值，不能代替 PWA → Extension → Native Host 的正式端到端連線。
+- 本次只讀取產品程式與本機環境設定，未呼叫 Google／Mapion 外網 API，未安裝 Extension、寫入 Registry／Manifest、修改 Secrets／DB／Edge Function、部署或改動正式產品程式。
+- 下一個必要工作是依已 Accepted 的 `M-02-MAPCODE-INSTALL-01` 建立專用 Extension／Service Worker 與 Native Host 安裝引導，再依明確授權完成本機安裝／註冊及端到端驗收；不可用現有 Open Browser Use Host 取代，因其 Origin allowlist 不包含 Travel-Companion。
+
+### 2026-12-21 — M-02 桌面首次安裝提示 UI 接線（LOCAL TEST PASS；安裝套件尚未提供）
+
+**本次變更**
+- `src/components/ItineraryPage.tsx` 將 MapCode 入口失敗原因分流：缺少 `VITE_MAPCODE_EXTENSION_ID` 明確顯示 PWA build／Extension 整合設定尚未完成；目前瀏覽器沒有 `chrome.runtime.sendMessage` 時，標記為桌面元件尚未安裝／啟用。
+- 景點卡片轉換失敗若判定為元件安裝／連線前置條件缺失，改顯示首次安裝引導區塊「尚未安裝 MapCode 轉換元件」，內容列明專用 Extension、Native Messaging Host、使用者安裝順序、重新啟動 Chrome，以及「我已完成安裝，重新檢查」按鈕。一般 Mapion／其他轉換錯誤仍顯示既有一般失敗與重新轉換 UI。
+- 重新檢查按鈕只重新執行目前裝置既有轉換入口；沒有新增遠端命令、雲端配對或自動安裝行為。缺少 build-time Extension ID 時會明確提示整合設定未完成，不會假裝只安裝本機套件便能成功。
+- 新增 `scripts/test-mapcode-card-ui-contract.test.mjs` 回歸檢查，覆蓋首次安裝提示、前置條件區分及重新檢查按鈕。
+
+**實際狀態與限制**
+- 本機確認主機為 `TPEPC-TM7503-01`／`NICE-GREEN`；Node `v22.23.2`、npm `10.9.8`。
+- 修改前既有 MapCode UI contract tests：7/7 PASS。修改後：8/8 PASS。
+- 尚無正式 Chrome Extension／Service Worker 套件、Extension ID、Native Messaging Host 安裝包／manifest／installer，也尚未註冊 MapCode Host。因此目前完成的是 PWA 首次安裝訊息與重試入口，不代表其他設備已能真正完成安裝；該裝置安裝模擬需待專用安裝套件交付後才能執行。
+- 未進行安裝或 Windows Registry／Manifest 寫入，未修改 `.env*`、Secrets、DB、Edge Function，未部署，未 commit／push。保留工作樹既有其他變更。
+
+### 2026-12-21 — M-02 MapCode Windows x64 桌面安裝套件與 PWA 下載入口（LOCAL BUILD PASS）
+
+**安裝體驗補強（2026-12-21）**
+- PWA 下載入口明確標示 ZIP 格式與約 62 MiB 大小，並列出完整初次安裝順序：解壓縮至固定位置、關閉 Chrome、執行 `installer/install.ps1`、在 `chrome://extensions` 開啟 Developer Mode 並載入安裝後的 Extension、確認啟用、重啟 Chrome，最後返回 PWA 重新檢查。
+- ZIP 內 README 同步補充逐步操作、下載 ZIP 不等於安裝完成、安裝錯誤處理及解除安裝說明。因 Accepted 決策禁止 PWA 靜默執行安裝器或寫入 Registry，下載按鈕會實際下載 ZIP；使用者仍須明確執行安裝器及手動載入 Extension，不宣稱單擊下載即完成安裝。
+- 擴充 UI contract test，明確驗證解壓縮、PowerShell installer、Chrome Extension 載入方式、支援環境及不需另裝 Node.js。
+
+**交付內容**
+- 建立 `tools/mapcode-desktop/` 專用套件來源：Chrome Manifest V3 Extension／Service Worker、Native Messaging Host、Mapion Headless Runner／Coordinate Bridge、Windows 安裝／解除安裝腳本、建置腳本及 README。
+- 固定 Chrome Extension ID：`oakmbpkgpamojlklkbmfecoemdjonnpl`。Extension manifest 使用對應公開 signing key；以 SHA-256 derivation test 確認 key 產生的 ID 與設定值一致。簽署私鑰只保留在本機暫存目錄，未放入 repository 或安裝 ZIP。
+- Extension 僅允許正式 PWA Origin `https://ghub-howard29.github.io/Travel-Companion/*`，且在 `onMessageExternal` 核對 sender origin、URL 及嚴格 request schema；只申請必要的 `nativeMessaging` permission。Native Host manifest `allowed_origins` 僅允許該 Extension ID；Host 再核對 Chrome 傳入的 caller origin。
+- PWA 透過 Vite build define 注入相同 Extension ID；首次安裝卡片提供實際下載連結 `downloads/Travel-Companion-MapCode-Windows-x64.zip` 及 Windows 安裝步驟。ZIP 由 `public/downloads/` 複製至 build output；不納入 Service Worker precache。
+- Windows x64 套件包含三個 Node 22 standalone EXE（Host／Runner／Bridge），目標電腦不需安裝 Node；安裝器複製三個 EXE 及 Extension 至 `%LOCALAPPDATA%\\Travel-Companion\\MapCode`，並只在目前使用者 HKCU Chrome NativeMessagingHosts key 註冊 Host。安裝器不會靜默安裝 Extension；使用者仍需在 `chrome://extensions` 開啟 Developer Mode 並載入 unpacked Extension。解除安裝先核對 manifest 名稱及 Extension allowlist，無法確認註冊來源時拒絕移除。
+- 不使用 Windows 登入自動啟動、Task Scheduler 或常駐服務；Host 由 Chrome Native Messaging 按需啟動，Runner／Bridge 與 Host 一起使用安裝目錄內的 sibling EXE。
+
+**實際建置與驗證**
+- 建置目標：`node22-win-x64`；Host、Runner、Bridge 每個約 57.6 MB；最終 `Travel-Companion-MapCode-Windows-x64.zip` 為 64,644,098 bytes（約 61.7 MiB）。
+- 安裝套件契約測試：`npm --prefix tools/mapcode-desktop test`，7/7 PASS；涵蓋固定 signing key／Extension ID、PWA Origin allowlist、Native Host allowlist、Extension message schema、PWA build define、安裝與解除安裝安全契約。
+- MapCode UI／sync／writeback：`npm run test:mapcode-contracts`，20/20 PASS；既有 prototype tests 由完整 build 執行並通過。
+- 完整 `npm run build`：exit code 0，包含全專案 verify／test、MapCode 合約與 prototype 測試、app/node TypeScript checks 及 production build。
+- PowerShell Parser：`installer/install.ps1` 及 `installer/uninstall.ps1` 均無語法錯誤；`git diff --check` PASS。
+- Production output 核對：`dist/downloads/Travel-Companion-MapCode-Windows-x64.zip` 與 public ZIP SHA-256／bytes 一致；production JS 含固定 Extension ID 及下載路徑；`sw.js` 未 precache 64 MB 安裝包。
+- **乾淨目錄端到端實測：** 從最終 ZIP 解壓至全新暫存目錄，直接啟動解壓後的 `runtime/mapcode-native-host.exe`，送入一筆有效 request；Host 啟動同目錄 Runner／Bridge、Headless Chrome 並實際連線 Mapion，回傳 `60 635 628*37`（requestId／座標一致），Host exit code 0，stderr 空白。此為 packaged Host → Runner → Bridge → Headless Chrome → Mapion 實測，不是 mock。
+
+**尚未完成／驗證界線**
+- 尚未在任何 Windows profile 實際執行安裝器、寫入 Registry、載入 Extension 或操作 Chrome 的真實 `runtime.connectNative()` port；未安裝本機現有 Chrome profile，亦未執行另一台設備的人工首次安裝驗收。因此不得標示 Chrome Extension → Native Messaging → PWA 完整整合 PASS。
+- PWA 下載連結與 ZIP 已進入本機 production build／public asset，但尚未部署；正式網站使用者需待日後獲授權部署後才能透過 PWA 下載。
+- 套件目前限定 Windows x64、已安裝 Google Chrome，並需網路連線至 Mapion。Chrome Extension 由使用者手動載入是目前明確流程，非安裝失敗。
+- 未部署、未修改 DB／Secrets／Edge Function／`.env*`，未 commit／push；工作分支仍為 `develop`，保留先前四個既有 dirty files。

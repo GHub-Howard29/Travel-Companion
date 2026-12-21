@@ -571,10 +571,11 @@ export const ItineraryPage = ({
   const [hasManagedTripLease, setHasManagedTripLease] = useState(false);
   const [isClaimingManagedLease, setIsClaimingManagedLease] = useState(false);
   const mapCodeUiScope = `${trip.id}:${isMapCodeEligible ? "enabled" : "disabled"}`;
-  const [mapCodeUiState, setMapCodeUiState] = useState<{ scope: string; values: Record<string, "pending" | "failed"> }>(() => ({
+  const [mapCodeUiState, setMapCodeUiState] = useState<{ scope: string; values: Record<string, "pending" | "failed" | "setup-required"> }>(() => ({
     scope: mapCodeUiScope,
     values: {},
   }));
+  const [isMapCodeSetupChecking, setIsMapCodeSetupChecking] = useState(false);
   const [persistedMapCodeState, setPersistedMapCodeState] = useState<{
     scope: string;
     values: Record<string, { placeId: string; value: string }>;
@@ -600,6 +601,7 @@ export const ItineraryPage = ({
   }, [trip, isMapCodeEligible, mapCodeUiScope]);
 
   const canUseEditLeases = isSignedIn && hasEditPermission && !isHistoricalTripReadOnly && isOnline;
+  const isMobileEnvironment = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   const sendMapCodeConversionRequest = useCallback(async (input: {
     requestId: string;
@@ -620,8 +622,11 @@ export const ItineraryPage = ({
     }).chrome?.runtime;
 
     const extensionId = import.meta.env.VITE_MAPCODE_EXTENSION_ID;
-    if (!extensionId || !extensionRuntime?.sendMessage) {
-      throw new Error("桌面 MapCode Extension 尚未安裝或尚未完成安全配對。");
+    if (!extensionId) {
+      throw new Error("MapCode 安裝尚未就緒：此 PWA 版本尚未設定專用 Extension ID，請先完成 Extension 整合設定。");
+    }
+    if (!extensionRuntime?.sendMessage) {
+      throw new Error("此裝置尚未安裝或啟用 Travel-Companion MapCode Extension。");
     }
 
     return new Promise((resolve, reject) => {
@@ -736,9 +741,11 @@ export const ItineraryPage = ({
       }));
     } catch (error) {
       if (mapCodeRequestIdsRef.current.get(cardId) !== requestId) return;
+      const failureMessage = error instanceof Error ? error.message : String(error);
+      const setupRequired = /尚未設定專用 Extension ID|尚未安裝或啟用 Travel-Companion MapCode Extension|Native Messaging host|Specified native messaging host not found|Native host has exited/i.test(failureMessage);
       setMapCodeUiState(current => ({
         scope: mapCodeUiScope,
-        values: { ...(current.scope === mapCodeUiScope ? current.values : {}), [cardId]: "failed" },
+        values: { ...(current.scope === mapCodeUiScope ? current.values : {}), [cardId]: setupRequired ? "setup-required" : "failed" },
       }));
       console.warn("MapCode background conversion failed.", error);
     } finally {
@@ -753,6 +760,13 @@ export const ItineraryPage = ({
       }
     }
   }, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);
+
+  const handleMapCodeRetry = (card: ItineraryItem) => {
+    if (!mapCodeEligibleRef.current || !card.id) return;
+    if (isMobileEnvironment) return;
+    void runMapCodeConversionForSavedCard(card);
+  };
+
   const hasCurrentEditLeaseList = canUseEditLeases && editLeaseScope === trip.id && editLeaseStatus === "ready";
   const currentEditLeases = editLeaseScope === trip.id ? editLeases : {};
   const [releasedWaitingCardIds, setReleasedWaitingCardIds] = useState<string[]>([]);
@@ -4867,11 +4881,62 @@ export const ItineraryPage = ({
                     if (uiState === "pending") {
                       return <span className="text-slate-500" role="status" aria-live="polite">轉換中</span>;
                     }
+                    if (uiState === "setup-required") {
+                      return (
+                        <div className="w-full rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950" data-mapcode-first-install-guide>
+                          <p className="font-semibold" role="status">尚未安裝 MapCode 轉換元件</p>
+                          <p className="mt-1 leading-relaxed">這台 Windows 電腦尚未連接 Travel-Companion 專用 Chrome Extension，或 Native Messaging Host 尚未完成安裝設定。</p>
+                          <a
+                            href={`${import.meta.env.BASE_URL}downloads/Travel-Companion-MapCode-Windows-x64.zip`}
+                            download="Travel-Companion-MapCode-Windows-x64.zip"
+                            className="mt-2 inline-flex min-h-9 items-center rounded-lg border border-amber-700 px-3 font-semibold text-amber-900 underline underline-offset-2 hover:bg-amber-100"
+                          >
+                            下載 Windows x64 安裝套件（ZIP，約 62 MiB）
+                          </a>
+                          <p className="mt-2 text-sm font-semibold">下載後請依序完成以下安裝步驟：</p>
+                          <ol className="mt-1 list-decimal space-y-1 pl-5 leading-relaxed">
+                            <li>在 Windows「下載」資料夾找到 ZIP，按右鍵選擇「全部解壓縮」，將資料夾放在固定位置。</li>
+                            <li>完全關閉 Google Chrome。在解壓縮資料夾開啟 installer 資料夾，對 install.ps1 按右鍵，選擇「使用 PowerShell 執行」；若 Windows 顯示安全確認，先核對檔案來源再決定是否允許。</li>
+                            <li>安裝完成後開啟 Chrome，在網址列輸入 chrome://extensions，開啟右上角「開發人員模式」。</li>
+                            <li>按「載入未封裝項目」，選取安裝位置中的 %LOCALAPPDATA%\\Travel-Companion\\MapCode\\extension 資料夾。</li>
+                            <li>確認「Travel-Companion MapCode Bridge」已啟用，重新啟動 Chrome。</li>
+                            <li>回到此行程的景點卡片，按「我已完成安裝，重新檢查」。</li>
+                          </ol>
+                          <p className="mt-2 text-xs leading-relaxed">套件適用 Windows 10／11 x64，需預先安裝 Google Chrome 並可連線 Mapion；不需要另裝 Node.js。ZIP 內 README.md 亦附完整圖文步驟與解除安裝方式。安裝程式只設定目前 Windows 使用者的 Native Messaging Host，不會靜默安裝 Chrome Extension；Chrome Extension 必須由使用者手動載入。卡片已正常保存，完成安裝及重新檢查前不會顯示 MapCode。</p>
+                          <button
+                            type="button"
+                            disabled={isMapCodeSetupChecking}
+                            onClick={async () => {
+                              setIsMapCodeSetupChecking(true);
+                              try {
+                                await runMapCodeConversionForSavedCard(event);
+                              } finally {
+                                setIsMapCodeSetupChecking(false);
+                              }
+                            }}
+                            className="mt-3 inline-flex min-h-9 items-center rounded-lg bg-amber-800 px-3 font-semibold text-white hover:bg-amber-900 disabled:opacity-60"
+                          >
+                            {isMapCodeSetupChecking ? "正在重新檢查…" : "我已完成安裝，重新檢查"}
+                          </button>
+                        </div>
+                      );
+                    }
                     if (uiState === "failed") {
                       return (
                         <span className="flex flex-wrap items-center gap-2 text-amber-700">
                           <span role="status">MapCode 轉換失敗</span>
-                          {isMapCodeEligible && (
+                          {isMapCodeEligible && (isMobileEnvironment ? (
+                            <a
+                              href="#"
+                              onClick={clickEvent => {
+                                clickEvent.preventDefault();
+                                handleMapCodeRetry(event);
+                              }}
+                              className="font-semibold underline underline-offset-2"
+                            >
+                              請在電腦版瀏覽器下再次嘗試
+                            </a>
+                          ) : (
                             <button
                               type="button"
                               onClick={() => void runMapCodeConversionForSavedCard(event)}
@@ -4879,14 +4944,14 @@ export const ItineraryPage = ({
                             >
                               重新轉換
                             </button>
-                          )}
+                          ))}
                         </span>
                       );
                     }
                     return null;
                   })()}
                   {isMapCodeEligible && !event.mapCode && !persistedMapCodeByCardId[event.id ?? ""] &&
-                    !mapCodeUiStateByCardId[event.id ?? ""] && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && (
+                    !mapCodeUiStateByCardId[event.id ?? ""] && !isMobileEnvironment && (
                     <button
                       type="button"
                       onClick={() => void runMapCodeConversionForSavedCard(event)}
@@ -4896,12 +4961,12 @@ export const ItineraryPage = ({
                     </button>
                   )}
                   {isMapCodeEligible && !event.mapCode && !persistedMapCodeByCardId[event.id ?? ""] &&
-                    !mapCodeUiStateByCardId[event.id ?? ""] && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && (
+                    !mapCodeUiStateByCardId[event.id ?? ""] && isMobileEnvironment && (
                     <a
                       href="#"
                       onClick={(clickEvent) => {
                         clickEvent.preventDefault();
-                        void runMapCodeConversionForSavedCard(event);
+                        handleMapCodeRetry(event);
                       }}
                       className="font-semibold text-emerald-700 underline underline-offset-2"
                     >
