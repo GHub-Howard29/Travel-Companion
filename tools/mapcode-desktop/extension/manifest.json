@@ -7,7 +7,8 @@
   "background": { "service_worker": "service-worker.js" },
   "externally_connectable": {
     "matches": [
-      "https://ghub-howard29.github.io/Travel-Companion/*"
+      "https://ghub-howard29.github.io/Travel-Companion/*",
+      "http://127.0.0.1:5173/Travel-Companion/*"
     ]
   },
   "permissions": ["nativeMessaging"]

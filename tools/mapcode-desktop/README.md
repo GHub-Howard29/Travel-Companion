@@ -9,25 +9,30 @@
 
 ## 安裝
 
-> 本套件以 ZIP 形式提供，下載後必須先解壓縮，再完成 Native Messaging Host 安裝及 Chrome Extension 載入。單純下載 ZIP 不代表已安裝完成。
+> 本套件以單一 Windows x64 安裝程式 `Travel-Companion-MapCode-Setup.exe` 提供。使用者不需要下載或解壓縮 ZIP。
 
-1. 在 Windows「下載」資料夾找到 `Travel-Companion-MapCode-Windows-x64.zip`，按右鍵選擇「全部解壓縮」。
-2. 將解壓縮後的 `Travel-Companion-MapCode-Windows-x64` 資料夾放到固定位置；完成安裝及 Extension 載入後不要移動或刪除該資料夾。
-3. 完全關閉 Google Chrome。
-4. 在解壓縮資料夾開啟 `installer`，對 `install.ps1` 按右鍵，選擇「使用 PowerShell 執行」。安裝程式會將 Host／Runner／Bridge 三個執行檔及 Extension 複製到 `%LOCALAPPDATA%\Travel-Companion\MapCode`，並只在目前 Windows 使用者的 HKCU 註冊 Native Messaging Host。若 Windows 顯示安全確認，請先核對下載來源及檔案，再自行決定是否允許執行。
-5. 安裝程式完成後開啟 Chrome，在網址列輸入 `chrome://extensions`。
-6. 開啟右上角「開發人員模式」，按「載入未封裝項目」。
-7. 在資料夾選擇視窗輸入或貼上 `%LOCALAPPDATA%\Travel-Companion\MapCode\extension`，選取該 `extension` 資料夾並確認。
-8. 確認「Travel-Companion MapCode Bridge」已出現在擴充功能清單且處於啟用狀態，重新啟動 Chrome。
-9. 回到 Travel-Companion PWA，在尚未取得 MapCode 的景點卡片按「我已完成安裝，重新檢查」。
+1. 在 Travel-Companion PWA 的 MapCode 安裝引導下載 `Travel-Companion-MapCode-Setup.exe`。
+2. 完全關閉 Google Chrome。
+3. 執行安裝程式，依安裝精靈完成安裝。安裝程式會將 Host／Runner／Bridge 三個執行檔及 Extension 安裝至指定目錄，並只在目前 Windows 使用者的 HKCU 註冊 Native Messaging Host。若 Windows 顯示安全確認，請先核對下載來源及檔案，再自行決定是否允許執行。
+4. 安裝完成後，安裝程式會自動開啟 Chrome 擴充功能管理頁與 Extension 安裝目錄的檔案總管視窗。
+5. 在 Chrome 開啟右上角「開發人員模式」，按「載入未封裝項目」。
+6. 在資料夾選擇視窗選取 `extension` 資料夾並確認。安裝器會顯示並自動複製完整路徑；若 Chrome 未定位至正確位置，將路徑貼到資料夾選擇視窗的路徑列即可。安裝路徑格式如下：
 
-若安裝器顯示錯誤，請保留錯誤訊息並停止後續步驟；不要自行刪除或覆寫其他 Native Messaging 註冊。若 Chrome 無法載入 Extension，先確認選取的是安裝後的 `extension` 資料夾，而不是 ZIP 或上層資料夾。
+   ```text
+   C:\Users\<Windows 使用者>\AppData\Local\Programs\Travel-Companion MapCode\extension
+   ```
+
+   實際路徑以安裝器顯示的值為準；若選擇其他安裝磁碟或目錄，路徑會隨之變更。
+7. 確認「Travel-Companion MapCode Bridge」已出現在擴充功能清單且處於啟用狀態，重新啟動 Chrome。
+8. 回到 Travel-Companion PWA，在尚未取得 MapCode 的景點卡片按「我已完成安裝，重新檢查」。
+
+若安裝器顯示錯誤，請保留錯誤訊息並停止後續步驟；不要自行刪除或覆寫其他 Native Messaging 註冊。Chrome 載入的 Extension 目錄就是安裝目錄內的 `extension` 子資料夾，Native Host／Runner／Bridge 則安裝於同一根目錄。
 
 ## 安全與行為
 
 - Extension ID 固定為 `oakmbpkgpamojlklkbmfecoemdjonnpl`；PWA manifest、Extension 與 Native Host allowlist 必須相符。
-- Extension 僅接受正式 Travel-Companion PWA Origin，Native Host 只接受這個 Extension ID。
-- 安裝程式不會靜默安裝 Chrome Extension；使用者必須在 Chrome 擴充功能管理頁手動載入。
+- Extension 僅接受正式 Travel-Companion PWA `https://ghub-howard29.github.io/Travel-Companion/` 與本機測試 PWA `http://127.0.0.1:5173/Travel-Companion/`；不開放其他 localhost／網域來源。Native Host 只接受這個 Extension ID。
+- 安裝程式不會靜默安裝 Chrome Extension；使用者必須在 Chrome 擴充功能管理頁手動載入。安裝器會自動開啟 `chrome://extensions/` 與 Extension 檔案總管位置，並將實際完整路徑複製到剪貼簿。
 - 不使用 Windows 登入自動啟動、排程工作或 24 小時常駐服務。使用者發起轉換時，Chrome 才啟動 Native Host。
 - Native Host、Runner 與 Bridge 會在同一安裝資料夾內互相啟動；不要只複製其中一個 EXE。
 - 轉換需要網路及本機 Google Chrome。每次轉換會啟動獨立 Headless Chrome 暫存 profile，完成後清理。

@@ -2346,6 +2346,39 @@
 - 尚無正式 Chrome Extension／Service Worker 套件、Extension ID、Native Messaging Host 安裝包／manifest／installer，也尚未註冊 MapCode Host。因此目前完成的是 PWA 首次安裝訊息與重試入口，不代表其他設備已能真正完成安裝；該裝置安裝模擬需待專用安裝套件交付後才能執行。
 - 未進行安裝或 Windows Registry／Manifest 寫入，未修改 `.env*`、Secrets、DB、Edge Function，未部署，未 commit／push。保留工作樹既有其他變更。
 
+### 2026-12-22 — 淘汰 MapCode ZIP 交付，保留 EXE 封裝來源（LOCAL CONTRACT PASS；實際重新封裝待驗證）
+
+**決策執行範圍**
+- 使用者核准依單一 EXE 安裝體驗淘汰 ZIP 交付流程。
+- `build-host.mjs` 保留三個 Native Host／Runner／Bridge EXE 產生與安裝來源目錄組裝；移除 ZIP 壓縮步驟。該目錄仍是 `build-installer.mjs`／Inno Setup 的直接輸入。
+- 安裝交付維持 `Travel-Companion-MapCode-Setup.exe`。不改變 Extension ID、Manifest V3、Native Messaging、HKCU 註冊、安裝／解除安裝安全邏輯或 PWA 既有安裝授權邊界。
+- 移除 ZIP 專屬 contract test，改為驗證 build-host 產生安裝來源目錄且不再呼叫 ZIP 壓縮，以及 Inno Setup 仍直接讀取該目錄產生 Setup.exe。
+- 更新桌面套件 README，改為 EXE 安裝指引。
+
+**修改檔案**
+- `tools/mapcode-desktop/build-host.mjs`
+- `tools/mapcode-desktop/tests/installer-contract.test.mjs`
+- `tools/mapcode-desktop/README.md`
+
+**實際驗證（2026-12-22，公司主機 TPEPC-TM7503-01）**
+- Node：`C:\nvm\v22.23.2\node.exe`，v22.23.2；npm 10.9.8。
+- `npm --prefix tools/mapcode-desktop test`：10/10 PASS，含新建置契約（不產生 ZIP）及 Inno Setup 直接讀取 packageDir 的契約。
+- `node tools/mapcode-desktop/build-host.mjs`：exit 0；成功重新產生 Host／Runner／Bridge 三個 node22-win-x64 standalone EXE（各約 57.65 MB）及安裝來源目錄。
+- Inno Setup 7.1.1 `ISCC.exe tools/mapcode-desktop/installer/Travel-Companion-MapCode.iss`：Successful compile；新 Setup.exe 16,212,370 bytes。編譯器輸出一項既有架構識別警告：`x64` deprecated 並自動替代為 `x64os`，同時建議使用 `x64compatible`；本次不擴大修改安裝器架構設定。
+- 新產生的 `tools/mapcode-desktop/dist/Travel-Companion-MapCode-Setup.exe` 已複製至 `public/downloads/Travel-Companion-MapCode-Setup.exe`；兩者 SHA-256 均為 `08A9916EF4CAF8BA6173744A82FA9981C0ED4A409991210EB5D1EAA1F1348D8C`，16,212,370 bytes。
+- 複製前的原 public EXE 已另存至公司主機使用者 TEMP：`Travel-Companion-MapCode-Setup-before-20261222.exe`，原檔 16,211,573 bytes、SHA-256 `B3D935ED4CCBA6EEB743B2487E9C40171018D7F693A86D8B4BAB939B67BE6D25`，作為本機回復備份。
+- `git diff --check`：PASS。ZIP 產生器已移除；舊 public ZIP 尚在，未刪除。
+
+**結果及限制**
+- 已證明重新封裝 EXE 不需要 ZIP；建置輸入為 `Travel-Companion-MapCode-Windows-x64/` 目錄，Inno Setup 直接將該目錄封裝進 EXE。
+- 本次未實際執行安裝器、寫入 Registry、載入 Chrome Extension 或驗證真實 Native Messaging／Mapion E2E；不得將 build 成功等同安裝 E2E PASS。
+- 原 ZIP 解包封裝目錄及既有 Host → Runner → Bridge → Headless Chrome → Mapion 成功證據仍保留於歷史紀錄；本次沒有依賴 ZIP 本身來產生 EXE。
+- 未部署、未操作 DB／Secrets／Edge Function、未 commit／push。
+
+**下一步**
+- 2026-12-22 已核對目前執行程式及 PWA 安裝入口只引用 `Travel-Companion-MapCode-Setup.exe`；專案程式、測試及建置腳本不再引用舊 ZIP。唯一現存舊 ZIP 位於 `public/downloads/Travel-Companion-MapCode-Windows-x64.zip`，64,686,850 bytes，已移除。刪除前先複製至公司主機 TEMP，備份檔 `Travel-Companion-MapCode-Windows-x64-before-zip-retirement-20261222.zip`，SHA-256 `5D55F31969639DF7371A6BA1A1E3DA03ADEE7801D445BDA2D66AABC52BBF1940`，備份與原檔 bytes／SHA-256 一致。
+- 下一步核對 `tools/mapcode-desktop/dist/Travel-Companion-MapCode-Windows-x64/`（目前約 164.96 MB）是否需長期留在工作目錄，或改為每次封裝後保留 EXE、移除可重建的中間來源目錄；此項須分析 `build-installer.mjs`、Inno Setup 輸入要求及日後單獨重編 EXE 能力後再提議，不先刪除。
+
 ### 2026-12-21 — M-02 MapCode Windows x64 桌面安裝套件與 PWA 下載入口（LOCAL BUILD PASS）
 
 **安裝體驗補強（2026-12-21）**
@@ -2357,7 +2390,7 @@
 - 建立 `tools/mapcode-desktop/` 專用套件來源：Chrome Manifest V3 Extension／Service Worker、Native Messaging Host、Mapion Headless Runner／Coordinate Bridge、Windows 安裝／解除安裝腳本、建置腳本及 README。
 - 固定 Chrome Extension ID：`oakmbpkgpamojlklkbmfecoemdjonnpl`。Extension manifest 使用對應公開 signing key；以 SHA-256 derivation test 確認 key 產生的 ID 與設定值一致。簽署私鑰只保留在本機暫存目錄，未放入 repository 或安裝 ZIP。
 - Extension 僅允許正式 PWA Origin `https://ghub-howard29.github.io/Travel-Companion/*`，且在 `onMessageExternal` 核對 sender origin、URL 及嚴格 request schema；只申請必要的 `nativeMessaging` permission。Native Host manifest `allowed_origins` 僅允許該 Extension ID；Host 再核對 Chrome 傳入的 caller origin。
-- PWA 透過 Vite build define 注入相同 Extension ID；首次安裝卡片提供實際下載連結 `downloads/Travel-Companion-MapCode-Windows-x64.zip` 及 Windows 安裝步驟。ZIP 由 `public/downloads/` 複製至 build output；不納入 Service Worker precache。
+- PWA 透過 Vite build define 注入相同 Extension ID；初版交付曾提供 ZIP 下載，已於 2026-12-22 由單一 `Travel-Companion-MapCode-Setup.exe` 取代，現行下載入口不再引用 ZIP。
 - Windows x64 套件包含三個 Node 22 standalone EXE（Host／Runner／Bridge），目標電腦不需安裝 Node；安裝器複製三個 EXE 及 Extension 至 `%LOCALAPPDATA%\\Travel-Companion\\MapCode`，並只在目前使用者 HKCU Chrome NativeMessagingHosts key 註冊 Host。安裝器不會靜默安裝 Extension；使用者仍需在 `chrome://extensions` 開啟 Developer Mode 並載入 unpacked Extension。解除安裝先核對 manifest 名稱及 Extension allowlist，無法確認註冊來源時拒絕移除。
 - 不使用 Windows 登入自動啟動、Task Scheduler 或常駐服務；Host 由 Chrome Native Messaging 按需啟動，Runner／Bridge 與 Host 一起使用安裝目錄內的 sibling EXE。
 
@@ -2372,7 +2405,7 @@
 
 **尚未完成／驗證界線**
 - 尚未在任何 Windows profile 實際執行安裝器、寫入 Registry、載入 Extension 或操作 Chrome 的真實 `runtime.connectNative()` port；未安裝本機現有 Chrome profile，亦未執行另一台設備的人工首次安裝驗收。因此不得標示 Chrome Extension → Native Messaging → PWA 完整整合 PASS。
-- PWA 下載連結與 ZIP 已進入本機 production build／public asset，但尚未部署；正式網站使用者需待日後獲授權部署後才能透過 PWA 下載。
+- PWA 下載連結目前已改為單一 `Travel-Companion-MapCode-Setup.exe`；本次淘汰 ZIP 交付後，使用者不再下載／解壓縮 ZIP。安裝器及 Extension 尚未在任何 Windows profile 實際安裝，真實 Chrome runtime.connectNative() port 與 PWA 最終即時回寫仍待驗收。
 - 套件目前限定 Windows x64、已安裝 Google Chrome，並需網路連線至 Mapion。Chrome Extension 由使用者手動載入是目前明確流程，非安裝失敗。
 - 未部署、未修改 DB／Secrets／Edge Function／`.env*`，未 commit／push；工作分支仍為 `develop`，保留先前四個既有 dirty files。
 
@@ -2393,3 +2426,39 @@
 **版本識別與範圍**
 - 本次 MapCode 轉換程式調查／Patch 識別碼：`MAPCODE-PATCH-2026.12.21-01`。此為工作 Patch 識別碼，不代表已升級 package／Extension SemVer、產生新安裝包或發布。
 - 本次只完成根因判定、隔離重現及版本識別；沒有修改產品程式、測試程式、依賴、安裝套件、Extension／Registry／Manifest、`.env*`、DB／Secrets／Edge Function；未安裝、部署、commit 或 push。未經另行授權，不將調查發現直接改成程式修正。
+
+### 2026-12-22 — Windows 安裝器修正與本機測試資料庫 MAPCODE E2E 驗收
+
+**安裝器與首次測試結果**
+- 修正 Windows Downloads 位置解析：以 `SHGetKnownFolderPath(FOLDERID_Downloads)` 取得實際下載 Known Folder，不再硬編碼 `%USERPROFILE%\\Downloads`；Extension 唯一載入目錄為 `Travel-Companion-MapCode-Extension`。
+- 修正 Inno Setup 編譯器搜尋：增加 `%LOCALAPPDATA%\\Programs\\Inno Setup 7\\ISCC.exe`，避免漏判使用者層級安裝。
+- 使用者已安裝 Extension 並重新啟動 Chrome，但本機測試頁仍無法呼叫。實際瀏覽器分頁 URL 為 `http://127.0.0.1:5173/Travel-Companion/`；原 Extension `externally_connectable.matches` 及 Service Worker sender-origin guard 只允許正式站 `https://ghub-howard29.github.io/Travel-Companion/`，故本機 PWA 的 `window.chrome.runtime` 為 `undefined`，請求無法進入 Extension。此為本次安裝後仍無法轉換的已確認根因，並非 Native Host 未註冊或 Mapion 轉換失敗。
+- Extension allowlist 僅新增精確本機來源 `http://127.0.0.1:5173/Travel-Companion/*`；Service Worker 同步核對該 origin 與路徑 prefix。正式站來源及 Native Host 的固定 Extension ID allowlist 均保留；不開放其他 localhost、port 或網域。
+
+**實際安裝環境與端到端驗證**
+- Windows Native Messaging Registry `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.travel_companion.mapcode` 存在；註冊 manifest 存在，`path` 指向 `%LOCALAPPDATA%\\Travel-Companion\\MapCode\\mapcode-native-host.exe`，Host、Runner、Bridge 三個 EXE 均存在；manifest `allowed_origins` 與 Chrome Extension ID 相符。
+- 修正版 Extension manifest／Service Worker 已更新至使用中的 Windows Downloads Extension 目錄，並在 `chrome://extensions` 重新載入。重新整理本機 PWA 後，瀏覽器實測 `typeof window.chrome.runtime === "object"` 且 `sendMessage` 為 function。
+- 在本機測試資料庫旅程「MAPCODE轉換測試用」的「美麗海水族館」卡片實際觸發轉換，成功取得 `553 075 767*74`。重新載入 PWA 並重新選取該測試旅程後，卡片仍顯示相同 MapCode，確認轉換結果已經過既有保存／讀回流程持久化。此為本機測試資料庫寫入與讀回，不涉及正式 Supabase。
+- `npm --prefix tools/mapcode-desktop test`：10/10 PASS；涵蓋正式站與本機來源白名單、Service Worker origin guard、固定 Extension ID、Native Host manifest 與安裝器契約。
+- Native Host／Runner／Bridge 重新封裝及 Inno Setup 7.1.1 編譯成功；修正版 EXE `public/downloads/Travel-Companion-MapCode-Setup.exe` 為 16,213,096 bytes，SHA-256 `C3D3597A6C109215AED56F9A83DD1F0DDBCED05C6BAC8F15C9A410CE4A649EB1`，本機下載 URL HTTP 200，下載回應長度相符。
+
+**範圍與限制**
+- 本次已驗收本機測試頁 → Chrome Extension → Native Messaging Host → Mapion Runner／Bridge → MAPCODE 回傳 → 本機測試資料庫保存及重載讀回。
+- 未對正式 Supabase、Secrets、Edge Function 或部署環境執行操作；未 commit／push。其他工作線既有修改均保留。
+- 正式站的 Extension 呼叫權限未放寬；本機測試來源只涵蓋目前 Vite 測試網址 `127.0.0.1:5173`。
+
+### 2026-12-22 — MAPCODE Extension 改置安裝目錄與安裝後引導
+
+**核准範圍與實作**
+- 依使用者核准，Extension 不再複製到 Windows Downloads；改由安裝器放置於 Inno Setup `{app}\\extension`，即預設 `%LOCALAPPDATA%\\Programs\\Travel-Companion MapCode\\extension`。Native Host、Runner、Bridge 與 Extension 同屬一個安裝根目錄。
+- 安裝後 PowerShell 安裝腳本輸出完整檔案總管路徑，嘗試以 `Set-Clipboard` 將該路徑複製到剪貼簿，開啟 `explorer.exe` 至 Extension 目錄，並嘗試開啟 Chrome `chrome://extensions/`。Chrome 的「載入未封裝項目」仍由使用者手動確認；不以命令列參數或其他方式繞過 Chrome 安全確認。
+- Inno Setup 一般互動安裝改由 postinstall launch 安裝指引腳本，以便在安裝精靈結束後顯示 Explorer／Chrome；Silent 安裝仍保持隱藏執行、不啟動 UI。
+- README 已改為新安裝流程，列出檔案總管路徑格式及複製路徑備援方法；明確說明實際完整路徑會依使用者及安裝目錄而變。
+
+**驗證與交付**
+- `npm --prefix tools/mapcode-desktop test`：10/10 PASS。
+- `installer/install.ps1` PowerShell Parser：PASS。
+- `git diff --check`：PASS。
+- Native Host／Runner／Bridge 重新封裝；Inno Setup 7.1.1 成功編譯新版單一 EXE，16,213,242 bytes。
+- 新版 `public/downloads/Travel-Companion-MapCode-Setup.exe` 與 dist 建置檔 SHA-256 一致：`5CFE0EE0E074DDB3278FF09B633B2A67A886169E5F8D0B7D50F1D87895A1B72A`；本機下載路由 HTTP 200、Content-Length 相符。
+- 本次未實際執行新版安裝器驗證安裝結束後的 Explorer／Chrome 啟動體驗；此部分待使用者重新安裝驗收。未 commit／push、未部署、未操作資料庫。

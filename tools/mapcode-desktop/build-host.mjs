@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, rm, stat } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -54,30 +54,20 @@ await mkdir(packageDir, { recursive: true });
 await mkdir(runtimeDir, { recursive: true });
 await cp(path.join(here, "extension"), path.join(packageDir, "extension"), { recursive: true });
 await cp(path.join(here, "installer"), path.join(packageDir, "installer"), { recursive: true });
+const postInstallGuidePath = path.join(packageDir, "installer", "post-install-guide.vbs");
+const postInstallGuide = (await readFile(postInstallGuidePath, "utf8")).replace(/^\uFEFF/, "");
+await writeFile(postInstallGuidePath, Buffer.concat([
+  Buffer.from([0xff, 0xfe]),
+  Buffer.from(postInstallGuide, "utf16le")
+]));
 await cp(path.join(hostDir, "com.travel_companion.mapcode.json"), path.join(packageDir, "host", "com.travel_companion.mapcode.json"));
 await cp(path.join(here, "README.md"), path.join(packageDir, "README.md"));
 for (const [, output] of applications) {
   await cp(path.join(distDir, output), path.join(runtimeDir, output));
 }
 
-const archivePath = path.join(distDir, "Travel-Companion-MapCode-Windows-x64.zip");
-const archiveResult = spawnSync("tar.exe", [
-  "-a", "-c", "-f", archivePath,
-  "-C", packageDir,
-  "extension",
-  "host",
-  "installer",
-  "runtime",
-  "README.md"
-], { cwd: here, stdio: "inherit", windowsHide: true });
-if (archiveResult.error) throw archiveResult.error;
-if (archiveResult.status !== 0) throw new Error("Windows installer ZIP archive failed (exit " + archiveResult.status + ").");
-const archiveStat = await stat(archivePath);
-
 console.log(JSON.stringify({
   chromePath,
   outputs: applications.map(([, output]) => output),
-  packageDir,
-  archivePath,
-  archiveBytes: archiveStat.size
+  packageDir
 }, null, 2));

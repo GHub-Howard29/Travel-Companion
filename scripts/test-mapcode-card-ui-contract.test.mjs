@@ -32,7 +32,7 @@ test('first-install guidance explains the desktop components and offers an expli
   assert.match(cardRegion, /尚未安裝 MapCode 轉換元件/, 'guide must use the accepted missing-component heading');
   assert.match(cardRegion, /下載 Windows x64 安裝程式（EXE，約 16 MiB）/, 'guide must identify the single-file Windows installer and its approximate size');
   assert.ok(cardRegion.includes('downloads/Travel-Companion-MapCode-Setup.exe'), 'setup download link must use the deployed PWA base path');
-  assert.match(cardRegion, /雙擊 Travel-Companion-MapCode-Setup\.exe/, 'guide must explain the one-file installer launch action');
+  assert.match(cardRegion, /下載並執行 Travel-Companion-MapCode-Setup\.exe/, 'guide must explain the one-file installer launch action');
   assert.match(cardRegion, /建立 Windows 解除安裝項目/, 'guide must explain the generated Windows uninstaller');
   assert.match(cardRegion, /設定 → 應用程式 → 已安裝的應用程式/, 'guide must explain the Windows Settings uninstall route');
 
@@ -40,7 +40,9 @@ test('first-install guidance explains the desktop components and offers an expli
   assert.match(cardRegion, /Native Messaging Host/, 'guide must describe the native host prerequisite');
   assert.match(cardRegion, /chrome:\/\/extensions/, 'guide must explain that the user manually loads the Chrome Extension');
   assert.match(cardRegion, /載入未封裝項目/, 'guide must explain the Chrome Extension load action');
-  assert.match(cardRegion, /Windows「下載」資料夾，選取裡面的 Travel-Companion-MapCode-Extension 資料夾/, 'guide must point to the extension folder installed in Downloads');
+  assert.match(cardRegion, /Chrome 會自行開啟資料夾選擇視窗/, 'guide must explain that Chrome opens its own folder picker');
+  assert.match(cardRegion, /在視窗上方路徑列貼上安裝器已複製的完整路徑/, 'guide must provide a fallback using the copied File Explorer path');
+  assert.match(cardRegion, /%LOCALAPPDATA%\\Programs\\Travel-Companion MapCode\\extension/, 'guide must show the default Windows installation path in standard form');
   assert.match(cardRegion, /Windows 10／11 x64/, 'guide must state its supported Windows platform');
   assert.match(cardRegion, /不需要解壓縮，也不需要另外安裝 Node\.js/, 'guide must state that the target PC does not need extraction or Node.js');
   assert.match(cardRegion, /我已完成安裝，重新檢查/, 'guide must let the user explicitly recheck after installation');

@@ -19,7 +19,7 @@ const buildHost = await readFile(path.join(root, "build-host.mjs"), "utf8");
 const repoRoot = path.resolve(root, "../..");
 const viteConfig = await readFile(path.join(repoRoot, "vite.config.ts"), "utf8");
 
-test("Extension uses the fixed signed ID and exposes only the production PWA origin", () => {
+test("Extension uses the fixed signed ID and exposes only the production and local test PWA origins", () => {
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.key.length > 100, true);
   const keyDigest = createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest();
@@ -28,7 +28,8 @@ test("Extension uses the fixed signed ID and exposes only the production PWA ori
     .join("");
   assert.equal(derivedExtensionId, extensionId, "manifest signing key must derive the configured fixed Extension ID");
   assert.deepEqual(manifest.externally_connectable.matches, [
-    `${pwaOrigin}/Travel-Companion/*`
+    `${pwaOrigin}/Travel-Companion/*`,
+    "http://127.0.0.1:5173/Travel-Companion/*"
   ]);
   assert.equal(manifest.background.service_worker, "service-worker.js");
   assert.deepEqual(manifest.permissions, ["nativeMessaging"]);
@@ -42,8 +43,10 @@ test("Native Messaging manifest restricts the caller to the exact Extension orig
 });
 
 test("Extension verifies sender origin and request schema before Native Messaging", () => {
-  assert.match(serviceWorker, /sender\.origin !== "https:\/\/ghub-howard29\.github\.io"/);
-  assert.match(serviceWorker, /sender\.url\.startsWith\("https:\/\/ghub-howard29\.github\.io\/Travel-Companion\/"\)/);
+  assert.match(serviceWorker, /\["https:\/\/ghub-howard29\.github\.io", "https:\/\/ghub-howard29\.github\.io\/Travel-Companion\/"\]/);
+  assert.match(serviceWorker, /\["http:\/\/127\.0\.0\.1:5173", "http:\/\/127\.0\.0\.1:5173\/Travel-Companion\/"\]/);
+  assert.match(serviceWorker, /ALLOWED_PWA_ORIGINS\.get\(sender\.origin\)/);
+  assert.match(serviceWorker, /sender\.url\.startsWith\(allowedPathPrefix\)/);
   assert.match(serviceWorker, /chrome\.runtime\.connectNative\(NATIVE_HOST\)/);
   assert.match(serviceWorker, /message\.type !== "mapcode:convert"/);
 });
@@ -64,35 +67,66 @@ test("Native Host verifies Chrome caller origin, strict request payload and disc
   assert.match(hostSource, /abortController\.abort\(\)/);
 });
 
-test("installer checks prerequisites before writing registry and does not install the Chrome Extension silently", () => {
+test("installer checks prerequisites before writing registry and does not install the Chrome Extension silently", async () => {
+  const setup = await readFile(path.join(root, "installer/Travel-Companion-MapCode.iss"), "utf8");
+  const postInstallGuide = await readFile(path.join(root, "installer/post-install-guide.vbs"), "utf8");
+  assert.match(postInstallGuide, /chrome:\/\/extensions\//);
+  assert.doesNotMatch(postInstallGuide, /explorer\.exe/);
+  assert.match(postInstallGuide, /chrome\.exe/);
+  assert.match(postInstallGuide, /clip/);
+  assert.match(postInstallGuide, /資料夾選擇視窗/);
+  assert.match(postInstallGuide, /extensionPath/);
   assert.match(installer, /Test-Path \(Join-Path \$ExtensionPath "manifest\.json"\)/);
   assert.match(installer, /Test-Path \$HostExecutablePath/);
   assert.match(installer, /allowed_origins\[0\] -ne \$ExtensionOrigin/);
   assert.match(installer, /mapion-headless-runner\.exe/);
   assert.match(installer, /mapion-coordinate-bridge\.exe/);
-  assert.match(installer, /Copy-Item \$ExtensionPath \$extensionTarget -Recurse -Force/);
+  assert.match(installer, /Copy-Item -LiteralPath \$ExtensionPath -Destination \$extensionTarget -Recurse -Force/);
+  assert.match(installer, /\[string\]\$InstallRoot/);
+  assert.match(installer, /\$extensionTarget = Join-Path \$InstallRoot "extension"/);
+  assert.match(installer, /\$hostTarget = \$HostExecutablePath/);
+  assert.match(installer, /\$manifest\.path = \$hostTarget/);
+  assert.doesNotMatch(installer, /Copy-Item \$HostExecutablePath|Remove-Item \$extensionTarget/);
+  assert.match(installer, /MAPCODE_EXTENSION_PATH=\$extensionTarget/);
+  assert.doesNotMatch(installer, /Start-Process|Set-Clipboard|SHGetKnownFolderPath|ExtensionDownloadRoot|Travel-Companion-MapCode-Extension/);
   assert.match(installer, /HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts/);
-  assert.match(installer, /Load unpacked/);
+  assert.match(setup, /post-install-guide\.vbs/);
+  assert.match(setup, /Filename: "\{sys\}\\wscript\.exe".*Flags: nowait skipifsilent/);
+  assert.doesNotMatch(setup, /postinstall/);
+  assert.match(buildHost, /Buffer\.from\(\[0xff, 0xfe\]\)/);
+  assert.match(buildHost, /utf16le/);
+  assert.ok(setup.indexOf("install.ps1") < setup.indexOf("post-install-guide.vbs"));
+  assert.doesNotMatch(setup, /CurStepChanged|ShellExec/);
+  assert.doesNotMatch(setup, /Description: "Open Chrome Extension setup instructions"/);
+  assert.match(setup, /-InstallRoot ""\{app\}""/);
+  assert.match(postInstallGuide, /載入未封裝項目/);
   assert.doesNotMatch(installer, /--load-extension|chrome\.exe.*--/);
 });
 
-test("desktop ZIP archive uses clean root-level paths that Windows Explorer can enumerate", () => {
+test("desktop build prepares the installer source directory without creating a ZIP archive", () => {
   assert.ok(buildHost.includes('"extension"') && buildHost.includes('"host"') && buildHost.includes('"installer"') && buildHost.includes('"runtime"') && buildHost.includes('"README.md"'));
-  assert.ok(buildHost.includes('"-C", packageDir'));
-  assert.ok(!buildHost.includes('"-C", packageDir,\n  "."'));
+  assert.match(buildHost, /const packageDir = path\.join\(distDir, "Travel-Companion-MapCode-Windows-x64"\)/);
+  assert.doesNotMatch(buildHost, /tar\.exe|archivePath|\.zip/i);
+});
+
+test("single-file EXE installer consumes the prepared directory directly", async () => {
+  const setup = await readFile(path.join(root, "installer/Travel-Companion-MapCode.iss"), "utf8");
+  assert.match(setup, /Source: "\.\.\\dist\\Travel-Companion-MapCode-Windows-x64\\\*"; DestDir: "\{app\}"/);
+  assert.match(setup, /OutputBaseFilename=Travel-Companion-MapCode-Setup/);
+  assert.doesNotMatch(setup, /{%USERPROFILE}\\\\Downloads/);
 });
 
 test("single-file installer package is configured to install all components and generate a Windows uninstaller", async () => {
   const setup = await readFile(path.join(root, "installer/Travel-Companion-MapCode.iss"), "utf8");
   assert.match(setup, /UseSetupLdr=yes/i);
-  assert.match(setup, /ArchitecturesInstallIn64BitMode=x64/);
+  assert.match(setup, /ArchitecturesInstallIn64BitMode=x64compatible/);
   assert.match(setup, /OutputBaseFilename=Travel-Companion-MapCode-Setup/);
   assert.match(setup, /UninstallDisplayName=Travel-Companion MapCode/);
   assert.match(setup, /Source: "\.\.\\dist\\Travel-Companion-MapCode-Windows-x64\\\*"; DestDir: "\{app\}"/);
   assert.ok(setup.includes('{app}\\installer\\install.ps1'));
   assert.ok(setup.includes('{app}\\installer\\uninstall.ps1'));
-  assert.equal((setup.match(/HostExecutablePath/g) || []).length, 2);
-  assert.equal((setup.match(/runtime\\mapcode-native-host\.exe/g) || []).length, 2);
+  assert.equal((setup.match(/HostExecutablePath/g) || []).length, 1);
+  assert.equal((setup.match(/runtime\\mapcode-native-host\.exe/g) || []).length, 1);
   assert.match(setup, /DefaultDirName=\{localappdata\}\\Programs\\Travel-Companion MapCode/);
   assert.doesNotMatch(setup, /^\[Registry\]/m);
   assert.match(setup, /ArchitecturesAllowed=x64compatible/);

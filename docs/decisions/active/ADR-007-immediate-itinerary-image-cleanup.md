@@ -159,7 +159,7 @@
 ## 10. 2026-12-15 最終決策與正式部署結果
 
 - **ACL 最終決策：** 經逐一說明三個 public system-developer wrapper 的實際用途及 private core function 的限制後，決定維持正式環境原有設計；保留 `tc_is_system_developer()`、`tc_record_usage_session()`、`tc_get_usage_summary()` 的 `service_role EXECUTE`，不新增 REVOKE Migration。此決策不是以追求 local／production ACL parity 為目標，而是保留既有正式功能入口；private core functions 仍拒絕 `service_role EXECUTE`。
-- **正式部署前備份：** 已建立 private schema data dump `tmp/release-backup/v3.11.32-private-data.sql`（3,785,627 bytes）及 private／public／storage schema dump `tmp/release-backup/v3.11.32-schema.sql`（292,380 bytes）。檔案保留於部署主機本機 `tmp/`，未納入 Git；本次未進行還原演練。
+- **正式部署前備份：** 曾建立 private schema data dump（3,785,627 bytes）及 private／public／storage schema dump（292,380 bytes）。兩份本機 SQL 備份已依 2026-12-22 使用者核准清理，未納入 Git；本次部署未進行還原演練。
 - **Migration 部署：** 2026-12-15 依序成功套用八筆 migration：`20261213090000`、`20261213213000`、`20261214120000`、`20261214123000`、`20261214130000`、`20261214131500`、`20261215113000`、`20261215190000`。部署後 `supabase migration list --linked` 確認 local／remote 八筆版本全數一致。
 - **正式 ACL readback：** 唯讀 SQL 再次確認三個 wrapper 的 `service_role EXECUTE=true`、`authenticated EXECUTE=true`，與最終決策一致。
 - **驗證界線：** 本機 SQL regression 18/18 PASS、旅程封面生命週期 regression、全專案 lint 與 production build PASS。2026-12-17 使用者回報旅程封面預覽、景點卡片圖片預覽框尺寸、自行上傳照片顯示三項手機實機驗收 PASS；不同真實登入角色的上傳／更換／移除權限端到端仍待補。

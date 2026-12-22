@@ -46,7 +46,7 @@ The test observes the natural autosync effect after B's Hook state changes. It s
 
 ## Output
 
-Each run creates a new directory under `tmp/updateTrip-daysDataChanged-race-<UTC timestamp>/`:
+Each run creates a new timestamped temporary output directory under the repository's ignored `tmp/` directory. This folder contains disposable run output and is not a source fixture; historical run output may be removed independently of this harness.
 
 - `summary.md`: concise scenario results.
 - `results.json`: full initial/updated/stale/reconciliation Cloud snapshots, local Trip and Pending states/revisions, Lease Client IDs and owner results, autosync Lease claims, Save RPC payloads, and timestamps.

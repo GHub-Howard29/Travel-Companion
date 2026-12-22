@@ -4895,9 +4895,9 @@ export const ItineraryPage = ({
                           </a>
                           <p className="mt-2 text-sm font-semibold">安裝方式：</p>
                           <ol className="mt-1 list-decimal space-y-1 pl-5 leading-relaxed">
-                            <li>下載完成後，開啟「下載」資料夾，雙擊 Travel-Companion-MapCode-Setup.exe，依安裝精靈完成安裝；不需要解壓縮，也不需要另外安裝 Node.js。</li>
-                            <li>安裝完成後開啟 Chrome，在網址列輸入 chrome://extensions，開啟右上角「開發人員模式」。</li>
-                            <li>按「載入未封裝項目」，開啟 Windows「下載」資料夾，選取裡面的 Travel-Companion-MapCode-Extension 資料夾（安裝程式已自動放好，不必自行尋找系統路徑）。</li>
+                            <li>下載並執行 Travel-Companion-MapCode-Setup.exe，依安裝精靈完成安裝；不需要解壓縮，也不需要另外安裝 Node.js。安裝完成後會自動開啟 Chrome 擴充功能管理頁，並顯示及複製實際 Extension 路徑。</li>
+                            <li>在 Chrome 的「擴充功能」頁開啟右上角「開發人員模式」，按「載入未封裝項目」。Chrome 會自行開啟資料夾選擇視窗；若安裝後沒有自動開啟頁面，請在網址列輸入 <code className="rounded bg-amber-100 px-1">chrome://extensions/</code>。</li>
+                            <li>選取安裝目錄內的 <code className="break-all rounded bg-amber-100 px-1">extension</code> 資料夾並按「選擇資料夾」。若選擇視窗未定位到正確位置，請在視窗上方路徑列貼上安裝器已複製的完整路徑。預設路徑格式：<code className="mt-1 block break-all rounded bg-amber-100 p-2">%LOCALAPPDATA%\Programs\Travel-Companion MapCode\extension</code>。</li>
                             <li>確認「Travel-Companion MapCode Bridge」已啟用，重新啟動 Chrome。</li>
                             <li>回到此行程的景點卡片，按「我已完成安裝，重新檢查」。</li>
                           </ol>

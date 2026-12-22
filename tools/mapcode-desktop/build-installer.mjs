@@ -9,6 +9,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(here, "dist");
 const packageDir = path.join(distDir, "Travel-Companion-MapCode-Windows-x64");
 const compilerCandidates = [
+  path.join(process.env.LOCALAPPDATA || "", "Programs", "Inno Setup 7", "ISCC.exe"),
+  path.join(process.env.LOCALAPPDATA || "", "Programs", "Inno Setup 6", "ISCC.exe"),
   path.join(process.env.ProgramFiles || "C:\\Program Files", "Inno Setup 7", "ISCC.exe"),
   path.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Inno Setup 7", "ISCC.exe"),
   path.join(process.env.ProgramFiles || "C:\\Program Files", "Inno Setup 6", "ISCC.exe"),

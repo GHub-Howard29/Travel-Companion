@@ -55,10 +55,16 @@ function isValidRequest(message) {
     Number.isFinite(message.longitude) && message.longitude >= -180 && message.longitude <= 180;
 }
 
+const ALLOWED_PWA_ORIGINS = new Map([
+  ["https://ghub-howard29.github.io", "https://ghub-howard29.github.io/Travel-Companion/"],
+  ["http://127.0.0.1:5173", "http://127.0.0.1:5173/Travel-Companion/"]
+]);
+
 chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
-  if (sender.id || sender.origin !== "https://ghub-howard29.github.io" ||
+  const allowedPathPrefix = ALLOWED_PWA_ORIGINS.get(sender.origin);
+  if (sender.id || !allowedPathPrefix ||
       typeof sender.url !== "string" ||
-      !sender.url.startsWith("https://ghub-howard29.github.io/Travel-Companion/")) {
+      !sender.url.startsWith(allowedPathPrefix)) {
     sendResponse({ type: "error", code: "ORIGIN_NOT_ALLOWED", message: "Travel-Companion origin is not allowed." });
     return false;
   }

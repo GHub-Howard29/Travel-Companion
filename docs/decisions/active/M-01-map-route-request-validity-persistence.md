@@ -484,7 +484,7 @@
   - `npm run verify:itinerary-travel`：PASS。
   - `npm run verify:travel-route`：PASS。
   - `git diff --check`：已執行，待最終單獨 readback 核對。
-  - `npm run lint`：BLOCKED by other dirty workstream files: `src/hooks/useTripWorkspace.ts:78` unused imports；`tmp/weather-request-dedupe-probe.mjs:380` unterminated string。
+  - `npm run lint`：BLOCKED by other dirty workstream files: `src/hooks/useTripWorkspace.ts:78` unused imports；`weather-request-dedupe-probe.mjs:380` unterminated string（該歷史探測檔已於 2026-12-22 依使用者核准清理）。
   - `npx tsc -p tsconfig.app.json --noEmit`：BLOCKED by `src/hooks/useTripWorkspace.ts:78` unused import declaration。
   - `npm run build`：前段多項驗證（含 itinerary sync／travel／route）PASS；在 `scripts/test-weather-diagnostic-recorder.mjs:293` 失敗，actual=`destination`、expected=`undefined`，屬其他工作線 Weather Recorder 測試。
 - 本輪未部署、未操作正式 DB／Secrets、未執行 Git stage／commit／push；所有其他工作線修改保持原狀。

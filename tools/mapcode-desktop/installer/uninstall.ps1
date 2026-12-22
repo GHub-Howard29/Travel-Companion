@@ -1,7 +1,6 @@
 $ErrorActionPreference = "Stop"
 $HostName = "com.travel_companion.mapcode"
 $RegistryPath = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$HostName"
-$InstallRoot = Join-Path $env:LOCALAPPDATA "Travel-Companion\MapCode"
 
 if (Test-Path $RegistryPath) {
   $registeredManifest = (Get-Item -LiteralPath $RegistryPath).GetValue("")
@@ -17,9 +16,6 @@ if (Test-Path $RegistryPath) {
   Remove-Item -LiteralPath $RegistryPath -Recurse -Force
 }
 
-if (Test-Path $InstallRoot) {
-  Remove-Item -LiteralPath $InstallRoot -Recurse -Force
-}
+Write-Host "Native Messaging Host registration removed. The Windows installer will remove the installed files."
 
-Write-Host "Native Messaging Host registration and files removed."
 Write-Host "Chrome Extension must be removed separately from chrome://extensions."

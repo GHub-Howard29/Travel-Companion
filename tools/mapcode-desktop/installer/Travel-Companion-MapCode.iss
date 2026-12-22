@@ -8,7 +8,7 @@ DefaultGroupName=Travel-Companion MapCode
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
 OutputBaseFilename=Travel-Companion-MapCode-Setup
 Compression=lzma2/ultra64
@@ -25,11 +25,12 @@ Name: "chinesetraditional"; MessagesFile: "compiler:Languages\ChineseTraditional
 
 [Files]
 Source: "..\dist\Travel-Companion-MapCode-Windows-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\dist\Travel-Companion-MapCode-Windows-x64\extension\*"; DestDir: "{%USERPROFILE}\Downloads\Travel-Companion-MapCode-Extension"; Flags: ignoreversion recursesubdirs createallsubdirs
+
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\installer\install.ps1"" -ExtensionPath ""{app}\extension"" -HostExecutablePath ""{app}\runtime\mapcode-native-host.exe"""; StatusMsg: "Installing Travel-Companion MapCode components..."; Flags: runhidden waituntilterminated; Check: not WizardSilent
-Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\installer\install.ps1"" -ExtensionPath ""{app}\extension"" -HostExecutablePath ""{app}\runtime\mapcode-native-host.exe"""; Flags: runhidden waituntilterminated; Check: WizardSilent
+Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\installer\install.ps1"" -InstallRoot ""{app}"" -ExtensionPath ""{app}\extension"" -HostExecutablePath ""{app}\runtime\mapcode-native-host.exe"""; StatusMsg: "Installing Travel-Companion MapCode components..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\wscript.exe"; Parameters: """{app}\installer\post-install-guide.vbs"""; StatusMsg: "Opening Chrome Extension setup guide..."; Flags: nowait skipifsilent
+
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\installer\uninstall.ps1"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTravelCompanionMapCode"

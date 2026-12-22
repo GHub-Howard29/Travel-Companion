@@ -1,5 +1,6 @@
 [CmdletBinding()]
 param(
+  [string]$InstallRoot,
   [string]$ExtensionPath,
   [string]$HostExecutablePath
 )
@@ -8,14 +9,18 @@ $ErrorActionPreference = "Stop"
 $HostName = "com.travel_companion.mapcode"
 $ExtensionId = "oakmbpkgpamojlklkbmfecoemdjonnpl"
 $ExtensionOrigin = "chrome-extension://$ExtensionId/"
-$InstallRoot = Join-Path $env:LOCALAPPDATA "Travel-Companion\MapCode"
+if (-not $InstallRoot) {
+  $InstallRoot = Split-Path -Parent $PSScriptRoot
+}
+$InstallRoot = [IO.Path]::GetFullPath($InstallRoot)
 $RegistryPath = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$HostName"
 $ManifestSource = Join-Path $PSScriptRoot "..\host\com.travel_companion.mapcode.json"
+
 
 if (-not $ExtensionPath) {
   $ExtensionPath = Join-Path $PSScriptRoot "..\extension"
 }
-$RuntimePath = Join-Path $PSScriptRoot "..\runtime"
+$RuntimePath = Join-Path $InstallRoot "runtime"
 if (-not $HostExecutablePath) {
   $HostExecutablePath = Join-Path $RuntimePath "mapcode-native-host.exe"
 }
@@ -60,31 +65,27 @@ if (Test-Path $RegistryPath) {
 }
 
 New-Item -ItemType Directory -Force -Path $InstallRoot | Out-Null
-$hostTarget = Join-Path $InstallRoot "mapcode-native-host.exe"
+$hostTarget = $HostExecutablePath
 $manifestTarget = Join-Path $InstallRoot "$HostName.json"
 $extensionTarget = Join-Path $InstallRoot "extension"
 
-Copy-Item $HostExecutablePath $hostTarget -Force
-Copy-Item $runnerSource (Join-Path $InstallRoot "mapion-headless-runner.exe") -Force
-Copy-Item $bridgeSource (Join-Path $InstallRoot "mapion-coordinate-bridge.exe") -Force
-if (Test-Path $extensionTarget) {
-  Remove-Item $extensionTarget -Recurse -Force
+$extensionSourceFullPath = [IO.Path]::GetFullPath($ExtensionPath).TrimEnd([IO.Path]::DirectorySeparatorChar)
+$extensionTargetFullPath = [IO.Path]::GetFullPath($extensionTarget).TrimEnd([IO.Path]::DirectorySeparatorChar)
+if (-not [string]::Equals($extensionSourceFullPath, $extensionTargetFullPath, [StringComparison]::OrdinalIgnoreCase)) {
+  if (Test-Path -LiteralPath $extensionTarget) {
+    Remove-Item -LiteralPath $extensionTarget -Recurse -Force
+  }
+  Copy-Item -LiteralPath $ExtensionPath -Destination $extensionTarget -Recurse -Force
 }
-Copy-Item $ExtensionPath $extensionTarget -Recurse -Force
 
 $manifest.path = $hostTarget
 $manifest | ConvertTo-Json -Depth 8 | Set-Content -Path $manifestTarget -Encoding utf8
 New-Item -Path $RegistryPath -Force | Out-Null
 Set-Item -Path $RegistryPath -Value $manifestTarget
 
-Write-Host ""
-Write-Host "Native Messaging Host installed and registered."
-Write-Host "Open chrome://extensions in Chrome:"
-Write-Host "1. Enable Developer mode."
-Write-Host "2. Select Load unpacked and choose: $extensionTarget"
-Write-Host "3. Confirm Travel-Companion MapCode Bridge is enabled."
-Write-Host "4. Restart Chrome, return to Travel-Companion and select the recheck button."
-Write-Host ""
+Write-Output "MAPCODE_INSTALL_ROOT=$InstallRoot"
+Write-Output "MAPCODE_EXTENSION_PATH=$extensionTarget"
+Write-Output "MAPCODE_INSTALL_STATUS=SUCCESS"
 Write-Host "Extension ID: $ExtensionId"
 Write-Host "Native Host registration: $RegistryPath"
 if ($previousPath) {
