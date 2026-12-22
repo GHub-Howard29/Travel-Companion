@@ -2462,3 +2462,44 @@
 - Native Host／Runner／Bridge 重新封裝；Inno Setup 7.1.1 成功編譯新版單一 EXE，16,213,242 bytes。
 - 新版 `public/downloads/Travel-Companion-MapCode-Setup.exe` 與 dist 建置檔 SHA-256 一致：`5CFE0EE0E074DDB3278FF09B633B2A67A886169E5F8D0B7D50F1D87895A1B72A`；本機下載路由 HTTP 200、Content-Length 相符。
 - 本次未實際執行新版安裝器驗證安裝結束後的 Explorer／Chrome 啟動體驗；此部分待使用者重新安裝驗收。未 commit／push、未部署、未操作資料庫。
+
+### 2026-12-22 — 修正安裝後 VBScript 編碼與建置輸出清理
+
+**使用者實機錯誤與根因**
+- 使用者重新安裝後，Windows Script Host 仍回報 `post-install-guide.vbs` 第 1 行第 1 字元錯誤 `800A0408`，Chrome 擴充功能引導未執行。
+- 直接讀取目前安裝目錄檔案，確認實際安裝檔仍是 UTF-8 BOM（起始 bytes `EF-BB-BF`），不是預期 UTF-16 LE BOM。故前次雖已加入建置轉碼程式，但前次 `build:all` 在 `build-host` 清理整個 `dist` 時，因舊 Setup.exe 被鎖定而以 `EBUSY unlink` 中止；後續編譯使用的仍是未完成轉碼的舊 dist 套件。前次宣稱修正已進入安裝包並不正確，依此紀錄更正。
+
+**修正**
+- `tools/mapcode-desktop/build-host.mjs` 改為只清除本次產生的 package 目錄及三個 Host／Runner／Bridge EXE，不再刪除整個 `dist`，避免清理時誤刪或因 Setup.exe 鎖定而中止；VBS 轉碼時先移除 UTF-8 BOM，再輸出單一 UTF-16 LE BOM。
+- `tools/mapcode-desktop/tests/installer-contract.test.mjs` 增加 BOM 正規化、UTF-16 LE 轉碼及保留既有 Setup.exe 的契約檢查。
+- 保留已核准安裝流程：一般安裝後自動執行引導，不顯示可取消的 `postinstall` 勾選；靜默安裝不啟動互動 UI。
+
+**驗證與交付**
+- `node --test tests/installer-contract.test.mjs`：10/10 PASS；`npm test`：10/10 PASS。
+- `npm run build:all`：PASS；Host／Runner／Bridge 重建及 Inno Setup 7.1.1 完整編譯成功。
+- 封裝後 VBS 起始 bytes 為 `FF-FE-4F-00`，確認單一 UTF-16 LE BOM；Windows `cscript.exe` 語法解析 PASS。
+- 新版 `public/downloads/Travel-Companion-MapCode-Setup.exe`：16,216,554 bytes，SHA-256 `581AB19892C6DF58C9B5BEAA491518CE8446572B77371C2872F2581B082D9250`；public 檔案與 dist 編譯產物 SHA-256 完全一致。
+- 目前已安裝目錄仍是先前失敗版本（UTF-8 BOM），尚未以本次新 EXE 重新安裝；因此 Chrome 開啟、剪貼簿與使用者端擴充功能載入仍待重新安裝後實機驗收。未 commit／push、未部署、未操作資料庫。
+
+### 2026-12-22 — 修正景點卡片 MAPCODE 清除生命週期與顯示位置
+
+**使用者回報與根因**
+- 使用者以瀏覽器註解指出：刪除／更換已確認地點、改成純文字後，卡片仍顯示舊 MAPCODE；另 MAPCODE 位於說明文字下方，展開控制也落在說明操作列，而非三行本文正下方。
+- 根因：編輯草稿由舊卡片展開，地點輸入時雖清除 `place`，但沒有同步清除草稿中的 `mapCode`；保存後自動轉換條件只比較 Place ID，未涵蓋地點文字變更及已清除的碼值，因此舊碼可隨卡片資料保存。UI 則將成功碼值放在卡片底部 footer，`CollapsibleItineraryDescription` 將「展開」與查看地圖操作共用同一列。
+
+**修正**
+- 地點文字輸入／清空時，同步將草稿 `mapCode` 設為 `undefined` 並清除已確認 `place`；保存時再比對前後地點文字、Place ID 與碼值是否被清除，變更即刪除 `nextEvent.mapCode`。只有成功保存後且新卡片仍有確認 Place ID 時才啟動背景轉換；純文字／無地點卡片不觸發轉換。
+- 更正第一次實作的欄位理解：MAPCODE 不應移到本文上方。依使用者再次提供的畫面註解，成功 MAPCODE 應放在說明本文下方、與「查看地圖」同一操作列；碼值靠左，查看地圖及資料夾操作靠右，不另立一列。說明仍維持三行截斷，「展開／收合」緊接本文正下方。
+- 保留既有 MapCode 欄位契約、背景非阻塞轉換、最新卡片回寫及雲端同步 merge 行為；未新增資料庫欄位或狀態欄位。
+
+**驗證**
+- 原地點編輯與同步契約驗證已通過；本次欄位位置更正後，`node --test scripts/test-mapcode-card-layout.test.mjs scripts/test-mapcode-card-ui-contract.test.mjs scripts/test-mapcode-sync-contract.test.mjs scripts/test-mapcode-writeback.test.mjs`：24/24 PASS。
+- 本次欄位位置更正後，`npm run test:mapcode-contracts`：24/24 PASS；完整 `npm run build`：PASS（專案全部既有驗證、TypeScript app/node 與 production build 完成）；`git diff --check`：PASS。
+- 尚未取得使用者端瀏覽器重新整理後的畫面確認，也尚未手動驗收「刪除座標／改換地點／輸入純文字」後的真實保存與重載；本次只做本機程式與建置驗證，未部署、未操作資料庫。
+
+### 2026-12-22 — 安裝後只開啟 Chrome 擴充功能管理頁
+
+- 使用者依實機畫面要求：安裝完成後只嘗試開啟 Chrome `chrome://extensions/`，不得自動開啟檔案總管或其他資料夾視窗。
+- 核對目前 `post-install-guide.vbs`：唯一 `shell.Run` 對象為 Chrome，參數為 `chrome://extensions/`；沒有 `explorer.exe`、Shell.Application 或開啟 Extension 路徑的呼叫。保留完整 Extension 路徑複製到剪貼簿，供使用者在 Chrome 手動點選「載入未封裝項目」後使用；資料夾選擇視窗只由使用者點擊 Chrome 按鈕觸發。
+- 強化 `installer-contract.test.mjs`，明確驗證只啟動 Chrome 設定頁且不呼叫 Explorer／資料夾視窗；修正 `tools/mapcode-desktop/README.md` 中先前錯誤描述自動開啟 Explorer 的步驟與安全說明。
+- 本次未改動 VBS 提示文案及 PWA 下載提示文案，先提供現行全文供使用者確認後再修訂。`node --test tests/installer-contract.test.mjs`：10/10 PASS。VBS 本身已只啟動 Chrome 設定頁，無 Explorer／Shell.Application 呼叫，因此本次不需重編安裝器；使用者重新安裝後仍待實機確認。未 commit／push、未部署、未操作資料庫。

@@ -22,7 +22,6 @@ if (!chromePath) throw new Error("Chrome installation not found. Install Google 
 const env = { ...process.env, MAPION_CHROME_PATH: chromePath };
 const pkgCli = path.join(here, "node_modules", "@yao-pkg", "pkg", "lib-es5", "bin.js");
 
-await rm(distDir, { recursive: true, force: true });
 await mkdir(distDir, { recursive: true });
 
 const applications = [
@@ -30,6 +29,11 @@ const applications = [
   ["mapion-headless-runner.mjs", "mapion-headless-runner.exe"],
   ["mapion-coordinate-bridge.mjs", "mapion-coordinate-bridge.exe"]
 ];
+const packageDir = path.join(distDir, "Travel-Companion-MapCode-Windows-x64");
+await rm(packageDir, { recursive: true, force: true });
+for (const [, output] of applications) {
+  await rm(path.join(distDir, output), { force: true });
+}
 
 for (const [entry, output] of applications) {
   const entryPath = path.join(hostDir, entry);
@@ -48,7 +52,6 @@ for (const [entry, output] of applications) {
   console.log(JSON.stringify({ output: outputPath, bytes: outputStat.size, target: "node22-win-x64" }));
 }
 
-const packageDir = path.join(distDir, "Travel-Companion-MapCode-Windows-x64");
 const runtimeDir = path.join(packageDir, "runtime");
 await mkdir(packageDir, { recursive: true });
 await mkdir(runtimeDir, { recursive: true });

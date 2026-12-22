@@ -11,15 +11,22 @@ const managerActionsStart = source.indexOf('{canManageItinerary && isManageMode 
 assert.ok(managerActionsStart > cardStart,
   'manager-only card action buttons must remain separate from the always-visible MapCode footer');
 
-test('successful MapCode is rendered as the bare numeric value without a visible label', () => {
-  assert.match(cardRegion, /event\.mapCode/, 'card footer must render the saved MapCode value');
-  const valueIndex = cardRegion.indexOf('event.mapCode');
-  const valueContext = cardRegion.slice(Math.max(0, valueIndex - 180), valueIndex + 180);
+const descriptionStart = source.indexOf("<CollapsibleItineraryDescription");
+const mapCodeRowStart = source.indexOf("data-mapcode-row", descriptionStart);
+const mapCodeRowEnd = source.indexOf("</span>", mapCodeRowStart);
+assert.ok(descriptionStart >= 0 && mapCodeRowStart > descriptionStart && mapCodeRowEnd > mapCodeRowStart,
+  'MapCode value must be rendered in the location action row after the description');
+const mapCodeRowRegion = source.slice(source.lastIndexOf("{(() => {", mapCodeRowStart), mapCodeRowEnd + 7);
+
+test('successful MapCode is rendered in the location action row as the bare value without a visible label', () => {
+  assert.match(mapCodeRowRegion, /event\.mapCode/, 'MapCode row must render the saved MapCode value');
+  const valueIndex = mapCodeRowRegion.indexOf('event.mapCode');
+  const valueContext = mapCodeRowRegion.slice(Math.max(0, valueIndex - 180), valueIndex + 180);
   assert.doesNotMatch(valueContext, />\s*MapCode\s*</i, 'do not add a MapCode label beside the value');
 });
 
 test('cards without an optimistic MapCode value or confirmed place do not dereference an absent value', () => {
-  assert.match(cardRegion, /optimisticValue && event\.place\?\.placeId && optimisticValue\.placeId === event\.place\.placeId/,
+  assert.match(mapCodeRowRegion, /optimisticValue && event\.place\?\.placeId && optimisticValue\.placeId === event\.place\.placeId/,
     'the optimistic value must exist before matching place IDs and reading its value');
 });
 

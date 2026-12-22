@@ -447,8 +447,6 @@ const CollapsibleItineraryDescription = ({
     };
   }, [isExpanded, value]);
 
-  const showActionRow = isOverflowing || Boolean(actions);
-
   return (
     <>
       {value && (
@@ -459,19 +457,21 @@ const CollapsibleItineraryDescription = ({
           <RichTextDisplay value={value} />
         </div>
       )}
-      {showActionRow && (
-        <div className="mt-3 flex min-h-8 flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
-          {isOverflowing && (
-            <button
-              type="button"
-              onClick={() => setIsExpanded((expanded) => !expanded)}
-              aria-expanded={isExpanded}
-              className="inline-flex min-h-8 items-center rounded-lg px-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            >
-              {isExpanded ? "收合" : "展開"}
-            </button>
-          )}
-          {actions && <div className="ml-auto flex min-h-8 flex-wrap items-center justify-end gap-2">{actions}</div>}
+      {isOverflowing && (
+        <div className="mt-1 flex min-h-8 items-center">
+          <button
+            type="button"
+            onClick={() => setIsExpanded((expanded) => !expanded)}
+            aria-expanded={isExpanded}
+            className="inline-flex min-h-8 items-center rounded-lg px-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          >
+            {isExpanded ? "收合" : "展開"}
+          </button>
+        </div>
+      )}
+      {actions && (
+        <div className="mt-2 flex min-h-8 flex-wrap items-center border-t border-slate-100 pt-2">
+          <div className="w-full flex min-h-8 flex-wrap items-center justify-between gap-2">{actions}</div>
         </div>
       )}
     </>
@@ -3435,6 +3435,7 @@ export const ItineraryPage = ({
     const arrivalTime = arrivalResult.normalized;
     const requestedDepartureTime = departureResult.normalized;
     const departureTime = requestedDepartureTime || arrivalTime;
+    const previousItem = editingIndex === null ? null : currentEvents[editingIndex];
     const nextEvent: ItineraryItem = {
       ...draft,
       id: editingIndex === null
@@ -3446,6 +3447,12 @@ export const ItineraryPage = ({
       desc: trimRichText(draft.desc),
       location: draft.location.trim(),
     };
+    const mapCodeLocationChanged = Boolean(previousItem && (
+      previousItem.location !== nextEvent.location ||
+      previousItem.place?.placeId !== nextEvent.place?.placeId ||
+      (previousItem.mapCode && !nextEvent.mapCode)
+    ));
+    if (mapCodeLocationChanged) delete nextEvent.mapCode;
     if (nextEvent.travelKind === "flight") {
       delete nextEvent.travelToNext;
       delete nextEvent.travelModeToNext;
@@ -3562,12 +3569,9 @@ export const ItineraryPage = ({
           cloudSynced: saveResult.cloudSynced,
         },
       });
-      const previousItem = editingIndex === null ? null : currentEvents[editingIndex];
       const isNewConfirmedPlaceCard = editingIndex === null && Boolean(nextEvent.place?.placeId);
-      const confirmedPlaceChanged = editingIndex !== null &&
-        previousItem?.place?.placeId !== nextEvent.place?.placeId &&
-        Boolean(nextEvent.place?.placeId);
-      if (isMapCodeEligible && (isNewConfirmedPlaceCard || confirmedPlaceChanged)) {
+      if (isMapCodeEligible && nextEvent.place?.placeId &&
+          (isNewConfirmedPlaceCard || mapCodeLocationChanged)) {
         void runMapCodeConversionForSavedCard(nextEvent);
       }
       resetForm();
@@ -3853,6 +3857,7 @@ export const ItineraryPage = ({
               updateDraft({
                 location,
                 place: undefined,
+                mapCode: undefined,
                 travelToNext: undefined,
               });
               setIsPlaceDecisionPending(Boolean(location.trim()));
@@ -4845,24 +4850,35 @@ export const ItineraryPage = ({
                   value={event.desc}
                   actions={(event.location || linkedOtherInfoFolder) ? (
                     <>
-                      {linkedOtherInfoFolder && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenOtherInfoFolder(linkedOtherInfoFolder.id)}
-                          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-sky-50 px-3 text-xs font-bold text-sky-700 transition-colors hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
-                        >
-                          <FolderOpen size={14} /> {linkedOtherInfoFolder.title}
-                        </button>
-                      )}
-                      {event.location && (
-                        <button
-                          type="button"
-                          onClick={() => handlePlaceBrowse(event.location!, event.place)}
-                          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-slate-100 px-3 text-xs font-bold text-slate-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                        >
-                          <MapPin size={14} className="text-emerald-600" /> 查看地圖
-                        </button>
-                      )}
+                      {(() => {
+                        const optimisticValue = persistedMapCodeByCardId[event.id ?? ""];
+                        const mapCodeValue = optimisticValue && event.place?.placeId && optimisticValue.placeId === event.place.placeId
+                          ? optimisticValue.value
+                          : event.mapCode;
+                        return mapCodeValue ? (
+                          <span className="min-w-0 break-all text-xs font-semibold tracking-wide text-slate-700" data-mapcode-row data-mapcode-value>{mapCodeValue}</span>
+                        ) : null;
+                      })()}
+                      <div className="ml-auto flex min-h-8 flex-wrap items-center justify-end gap-2">
+                        {linkedOtherInfoFolder && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenOtherInfoFolder(linkedOtherInfoFolder.id)}
+                            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-sky-50 px-3 text-xs font-bold text-sky-700 transition-colors hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                          >
+                            <FolderOpen size={14} /> {linkedOtherInfoFolder.title}
+                          </button>
+                        )}
+                        {event.location && (
+                          <button
+                            type="button"
+                            onClick={() => handlePlaceBrowse(event.location!, event.place)}
+                            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-slate-100 px-3 text-xs font-bold text-slate-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          >
+                            <MapPin size={14} className="text-emerald-600" /> 查看地圖
+                          </button>
+                        )}
+                      </div>
                     </>
                   ) : undefined}
                 />
@@ -4871,13 +4887,6 @@ export const ItineraryPage = ({
                 <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2 text-xs">
                   {(() => {
                     const uiState = mapCodeUiStateByCardId[event.id ?? ""];
-                    const optimisticValue = persistedMapCodeByCardId[event.id ?? ""];
-                    const mapCodeValue = optimisticValue && event.place?.placeId && optimisticValue.placeId === event.place.placeId
-                      ? optimisticValue.value
-                      : event.mapCode;
-                    if (mapCodeValue) {
-                      return <span className="font-semibold tracking-wide text-slate-700" data-mapcode-value>{mapCodeValue}</span>;
-                    }
                     if (uiState === "pending") {
                       return <span className="text-slate-500" role="status" aria-live="polite">轉換中</span>;
                     }

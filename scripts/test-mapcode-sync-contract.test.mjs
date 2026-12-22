@@ -86,6 +86,23 @@ test('full daysData equality detects MapCode addition, modification, and clearin
   assert.equal(sameItineraryDaysData(withMapCode, withoutMapCode), false);
 });
 
+test('local location edit and MapCode clearing survive merge against an unchanged cloud card', () => {
+  const base = { '1': [{ ...baseCard, mapCode: 'Obsolete Mapion value' }] };
+  const local = { '1': [{
+    ...baseCard,
+    location: '改為純文字地點',
+    place: undefined,
+    mapCode: undefined,
+  }] };
+  const cloud = { '1': [{ ...baseCard, mapCode: 'Obsolete Mapion value' }] };
+
+  const result = mergeItineraryDaysData(base, local, cloud);
+  assert.equal(result.status, 'merged');
+  assert.equal(result.daysData['1'][0].location, '改為純文字地點');
+  assert.equal(result.daysData['1'][0].place, undefined);
+  assert.equal(Object.hasOwn(result.daysData['1'][0], 'mapCode'), false);
+});
+
 test('cloud MapCode clearing survives a concurrent local unrelated card edit', () => {
   const base = { '1': [{ ...baseCard, mapCode: 'Obsolete Mapion value' }] };
   const local = { '1': [{ ...baseCard, mapCode: 'Obsolete Mapion value', desc: '更新說明' }] };

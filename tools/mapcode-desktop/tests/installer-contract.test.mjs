@@ -71,7 +71,8 @@ test("installer checks prerequisites before writing registry and does not instal
   const setup = await readFile(path.join(root, "installer/Travel-Companion-MapCode.iss"), "utf8");
   const postInstallGuide = await readFile(path.join(root, "installer/post-install-guide.vbs"), "utf8");
   assert.match(postInstallGuide, /chrome:\/\/extensions\//);
-  assert.doesNotMatch(postInstallGuide, /explorer\.exe/);
+  assert.match(postInstallGuide, /shell\.Run Chr\(34\) & chromePath & Chr\(34\) & " chrome:\/\/extensions\/"/);
+  assert.doesNotMatch(postInstallGuide, /explorer\.exe|Shell\.Application/i);
   assert.match(postInstallGuide, /chrome\.exe/);
   assert.match(postInstallGuide, /clip/);
   assert.match(postInstallGuide, /資料夾選擇視窗/);
@@ -94,7 +95,9 @@ test("installer checks prerequisites before writing registry and does not instal
   assert.match(setup, /Filename: "\{sys\}\\wscript\.exe".*Flags: nowait skipifsilent/);
   assert.doesNotMatch(setup, /postinstall/);
   assert.match(buildHost, /Buffer\.from\(\[0xff, 0xfe\]\)/);
+  assert.ok(buildHost.includes('.replace(/^\\uFEFF/, "")'));
   assert.match(buildHost, /utf16le/);
+  assert.doesNotMatch(buildHost, /rm\(distDir/);
   assert.ok(setup.indexOf("install.ps1") < setup.indexOf("post-install-guide.vbs"));
   assert.doesNotMatch(setup, /CurStepChanged|ShellExec/);
   assert.doesNotMatch(setup, /Description: "Open Chrome Extension setup instructions"/);
