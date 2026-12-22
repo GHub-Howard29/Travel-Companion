@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const source = fs.readFileSync('src/components/ItineraryPage.tsx', 'utf8');
-const cardStart = source.indexOf('className="clear-both mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3"');
+const cardStart = source.indexOf('data-mapcode-card-footer');
 const cardEnd = source.indexOf('{canAdjustItineraryTime &&', cardStart);
 assert.ok(cardStart >= 0 && cardEnd > cardStart, 'itinerary card description and footer region must exist');
 const cardRegion = source.slice(cardStart, cardEnd);
 const managerActionsStart = source.indexOf('{canManageItinerary && isManageMode && !isOrderMode && (', cardStart);
 assert.ok(managerActionsStart > cardStart,
-  'manager-only card action buttons must remain separate from the always-visible MapCode footer');
+  'manager-only card action buttons must remain inside the management-only footer');
 
 const descriptionStart = source.indexOf("<CollapsibleItineraryDescription");
 const mapCodeRowStart = source.indexOf("data-mapcode-row", descriptionStart);
@@ -30,8 +30,21 @@ test('cards without an optimistic MapCode value or confirmed place do not derefe
     'the optimistic value must exist before matching place IDs and reading its value');
 });
 
-test('pending conversion displays the exact compact status text without prescribing a persistence field', () => {
-  assert.match(cardRegion, /轉換中/, 'pending conversion must display 轉換中');
+test('homepage conversion retry is not rendered in the card footer', () => {
+  assert.match(source, /data-mapcode-retry-row[\s\S]{0,700}重新轉換/,
+    'homepage retry must share the description action slot');
+  assert.doesNotMatch(cardRegion, /data-mapcode-retry-row/,
+    'homepage retry must not be placed in the trailing card footer');
+});
+
+test('pending conversion status shares the MapCode position in homepage and management modes', () => {
+  const descriptionActions = source.slice(descriptionStart, cardStart);
+  assert.match(descriptionActions, /uiState === "pending"[\s\S]{0,220}轉換中/,
+    'pending conversion must display 轉換中 beside the location action row');
+  assert.match(descriptionActions, /isManageMode && mapCodeUiStateByCardId\[event\.id \?\? ""\] === "pending"/,
+    'management mode must render the shared location action row while conversion is pending');
+  assert.match(cardRegion, /isOrderMode && uiState === "pending"/,
+    'the separate pending status may remain in order mode, but not management mode');
 });
 
 test('first-install guidance explains the desktop components and offers an explicit recheck action', () => {
@@ -41,19 +54,16 @@ test('first-install guidance explains the desktop components and offers an expli
   assert.ok(cardRegion.includes('downloads/Travel-Companion-MapCode-Setup.exe'), 'setup download link must use the deployed PWA base path');
   assert.match(cardRegion, /下載並執行 Travel-Companion-MapCode-Setup\.exe/, 'guide must explain the one-file installer launch action');
   assert.match(cardRegion, /建立 Windows 解除安裝項目/, 'guide must explain the generated Windows uninstaller');
-  assert.match(cardRegion, /設定 → 應用程式 → 已安裝的應用程式/, 'guide must explain the Windows Settings uninstall route');
-
-
-  assert.match(cardRegion, /Native Messaging Host/, 'guide must describe the native host prerequisite');
-  assert.match(cardRegion, /chrome:\/\/extensions/, 'guide must explain that the user manually loads the Chrome Extension');
-  assert.match(cardRegion, /載入未封裝項目/, 'guide must explain the Chrome Extension load action');
-  assert.match(cardRegion, /Chrome 會自行開啟資料夾選擇視窗/, 'guide must explain that Chrome opens its own folder picker');
-  assert.match(cardRegion, /在視窗上方路徑列貼上安裝器已複製的完整路徑/, 'guide must provide a fallback using the copied File Explorer path');
+  assert.match(cardRegion, /Windows「已安裝的應用程式」/, 'guide must explain where to find the Windows uninstaller');
+  assert.match(cardRegion, /這台電腦尚未完成安裝設定。/, 'guide must use the approved concise setup status');
+  assert.match(cardRegion, /直到安裝完成。完成後會自動開啟 Chrome 擴充功能管理頁/, 'guide must explain the installer completion and browser handoff');
+  assert.match(cardRegion, /若安裝後沒有自動開啟頁面/, 'guide must provide the manual extensions-page fallback');
+  assert.match(cardRegion, /extension/, 'guide must identify the unpacked extension folder');
+  assert.match(cardRegion, /如開啟資料夾非元件所在位置/, 'guide must explain how to use the copied extension path');
   assert.match(cardRegion, /%LOCALAPPDATA%\\Programs\\Travel-Companion MapCode\\extension/, 'guide must show the default Windows installation path in standard form');
   assert.match(cardRegion, /Windows 10／11 x64/, 'guide must state its supported Windows platform');
-  assert.match(cardRegion, /不需要解壓縮，也不需要另外安裝 Node\.js/, 'guide must state that the target PC does not need extraction or Node.js');
+  assert.match(cardRegion, /Chrome 擴充元件仍須依上方步驟手動載入/, 'guide must clarify that Chrome extension loading is manual');
   assert.match(cardRegion, /我已完成安裝，重新檢查/, 'guide must let the user explicitly recheck after installation');
-  assert.match(cardRegion, /不會靜默安裝 Chrome Extension/, 'guide must be explicit that extension installation requires user action');
   assert.match(source, /VITE_MAPCODE_EXTENSION_ID/);
   assert.match(source, /尚未設定專用 Extension ID/, 'missing build configuration must be distinguished from a per-device install gap');
 });
@@ -86,6 +96,41 @@ test('mobile retry link re-attempts in the current environment without invoking 
     'mobile failed state must retain the same retry link');
   assert.match(failedUi, /: \([\s\S]*?重新轉換/,
     'desktop failed state must retain its conversion retry button');
+});
+
+test('mobile save remains successful when the desktop Extension is unavailable', async () => {
+  const saveStart = source.indexOf('const saveResult = await onSaveTripDetail({', source.indexOf('const saveItem = async'));
+  const saveEnd = source.indexOf('      resetForm();', saveStart);
+  assert.ok(saveStart >= 0 && saveEnd > saveStart, 'new card save flow must exist');
+  const saveFlow = source.slice(saveStart, saveEnd);
+  const localSaveGuard = saveFlow.indexOf('if (!saveResult.localSaved)');
+  const mapCodeTrigger = saveFlow.indexOf('void runMapCodeConversionForSavedCard(nextEvent)');
+  assert.ok(localSaveGuard >= 0 && mapCodeTrigger > localSaveGuard,
+    'MapCode conversion must start only after the card is locally saved');
+  assert.match(saveFlow.slice(mapCodeTrigger), /void runMapCodeConversionForSavedCard/,
+    'background conversion must be fire-and-forget, not awaited by card save');
+  assert.doesNotMatch(saveFlow.slice(mapCodeTrigger), /await runMapCodeConversionForSavedCard/,
+    'MapCode failure must not turn a successful card save into a save failure');
+
+  const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
+  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
+  const conversion = source.slice(conversionStart, conversionEnd);
+  assert.match(conversion, /尚未安裝或啟用 Travel-Companion MapCode Extension/,
+    'missing mobile Extension must become a handled conversion failure');
+  assert.match(conversion, /setupRequired \? "setup-required" : "failed"/,
+    'missing Extension must be classified as setup-required rather than card-save failure');
+});
+
+test('desktop retry re-fetches confirmed Place coordinates and validates them again before writeback', () => {
+  const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
+  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
+  const conversion = source.slice(conversionStart, conversionEnd);
+  assert.match(conversion, /getConfirmedPlaceCoordinates\(\s*supabase,\s*tripId,\s*requestedPlaceId,/,
+    'desktop conversion must fetch current Place Details coordinates before requesting Mapion');
+  assert.match(conversion, /const currentCoordinates = await getConfirmedPlaceCoordinates\(supabase, initialTrip\.id, placeId\)/,
+    'desktop conversion must fetch coordinates again before accepting the result');
+  assert.match(conversion, /coordinatesMatchAtSixDecimals\(converted\.coordinates, currentCoordinates\)/,
+    'desktop conversion must reject stale or changed coordinates before writeback');
 });
 
 test('the actual saved MapCode is promoted to immediate card UI only after the latest-card write succeeded', () => {

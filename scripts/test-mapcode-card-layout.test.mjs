@@ -26,16 +26,32 @@ test("itinerary description expand control sits immediately after the article bo
     "original three-line truncation and expanded rendering must remain unchanged");
 });
 
-test("MapCode value shares the location action row with the View Map button", () => {
+test("homepage MapCode and conversion retry share the location action row", () => {
   const description = source.indexOf("<CollapsibleItineraryDescription");
   const mapCodeRow = source.indexOf("data-mapcode-row", description);
+  const retrySlot = source.indexOf("data-mapcode-retry-row", description);
   const viewMap = source.indexOf("查看地圖", description);
   const actionRow = component.indexOf('className="w-full flex min-h-8 flex-wrap items-center justify-between gap-2"');
 
-  assert.ok(mapCodeRow > description, "MapCode must not be placed above the description body");
-  assert.ok(actionRow >= 0 && mapCodeRow > description && viewMap > mapCodeRow,
-    "MapCode and View Map must both be in the action slot after the description body");
-  assert.match(component, /justify-between/, "the action slot must keep MapCode left and View Map right");
+  assert.ok(mapCodeRow > description, "MapCode must remain below the description body");
+  assert.ok(retrySlot >= 0 && mapCodeRow > description, "retry status must be identifiable in the homepage action slot");
+  assert.ok(actionRow >= 0 && viewMap > actionRow, "View Map must remain in the description action slot");
+  assert.match(component, /justify-between/, "the shared action slot must keep status left and View Map right");
+  assert.match(source, /data-mapcode-retry-row[\s\S]{0,500}重新轉換/,
+    "homepage retry action must be rendered in the shared status slot");
+  const retryContext = source.slice(retrySlot - 600, retrySlot + 400);
+  assert.match(retryContext, /!isManageMode && !isOrderMode/,
+    "the shared retry slot must be gated to homepage view, not management mode");
+});
+
+test("homepage hides the otherwise-empty card footer while management keeps its existing footer", () => {
+  const footer = source.indexOf("data-mapcode-card-footer");
+  assert.ok(footer >= 0, "the card footer must have a stable contract marker");
+  const footerGate = source.slice(Math.max(0, footer - 500), footer);
+  assert.match(footerGate, /isManageMode[\s\S]*mapCodeUiStateByCardId[\s\S]*setup-required|mapCodeUiStateByCardId[\s\S]*setup-required[\s\S]*isManageMode/,
+    "the footer must only remain for management controls or first-install guidance");
+  assert.match(source, /uiState === "failed"[\s\S]{0,500}data-mapcode-retry-row/,
+    "homepage failed-state retry must share the description action row");
 });
 
 test("saving a card clears MapCode when its location text or confirmed place changes", () => {

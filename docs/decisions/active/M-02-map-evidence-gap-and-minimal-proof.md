@@ -2489,7 +2489,8 @@
 
 **修正**
 - 地點文字輸入／清空時，同步將草稿 `mapCode` 設為 `undefined` 並清除已確認 `place`；保存時再比對前後地點文字、Place ID 與碼值是否被清除，變更即刪除 `nextEvent.mapCode`。只有成功保存後且新卡片仍有確認 Place ID 時才啟動背景轉換；純文字／無地點卡片不觸發轉換。
-- 更正第一次實作的欄位理解：MAPCODE 不應移到本文上方。依使用者再次提供的畫面註解，成功 MAPCODE 應放在說明本文下方、與「查看地圖」同一操作列；碼值靠左，查看地圖及資料夾操作靠右，不另立一列。說明仍維持三行截斷，「展開／收合」緊接本文正下方。
+- 更正第一次實作的欄位理解：MAPCODE 不應移到本文上方。成功 MAPCODE 放在說明本文下方、與「查看地圖」同一操作列；碼值靠左，查看地圖及資料夾操作靠右，不另立一列。說明維持三行截斷，「展開／收合」緊接本文正下方。
+- 依 2026-12-22 使用者核准，首頁「重新轉換／請在電腦版瀏覽器下再次嘗試」與成功 MAPCODE 共用上述左側狀態位置，互斥顯示；移除首頁卡片 footer 原先的獨立重試欄位。此狀態槽僅在首頁模式啟用，管理模式與排序模式的卡片操作區不變。
 - 保留既有 MapCode 欄位契約、背景非阻塞轉換、最新卡片回寫及雲端同步 merge 行為；未新增資料庫欄位或狀態欄位。
 
 **驗證**
@@ -2497,9 +2498,63 @@
 - 本次欄位位置更正後，`npm run test:mapcode-contracts`：24/24 PASS；完整 `npm run build`：PASS（專案全部既有驗證、TypeScript app/node 與 production build 完成）；`git diff --check`：PASS。
 - 尚未取得使用者端瀏覽器重新整理後的畫面確認，也尚未手動驗收「刪除座標／改換地點／輸入純文字」後的真實保存與重載；本次只做本機程式與建置驗證，未部署、未操作資料庫。
 
-### 2026-12-22 — 安裝後只開啟 Chrome 擴充功能管理頁
+### 2026-12-22 — 安裝後 Chrome 引導順序與置頂提示修正
 
-- 使用者依實機畫面要求：安裝完成後只嘗試開啟 Chrome `chrome://extensions/`，不得自動開啟檔案總管或其他資料夾視窗。
-- 核對目前 `post-install-guide.vbs`：唯一 `shell.Run` 對象為 Chrome，參數為 `chrome://extensions/`；沒有 `explorer.exe`、Shell.Application 或開啟 Extension 路徑的呼叫。保留完整 Extension 路徑複製到剪貼簿，供使用者在 Chrome 手動點選「載入未封裝項目」後使用；資料夾選擇視窗只由使用者點擊 Chrome 按鈕觸發。
-- 強化 `installer-contract.test.mjs`，明確驗證只啟動 Chrome 設定頁且不呼叫 Explorer／資料夾視窗；修正 `tools/mapcode-desktop/README.md` 中先前錯誤描述自動開啟 Explorer 的步驟與安全說明。
-- 本次未改動 VBS 提示文案及 PWA 下載提示文案，先提供現行全文供使用者確認後再修訂。`node --test tests/installer-contract.test.mjs`：10/10 PASS。VBS 本身已只啟動 Chrome 設定頁，無 Explorer／Shell.Application 呼叫，因此本次不需重編安裝器；使用者重新安裝後仍待實機確認。未 commit／push、未部署、未操作資料庫。
+- 使用者要求將安裝後互動調整為：先按「確定」完成安裝提示，之後才開啟 Chrome 擴充功能管理頁；優先交由原本已執行的 Chrome 接手新分頁，Chrome 未執行才新開瀏覽器；瀏覽器導頁後再顯示置頂安裝提醒。
+- 使用者提供新版完整提示文案：要求開啟 Chrome 擴充功能管理頁、開發人員模式及「載入未封裝項目」；資料夾選擇視窗出現後比對動態 Extension 安裝路徑，完全符合即可直接選擇；路徑不符時才使用剪貼簿貼上完整路徑；最後確認 Bridge 已啟用並重新啟動 Chrome。
+- `post-install-guide.vbs` 現改成兩階段系統模態訊息：第一階段提供確定／取消，確定後才複製 Extension 路徑並發出 Chrome `--new-tab chrome://extensions/` 導頁命令；導頁命令送出後顯示第二階段 `vbSystemModal` 安裝提醒。呼叫 Chrome 的既有 URL 參數會由原 Chrome 程序接手；若 Chrome 未執行則由 Windows 啟動新程序。未加入 Explorer／Shell.Application 呼叫。
+- 保留原本「載入未封裝項目」由使用者手動點擊 Chrome 按鈕的流程；本次沒有改動其開啟正確 Extension 資料夾的既有自動定位行為。
+- 提示文案按使用者最新版本更新，包含「未正確開啟路徑時」的備援段落；安裝根目錄仍是預設 `%LOCALAPPDATA%\\Programs\\Travel-Companion MapCode\\extension`，實際使用時顯示目前使用者的完整路徑。
+- 更新 `tools/mapcode-desktop/tests/installer-contract.test.mjs`，驗證兩階段先後次序、系統模態、Chrome 新分頁導頁參數、使用者核准文案及不呼叫 Explorer。
+- 驗證：`node --test tests/installer-contract.test.mjs` 10/10 PASS；`npm run build:all` 完整完成，Host／Runner／Bridge 三個執行檔重建及 Inno Setup 7.1.1 編譯 PASS。封裝內 VBS bytes 起始 `FF-FE-4F-00`，確認單一 UTF-16LE BOM；核對新版標題、全部核准文案、系統模態設定及 Chrome 導頁參數，且無 Explorer／Shell.Application 呼叫。
+- 新版 `Travel-Companion-MapCode-Setup.exe` 為 16,214,159 bytes，SHA-256 `31569BBA8B79F18E796E88B959CBF2E10FF258DF9A5318C5C220B7E935778C28`；已複製至原有 `public/downloads/Travel-Companion-MapCode-Setup.exe`，並核對 dist／public SHA-256 完全一致。保留既有下載路徑，沒有改動「載入未封裝項目」自動開啟正確資料夾的實作。
+- **尚待使用者實機驗收：** 需以新版安裝器確認先按 Inno Setup「完成」後才顯示引導、Chrome 原程序接管新分頁、第二階段提示持續置頂，以及「載入未封裝項目」仍自動選到正確 Extension 資料夾。尚未重新安裝驗收；未部署、未操作資料庫、未 commit／push。
+
+### 2026-12-22 — 修正每日行程首頁卡片多餘空白 footer
+
+**使用者回報與根因**
+- 使用者提供重新整理後的瀏覽器畫面，指出「重新轉換／查看地圖」已在本文操作列，但卡片底部仍保留分隔線及空白區域。
+- 根因是前次只將 MAPCODE／重試操作移入 `CollapsibleItineraryDescription`，卻沒有對外層 `clear-both mt-3 ... border-t ... pt-3` footer 做條件渲染。首頁在沒有 MapCode UI 狀態時，footer 內部雖回傳 `null`，外層容器仍照常產生底部分隔線與留白。
+
+**修正**
+- 首頁只有進入首次安裝指引（`setup-required`）時才顯示卡片 footer；一般首頁不再渲染空白 footer。
+- 成功 MAPCODE、一般重試、失敗提示／重試及轉換中狀態共用說明本文下方左側狀態位置；「查看地圖」維持右側。
+- `isManageMode`／`isOrderMode` 仍保留原 footer 容器及內部管理按鈕，不改動管理／排序模式欄位配置；首次安裝指引仍保留原有完整說明。
+- 未變更資料契約、轉換請求、保存／同步或資料庫。
+
+**驗證**
+- 先新增首頁 footer 條件及失敗重試位置回歸測試，確認原程式在缺少 footer marker 時 FAIL；修正後通過。
+- `npm run test:mapcode-contracts`：26/26 PASS（含首頁 footer 隱藏、管理／排序 footer 保留、狀態共用操作列及既有 sync/writeback 契約）。
+- 完整 `npm run build`：PASS；`git diff --check`：PASS。
+- 重新整理目前瀏覽器分頁後，該分頁已切換至「天氣」旅程且當日無景點，未取得 MAPCODE 測試卡片的最終畫面驗收；使用者仍需確認首頁卡片底部留白已消失及管理頁欄位未變。
+- 未部署、未操作資料庫、未 commit／push。
+
+### 2026-12-22 — 管理模式 MAPCODE 轉換中提示位置統一
+
+- 使用者指出管理模式下「轉換中」仍顯示在卡片 footer、靠近「設定照片」，與已保存 MAPCODE 的位置不同。
+- 已將管理模式 pending 狀態移至景點說明本文下方、MAPCODE 原有左側位置；該位置與成功碼值互斥，不會同時顯示。
+- 管理 footer 不再顯示 pending 狀態；「設定照片／更換照片、複製、編輯、刪除」及其原有欄位配置不變。排序模式仍保留原本 pending footer 行為。
+- 回歸測試先確認舊程式在「管理模式 pending 必須出現在 MAPCODE 操作列」條件下 FAIL；修改後相關 UI／layout tests 14/14 PASS，npm run test:mapcode-contracts 26/26 PASS，完整 npm run build PASS，git diff --check PASS。
+- 僅修改前端顯示位置與測試；未變更轉換請求、保存／同步、資料契約或資料庫。未部署、未 commit／push。
+
+### 2026-12-22 — 高松站桌面重新轉換失敗根因確認（唯讀診斷）
+
+- **故障重現：** 使用測試卡片保存的 Place ID 重新呼叫 Google Places Details，實際取得 WGS84 座標（latitude 34.3506795、longitude 134.0469281）；Mapion Headless Chrome 實際產生非空 MAPCODE，並讀取同次選單的 `#popup-item-coord` 與 requestId。
+- **直接證據：** Mapion 選單回傳顯示座標 `34.350680,134.046928`，與請求座標在六位小數的預期顯示結果一致；但現行 `roundToSixDecimals(value) = Number(value.toFixed(6))` 對請求 latitude `34.3506795` 得到 `34.350679`，而選單 `34.350680` 得到 `34.35068`，比較結果為 false。Node v22.23.2 實測亦確認 `34.3506795.toFixed(6) === "34.350679"`。
+- **已確認根因：** JavaScript binary floating-point 與 `Number.prototype.toFixed(6)` 在此十進位中點值產生向下結果，與 Mapion 顯示值的六位小數四捨五入不一致；Bridge 因此把實際正確對應本次請求的 Mapion 選單結果拒絕，Runner 回傳非零退出，Native Host 對外統一呈現 `MAPION_UNAVAILABLE`。不是 Place ID 遺失、Google 座標未重新取得、Mapion 未產生 MAPCODE 或 Extension 未收到請求。
+- **驗證方式：** 以專案外暫存副本插入診斷輸出，未修改 repository 檔案；獨立啟動 Headless Chrome 與 Mapion，擷取請求座標、選單顯示字串及解析值。暫存診斷資料夾與 Chrome profile 已於測試結束清除。
+- **測試缺口（已補正）：** 原測試匯入的是 `scripts/prototypes/mapion-coordinate-contract.mjs` 的舊副本，而非 Bridge 實際使用的 production contract；本次已改為直接匯入 `tools/mapcode-desktop/host/mapion-coordinate-contract.mjs`，避免測試與產品程式分叉。
+- **處置與驗收（2026-12-22）：** 已獲使用者明確授權，僅修改 production contract 的六位小數量化函式及對應測試。改以 `Number#toString()` 的十進位表示拆解數字，透過 BigInt 執行十進位精確量化；正負中點採遠離零的 half-up 規則，沒有放寬容差，仍要求六位小數完全相同。新增正／負中點與中點兩側相鄰值測試。
+- **真實 Mapion Headless 驗證：** 使用隔離 Headless Chrome、動態 CDP port 及正式 Bridge，輸入高松站 latitude `34.3506795`、longitude `134.0469281`；Mapion 同次選單回傳 `34.350680,134.046928` 與非空 MAPCODE `60 635 628*37`，Bridge 成功輸出同一 requestId 及完整結果，座標驗證通過。測試使用獨立暫存 Chrome profile，結束後已清除。
+- **手機故障回歸：** 新增 UI contract 自動測試，確認卡片 local save 成功後才 fire-and-forget 啟動轉換；Extension 不存在時轉換只分類為 `setup-required`，不等待轉換、不回滾卡片保存。另確認手機重試不會呼叫桌面 Extension。
+- **桌面故障回歸：** 新增自動測試確認桌面重試重新取得 Place Details 座標，轉換後再查一次目前座標，僅在六位小數一致時回寫。Production coordinate contract 測試涵蓋正／負中點與相鄰邊界。
+- **測試結果：** `npm run test:mapcode-contracts` 28/28 PASS；`npm run test:mapcode-prototypes` 27/27 PASS。上述測試均使用公司端 Node v22.23.2／npm 10.9.8。真實 Bridge Headless 第二輪以明確擷取子程序退出碼重新驗證，Bridge 輸出成功 JSON 且 `BRIDGE_EXIT=0`，包裝程序 exit code 亦為 0。
+- **未執行項目：** 未重建安裝套件、未安裝或寫入 Registry、未操作資料庫、未部署、未 commit／push；未在實際手機硬體上操作，手機端以程式契約故障模擬驗證。
+
+### 2026-12-22 — MapCode 桌面元件重新打包與安裝器 1.1.0
+
+- 依使用者明確授權，將桌面安裝器版本由 1.0.0 升級為 1.1.0；同步更新 `tools/mapcode-desktop/package.json`、`package-lock.json` 與 Inno Setup `AppVersion`／`VersionInfoVersion`／`VersionInfoProductVersion`。固定 Extension ID 與 Extension 本身版本未變更。
+- 使用公司端 Node v22.23.2／npm 10.9.8 執行 `npm run build:all`；Native Host、Mapion Headless Runner、Mapion Coordinate Bridge 三個 Windows x64 免 Node EXE 均重新編譯，並重新封裝 Extension、Host manifest、安裝／解除安裝腳本及安裝引導，Inno Setup 7.1.1 成功產生單一 Setup.exe。
+- 新安裝器大小 16,216,780 bytes；FileVersion `1.1.0.0`、ProductVersion `1.1.0`；SHA-256 `F349C2919F102F4EF23150A999720FE2D346E0E4BFC2C3EC6D366167B955F387`。已直接取代 `public/downloads/Travel-Companion-MapCode-Setup.exe` 舊檔，不保留舊版備份；dist 與 public 產物 SHA-256 完全一致，PWA 下載路徑不變。
+- 驗證：桌面 installer contract 10/10 PASS；MapCode contracts 28/28 PASS；MapCode prototypes 27/27 PASS；`git diff --check` PASS。build:all exit code 0。
+- 僅完成建置與公開下載檔案替換；未執行安裝程式、未寫入 HKCU Registry、未移除既有安裝、未部署 PWA、未操作資料庫、未 commit／push。實際升級安裝及 Chrome Native Messaging／Mapion 實機驗收仍待執行。

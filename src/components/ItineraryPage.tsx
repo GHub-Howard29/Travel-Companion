@@ -4848,16 +4848,56 @@ export const ItineraryPage = ({
                 <CollapsibleItineraryDescription
                   key={`${sortableId}-${event.desc ?? ""}`}
                   value={event.desc}
-                  actions={(event.location || linkedOtherInfoFolder) ? (
+                  actions={(event.location || linkedOtherInfoFolder || (isMapCodeEligible && !isManageMode && !isOrderMode) || (isManageMode && mapCodeUiStateByCardId[event.id ?? ""] === "pending")) ? (
                     <>
                       {(() => {
                         const optimisticValue = persistedMapCodeByCardId[event.id ?? ""];
                         const mapCodeValue = optimisticValue && event.place?.placeId && optimisticValue.placeId === event.place.placeId
                           ? optimisticValue.value
                           : event.mapCode;
-                        return mapCodeValue ? (
-                          <span className="min-w-0 break-all text-xs font-semibold tracking-wide text-slate-700" data-mapcode-row data-mapcode-value>{mapCodeValue}</span>
-                        ) : null;
+                        const uiState = mapCodeUiStateByCardId[event.id ?? ""];
+                        if (mapCodeValue) {
+                          return <span className="min-w-0 break-all text-xs font-semibold tracking-wide text-slate-700" data-mapcode-row data-mapcode-value>{mapCodeValue}</span>;
+                        }
+                        if (!isOrderMode && uiState === "pending") {
+                          return <span className="text-slate-500" role="status" aria-live="polite">轉換中</span>;
+                        }
+                        if (!isManageMode && !isOrderMode && uiState === "failed") {
+                          return (
+                            <span className="flex min-w-0 flex-wrap items-center gap-2 text-amber-700">
+                              <span role="status">MapCode 轉換失敗</span>
+                              {isMobileEnvironment ? (
+                                <a href="#" data-mapcode-retry-row onClick={(clickEvent) => { clickEvent.preventDefault(); handleMapCodeRetry(event); }}
+                                  className="font-semibold underline underline-offset-2">
+                                  請在電腦版瀏覽器下再次嘗試
+                                </a>
+                              ) : (
+                                <button type="button" data-mapcode-retry-row onClick={() => void runMapCodeConversionForSavedCard(event)}
+                                  className="font-semibold underline underline-offset-2">
+                                  重新轉換
+                                </button>
+                              )}
+                            </span>
+                          );
+                        }
+                        if (uiState === "setup-required") return null;
+                        if (!isManageMode && !isOrderMode && isMapCodeEligible && !uiState && !isMobileEnvironment) {
+                          return (
+                            <button type="button" data-mapcode-retry-row onClick={() => void runMapCodeConversionForSavedCard(event)}
+                              className="text-slate-500 underline underline-offset-2 hover:text-emerald-700">
+                              重新轉換
+                            </button>
+                          );
+                        }
+                        if (!isManageMode && !isOrderMode && isMapCodeEligible && !uiState && isMobileEnvironment) {
+                          return (
+                            <a href="#" data-mapcode-retry-row onClick={(clickEvent) => { clickEvent.preventDefault(); handleMapCodeRetry(event); }}
+                              className="font-semibold text-emerald-700 underline underline-offset-2">
+                              請在電腦版瀏覽器下再次嘗試
+                            </a>
+                          );
+                        }
+                        return null;
                       })()}
                       <div className="ml-auto flex min-h-8 flex-wrap items-center justify-end gap-2">
                         {linkedOtherInfoFolder && (
@@ -4883,18 +4923,19 @@ export const ItineraryPage = ({
                   ) : undefined}
                 />
               </div>
-              <div className="clear-both mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+              {(isManageMode || isOrderMode || mapCodeUiStateByCardId[event.id ?? ""] === "setup-required") && (
+              <div data-mapcode-card-footer className="clear-both mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                 <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2 text-xs">
                   {(() => {
                     const uiState = mapCodeUiStateByCardId[event.id ?? ""];
-                    if (uiState === "pending") {
+                    if (isOrderMode && uiState === "pending") {
                       return <span className="text-slate-500" role="status" aria-live="polite">轉換中</span>;
                     }
                     if (uiState === "setup-required") {
                       return (
                         <div className="w-full rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950" data-mapcode-first-install-guide>
                           <p className="font-semibold" role="status">尚未安裝 MapCode 轉換元件</p>
-                          <p className="mt-1 leading-relaxed">這台 Windows 電腦尚未連接 Travel-Companion 專用 Chrome Extension，或 Native Messaging Host 尚未完成安裝設定。</p>
+                          <p className="mt-1 leading-relaxed">這台電腦尚未完成安裝設定。</p>
                           <a
                             href={`${import.meta.env.BASE_URL}downloads/Travel-Companion-MapCode-Setup.exe`}
                             download="Travel-Companion-MapCode-Setup.exe"
@@ -4904,13 +4945,13 @@ export const ItineraryPage = ({
                           </a>
                           <p className="mt-2 text-sm font-semibold">安裝方式：</p>
                           <ol className="mt-1 list-decimal space-y-1 pl-5 leading-relaxed">
-                            <li>下載並執行 Travel-Companion-MapCode-Setup.exe，依安裝精靈完成安裝；不需要解壓縮，也不需要另外安裝 Node.js。安裝完成後會自動開啟 Chrome 擴充功能管理頁，並顯示及複製實際 Extension 路徑。</li>
-                            <li>在 Chrome 的「擴充功能」頁開啟右上角「開發人員模式」，按「載入未封裝項目」。Chrome 會自行開啟資料夾選擇視窗；若安裝後沒有自動開啟頁面，請在網址列輸入 <code className="rounded bg-amber-100 px-1">chrome://extensions/</code>。</li>
-                            <li>選取安裝目錄內的 <code className="break-all rounded bg-amber-100 px-1">extension</code> 資料夾並按「選擇資料夾」。若選擇視窗未定位到正確位置，請在視窗上方路徑列貼上安裝器已複製的完整路徑。預設路徑格式：<code className="mt-1 block break-all rounded bg-amber-100 p-2">%LOCALAPPDATA%\Programs\Travel-Companion MapCode\extension</code>。</li>
+                            <li>下載並執行 Travel-Companion-MapCode-Setup.exe，直到安裝完成。完成後會自動開啟 Chrome 擴充功能管理頁，請依照指示安裝必要元件。</li>
+                            <li>若安裝後沒有自動開啟頁面，請在網址列輸入 <code className="rounded bg-amber-100 px-1">chrome://extensions/</code>。</li>
+                            <li>選取安裝目錄內的 <code className="break-all rounded bg-amber-100 px-1">extension</code> 資料夾並按「選擇資料夾」。如開啟資料夾非元件所在位置，請在視窗上方路徑列貼上安裝器已複製的完整路徑，或直接複製下列路徑貼上。<span className="mt-1 block">預設路徑格式：<code className="block break-all rounded bg-amber-100 p-2">%LOCALAPPDATA%\Programs\Travel-Companion MapCode\extension</code></span></li>
                             <li>確認「Travel-Companion MapCode Bridge」已啟用，重新啟動 Chrome。</li>
                             <li>回到此行程的景點卡片，按「我已完成安裝，重新檢查」。</li>
                           </ol>
-                          <p className="mt-2 text-xs leading-relaxed">安裝程式適用 Windows 10／11 x64，需預先安裝 Google Chrome 並可連線 Mapion。安裝程式會自動安裝 Native Messaging Host、必要執行檔並建立 Windows 解除安裝項目；不會靜默安裝 Chrome Extension，Chrome Extension 仍須依上方步驟手動載入。日後可到 Windows「設定 → 應用程式 → 已安裝的應用程式」，找到 Travel-Companion MapCode 並解除安裝。卡片已正常保存，完成安裝及重新檢查前不會顯示 MapCode。</p>
+                          <p className="mt-2 text-xs leading-relaxed">安裝程式適用 Windows 10／11 x64，需預先安裝 Google Chrome。安裝程式會自動安裝必要執行檔並建立 Windows 解除安裝項目；Chrome 擴充元件仍須依上方步驟手動載入。日後可到 Windows「已安裝的應用程式」，找到 Travel-Companion MapCode 並解除安裝。卡片已正常保存，完成安裝及重新檢查前不會顯示 MapCode。</p>
                           <button
                             type="button"
                             disabled={isMapCodeSetupChecking}
@@ -4958,29 +4999,6 @@ export const ItineraryPage = ({
                     }
                     return null;
                   })()}
-                  {isMapCodeEligible && !event.mapCode && !persistedMapCodeByCardId[event.id ?? ""] &&
-                    !mapCodeUiStateByCardId[event.id ?? ""] && !isMobileEnvironment && (
-                    <button
-                      type="button"
-                      onClick={() => void runMapCodeConversionForSavedCard(event)}
-                      className="text-slate-500 underline underline-offset-2 hover:text-emerald-700"
-                    >
-                      重新轉換
-                    </button>
-                  )}
-                  {isMapCodeEligible && !event.mapCode && !persistedMapCodeByCardId[event.id ?? ""] &&
-                    !mapCodeUiStateByCardId[event.id ?? ""] && isMobileEnvironment && (
-                    <a
-                      href="#"
-                      onClick={(clickEvent) => {
-                        clickEvent.preventDefault();
-                        handleMapCodeRetry(event);
-                      }}
-                      className="font-semibold text-emerald-700 underline underline-offset-2"
-                    >
-                      請在電腦版瀏覽器下再次嘗試
-                    </a>
-                  )}
                 </div>
                 {canManageItinerary && isManageMode && !isOrderMode && (
                   <div className="flex flex-wrap justify-end gap-2">
@@ -5037,6 +5055,7 @@ export const ItineraryPage = ({
                   </div>
                 )}
               </div>
+              )}
               {canAdjustItineraryTime &&
                 isTimeAdjustmentMode &&
                 isIncludedInTravelCalculation(event) && (

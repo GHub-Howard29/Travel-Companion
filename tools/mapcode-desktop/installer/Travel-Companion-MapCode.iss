@@ -1,7 +1,9 @@
 [Setup]
 AppId={{A9E8F1B7-5C93-4E5D-A2D3-7E4C9A6B1120}
 AppName=Travel-Companion MapCode
-AppVersion=1.0.0
+AppVersion=1.1.0
+VersionInfoVersion=1.1.0.0
+VersionInfoProductVersion=1.1.0
 AppPublisher=Travel-Companion
 DefaultDirName={localappdata}\Programs\Travel-Companion MapCode
 DefaultGroupName=Travel-Companion MapCode
