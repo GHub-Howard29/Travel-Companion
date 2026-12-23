@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const source = fs.readFileSync('src/components/ItineraryPage.tsx', 'utf8');
+const conversionSource = fs.readFileSync('src/utils/mapCodeConversion.ts', 'utf8');
 const cardStart = source.indexOf('data-mapcode-card-footer');
 const cardEnd = source.indexOf('{canAdjustItineraryTime &&', cardStart);
 assert.ok(cardStart >= 0 && cardEnd > cardStart, 'itinerary card description and footer region must exist');
@@ -196,4 +197,24 @@ test('background writeback rechecks trip identity and reads the latest trip afte
     'a conversion response must be discarded if the user has switched trips');
   assert.ok(tripGuardAfterCoordinateLookup > coordinateLookup && latestTripRead > tripGuardAfterCoordinateLookup,
     'the save must use the latest trip object after the asynchronous coordinate recheck');
+});
+
+test('manual MapCode input normalizes full-width characters and blocks save on invalid grouped values', () => {
+  assert.match(source, /placeholder="可手動輸入 MapCode"/);
+  assert.match(source, /normalizeManualMapCodeInput\(event\.target\.value\)/);
+  assert.match(source, /validateManualMapCode\(manualMapCodeValue\)/);
+  assert.match(source, /if \(draft\.mapCodeSource === "manual" && draft\.mapCode !== undefined && draft\.mapCode !== "" && manualMapCodeError\)/);
+  assert.match(source, /focusAndRevealControl\("itinerary-manual-mapcode-input"\)/);
+});
+
+test('manual MapCode source suppresses automatic conversion and is rechecked before background writeback', () => {
+  assert.match(source, /!mapCodeEligibleRef\.current \|\| !cardId \|\| !placeId \|\| isManualMapCode\(card\)/);
+  assert.match(source, /!initialCard \|\| initialCard\.place\?\.placeId !== placeId \|\| isManualMapCode\(initialCard\)/);
+  assert.match(conversionSource, /targetCard\.mapCodeSource === "manual" && typeof targetCard\.mapCode === "string" && targetCard\.mapCode\.length > 0/);
+});
+
+test('manual and automatic MapCodes share a Mapion deep link using the exact displayed value', () => {
+  assert.match(source, /href=\{buildMapionMapCodeSearchUrl\(mapCodeValue\)\}/);
+  assert.match(source, /target="_blank"[\s\S]*?rel="noopener noreferrer"[\s\S]*?data-mapcode-link/);
+  assert.match(source, /text-\[1\.125rem\]/);
 });

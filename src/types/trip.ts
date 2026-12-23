@@ -124,8 +124,10 @@ export interface ItineraryItem {
   location: string;
   /** 經管理者確認、可穩定供 Places／Routes 使用的地點。 */
   place?: ConfirmedPlace;
-  /** Mapion conversion result persisted independently from the description text. */
+  /** MAPCODE value: either manually entered or returned by the desktop Mapion bridge. */
   mapCode?: string;
+  /** Missing on legacy cards; manual values must never be overwritten by background conversion. */
+  mapCodeSource?: "manual" | "automatic";
   /** V3.10.1：僅在卡片成功儲存後生效；舊資料缺值視為未啟用。 */
   showWeather?: boolean;
   /** 明確標記航班卡片；不依標題是否包含「機場」推測。 */

@@ -2346,6 +2346,84 @@
 - 尚無正式 Chrome Extension／Service Worker 套件、Extension ID、Native Messaging Host 安裝包／manifest／installer，也尚未註冊 MapCode Host。因此目前完成的是 PWA 首次安裝訊息與重試入口，不代表其他設備已能真正完成安裝；該裝置安裝模擬需待專用安裝套件交付後才能執行。
 - 未進行安裝或 Windows Registry／Manifest 寫入，未修改 `.env*`、Secrets、DB、Edge Function，未部署，未 commit／push。保留工作樹既有其他變更。
 
+### 2026-12-23 — MAPCODE 手動輸入、分段驗證與 Mapion 搜尋（輸入規格 Accepted；三項功能已授權實作；LOCAL BUILD PASS）
+
+**使用者新增需求與討論方向**
+- 使用者希望將每日卡片既有 MAPCODE 數字放大 50%，不改變卡片其他資訊的字體／按鈕尺寸。
+- 使用者希望在符合既有 MAPCODE 旅程啟用條件時，於卡片編輯表單中提供手動 MAPCODE 輸入欄，placeholder 使用淡色文字「可手動輸入 MapCode」，取代原本該位置左側的狀態提示。
+- 手動欄位非空時，必須優先使用手動值：不得啟動自動 Mapion 轉換，也不得讓背景自動轉換結果覆蓋手動值。欄位空白時才沿用現有自動轉換規則。手動值必須隨卡片保存、讀取及跨裝置同步保留；使用者清空手動值後，恢復既有自動轉換行為。
+- 手動輸入不代表格式或位置正確。格式不合法時必須在保存前顯示錯誤並阻止儲存；格式合法只代表符合輸入格式，不可宣稱已證明位置正確。MAPCODE 與自動轉換來源須可區分，避免重試、地點變更或同步流程誤覆寫手動值。
+- 使用者提出 MAPCODE 數值應成為超連結，直接交由 Mapion 以該組 MAPCODE 搜尋並顯示對應地圖，以便使用者核對該碼是否指向正確位置。**不採用以卡片 WGS84 座標直接開地圖作為本需求的驗證方法**；也不為開啟地圖而把 MAPCODE 再轉換成座標。
+- **使用者已確認並定案的手動輸入規格（Accepted，2026-12-23）：** 全形數字及全形星號在輸入時自動轉成半形，並即時顯示轉換後的半形結果。基碼必須依 Zone、Block、Unit 順序完整輸入三組；Zone 不可省略，唯一格式為 `Zone Block Unit`。Block 固定 3 位，Unit 固定 3 位，各自數值範圍 000～899；Zone 最多 4 位；使用者實測上限為 1170，手動欄位依此接受 0～1170。DENSO 技術資料記載 Zone 為 0～4 位，官方現行介紹頁記載日本全境分為 1,162 個 Zone；不能直接用 1,162 個 Zone 推算編號最大值 1161，因 Zone 編號可能非連續配置。各組間必須且只能使用一個半形空格；不得接受無空格、任意切分、前後空白、連續空格、Tab、全形空格、字母、其他標點及多個星號。基碼總長度為 7～10 位；必須包含 Zone、Block、Unit 三組。HR 尾碼按 Mapion 現行 UI 輸入規則使用半形星號後 1～2 位，每位 0～8；此為 Mapion UI 可接受範圍，不宣稱已證明 DENSO 所有設備的完整 HR grammar。
+- **Mapion 連結適用所有 MAPCODE：** 不論來源為手動輸入或自動轉換，每張顯示 MAPCODE 的行程卡片都必須可點擊連到 Mapion，並以該卡片實際顯示的完整 MAPCODE 搜尋地圖。查詢必須保留分組空格及 `*` HR 尾碼並正確 URL encode；不得用卡片座標取代 MAPCODE 搜尋，也不得為連結新增 MAPCODE→座標轉換。採已實測的 `mapcode:` 搜尋 query 深連結形式。
+
+**本輪官方資料查證（2026-12-23；補充分段結構確認）**
+- Mapion 官方「マップコードで探す／マップコードを調べる」說明：搜尋 MAPCODE 時必須連同半形空格及 `＊`（星號）輸入；Mapion 地圖頁另可顯示該地圖中心點 URL 與 MAPCODE。來源：https://help.mapion.co.jp/search/mapcode.html 。
+- Mapion 官方「マップコードについて」說明：Mapion 可直接依 MAPCODE 搜尋，也可由地圖／電話帳查詢 MAPCODE；官方描述 MAPCODE 為 6～12 位數字的定位碼。來源：https://help.mapion.co.jp/map/benri/mapcode.html 。
+- **Mapion 官方搜尋能力（已確認）：** 官方說明指出，網站上方搜尋表單可切換「マップコード」，輸入 6～12 位數字後即可移動至該代碼所示地圖；搜尋必須保留半形空格及 `＊`。來源：https://help.mapion.co.jp/search/mapcode.html 及 https://help.mapion.co.jp/map/benri/mapcode.html 。
+- **Mapion 現行前端流程（以 2026-12-23 實際頁面及其載入的 `localsearchbox.js?202103` 核對）：** 使用者選擇「マップコード」分頁並提交後，Mapion 前端將原始輸入送至同源 endpoint `/f/mapion/api/mapcode.html?mcode=...`（JSONP）；成功取得 `nl`／`el` 後，由 Mapion 前端套用其自身座標校正，再導向 `/m2/17.00/{latitude}/{longitude}/0/0`。因此網站確實是接受 MAPCODE 搜尋，並由 Mapion 自己完成後續定位流程；本專案不需要自製 MAPCODE→座標演算法。
+- **真實搜尋操作驗證：** 在獨立 Mapion 瀏覽器分頁選取「マップコード」模式、輸入 `553 075 767*74` 並提交，Mapion 導向 `https://www.mapion.co.jp/m2/17.00/26.694320/127.878162/0/0`，畫面位於沖繩縣國頭郡本部町字石川（美麗海水族館周邊）。此證明 Mapion UI 可按完整含空格及 HR 尾碼的碼值完成搜尋。
+- **Mapion endpoint 抽樣（2026-12-23）：** 以頁面同源請求觀察 Mapion 搜尋程式使用的 JSONP endpoint：`553 075 767*74` 及 `60 635 628*37` 均回傳非空座標 payload；`553 075 767*8`、`*88` 亦有回應，`*89`、`*90`、`*99` 為 HTTP 200 但 body 空白。無星號的 `553 075 767` 也有回應。這是對 Mapion 目前未公開 endpoint 的行為觀察，不是官方公開 API 契約，不能直接當作穩定的產品整合介面。
+- **Mapion 一鍵搜尋深連結（已由官方範例及實際瀏覽器操作驗證）：** 新版 Mapion 官方 WebView Help 在「場所を検索する」及「マップコードの検索方法」明確要求以 `mapcode:` 前綴搜尋，並提供東京站範例的實際連結：https://www.mapion.co.jp/m2/15.00/35.681045/139.767058/0/0?q=mapcode%3A+647+313 。這代表可透過地圖頁 query `q=mapcode:+{完整MAPCODE}` 觸發 Mapion 自己的搜尋流程，不需本專案呼叫未公開 endpoint，也不需本專案把 MAPCODE 轉成座標。
+- **真實深連結測試（2026-12-23）：** 使用相同的官方 URL 結構，刻意把 path 中心座標先設成東京，query 改為 `mapcode: 553 075 767*74`，Mapion 載入後自動將 URL 改為 `/m2/15.00/26.694320/127.878000/0/0?q=mapcode: 553 075 767*74`，實際地圖轉到美麗海水族館周邊；再以 `mapcode: 60 635 628*37` 測試，Mapion 自動轉至 `/m2/15.00/34.350657/134.046908/0/0`，對應高松 fixture。兩筆都證明 q query 會由 Mapion 解析並自動定位，path 原先座標不會取代成功的 MAPCODE 搜尋。
+- **無結果的失敗表現：** 以 `553 075 767*99` 測試，Mapion 未能解析該查詢，沒有顯示明確的 MAPCODE 無效錯誤，而是回到預設東京地圖位置。因此 PWA 只能提供 Mapion 搜尋連結供使用者核對，不能因為頁面成功開啟就宣稱查詢成功；手動欄位的輸入格式阻擋仍需在 PWA 保存前完成。
+- **DENSO 官方分段結構與示例圖（2026-12-23 已查證）：** DENSO 官方英文說明確認 Zone → Block → Unit 三段順序、日本全境 1,162 Zones、每 Zone 900 Blocks、每 Block 900 Units，並說明 MAPCODE 為 6～12 位數字；官方示例圖顯示 `6 180 013*70`、`6 122 454*55`、`4 348 423*75`、`12 644 207*03`，可辨識為 Zone（1～2 位示例）＋Block（3 位）＋Unit（3 位）及可選 HR。官方英文頁未公開逐條列出所有 Zone 位數及區域編號上限；Zone 0～1161（四位數內）依 1,162 個 Zone 的連續編號解讀，Block／Unit 000～899 依每個母層各 900 個子格解讀。DENSO 對印刷／網站顯示建議在三層之間使用半形空格。來源：https://www.denso-solution.com/mapcode/en/whats.html 及示例圖 https://www.denso-solution.com/mapcode/img/whats/exam_image.jpg ，以及 https://www.denso-solution.com/mapcode/ad.html 。
+- **Mapion 現行網站輸入檢查（實際載入 localsearchbox.js?202103）：** Mapion 表單只對星號後綴套用 ^[^*]*$|^[^*]*\\*[0-8]{1,2}$，並顯示「* 以後請指定 0–8 的數值，最多 2 位」。這段檢查沒有驗證星號前是否全為數字、基碼長度、Zone／Block／Unit 分組或空格位置。因此這只是 Mapion UI 的局部輸入限制，不是完整 MAPCODE 驗證器，更不能據此宣稱 DENSO 全規格就是 [0-8]{1,2}。
+- **Mapion 同源查詢 endpoint 抽樣（非公開 API，不可作為產品整合契約）：** 直接讀取 Mapion 頁面載入的搜尋程式並於同源瀏覽器執行 GET。抽樣結果：1、12345、123456 至 123456789 均回傳非空座標 payload；1234567890、11～13 位測試字串回空 payload。基碼 553 075 767 與未分組 553075767 都回非空 payload。HR *7、*07、*8、*08、*88 及甚至 *000 都曾回非空 payload；*89、*90、*99、雙星號與全形字元樣本回空 payload。注意：這是未公開 endpoint 的觀察；Mapion UI 會拒絕三位尾碼 *000，但 endpoint 仍回資料，證明 endpoint 的解析能力不能代替 UI／產品規格。另，數字字串回傳座標不表示該字串是有效、符合 DENSO 正式規格或指向預期地點。
+- **手動輸入驗證矩陣（依使用者 Accepted 決策）：** 僅接受 `Zone Block Unit` 三組完整格式；Zone 必須存在，為 1～4 位且數值 0～1170（依使用者實測上限）；Block、Unit 必須各 3 位且數值 000～899。基碼總位數 7～10 位。HR `*N`／`*NN` 依 Mapion UI 現行輸入限制。全形數字與星號先明確轉為半形並即時顯示；其他非允許字元及錯誤分隔拒絕。自動回傳碼仍原樣保存，不套用手動欄位正規化或猜測分組。
+
+  | 測試類型 | 樣本 | 候選結果 | 理由 |
+  |---|---|---|---|
+  | 缺少 Zone | 000 000 | 格式拒絕 | 手動輸入強制要求 Zone／Block／Unit 三組完整 |
+  | Zone 最大值邊界 | 1170 899 899 | 格式接受 | Zone 採使用者實測上限 1170；Block／Unit 最大 899 |
+  | Block／Unit 不足三位 | 12 34 | 格式拒絕 | Block、Unit 必須各 3 位 |
+  | Zone 超過範圍 | 1171 000 000 | 格式拒絕 | 超過本產品手動輸入上限 1170 |
+  | 完全無空格 | 553075767 | 格式拒絕 | 使用者定案：必須分段 |
+  | 有 Zone 三段 | 553 075 767 | 格式接受 | Zone／Block／Unit 各段明確 |
+  | HR 兩位 | 553 075 767*74 | 格式接受 | 現有真實 fixture；Mapion UI 搜尋成功 |
+  | 缺少 Zone | 742 770 | 格式拒絕 | 不接受兩組格式，Zone 不可省略 |
+  | 非半形分隔 | 553　075 767 | 格式拒絕 | 不接受全形空格 |
+  | HR 三位 | 553 075 767*000 | 格式拒絕 | Mapion UI 限制最多兩位 |
+  | 重複星號 | 553 075 767**74 | 格式拒絕 | 非 Mapion UI 接受形式，endpoint 無結果 |
+  | 全形字元 | ５５３ ０７５ ７６７＊７４ | 即時正規化後接受格式檢查 | 欄位顯示 `553 075 767*74`；再套用分段與 HR 驗證 |
+  | 非數字 | 553 ABC 767 | 格式拒絕 | 基碼只接受數字 |
+  | 空白 | 空字串 | 不套用手動碼 | 沿用自動轉換規則 |
+
+- **格式與解析界線：** 本產品手動輸入依使用者 Accepted 規格採嚴格三段驗證；Mapion endpoint 對不符合本產品格式的短數字或無分組字串仍可能回傳座標，不可據此放寬手動欄位。Mapion UI 的 HR 尾碼限制是目前可觀察的輸入相容規則，不等同所有車機對 HR 的支援保證。
+- **現有資料契約影響（唯讀檢查）：** src/types/trip.ts 的 ItineraryItem 目前只有 mapCode?: string，沒有手動／自動來源欄位；src/utils/mapCodeConversion.ts 的背景回寫在座標及 Place ID 相符後直接寫入 mapCode，沒有檢查手動來源。若要保證手動值不被任何自動流程覆寫，實作時必須設計可持久化來源識別／明確手動欄位，並在所有轉換入口與最終回寫守門；不能只在表單 UI 阻止觸發。此處僅為現有程式結構影響評估，沒有修改程式。
+- **MAPCODE 正規化界線：** 手動輸入僅將全形數字、全形星號轉為半形並即時呈現；Zone／Block／Unit 分組不自動猜測或插入，必須依手動輸入的明確空格切分。Mapion query 使用完整顯示值並完整 URL encode。自動轉換結果維持原樣保存。
+- **自動轉換驗證界線：** 自動轉換碼沿用現有 provider 回傳值原樣保存與呈現，不套用手動輸入的強制分段格式化，也不因 Mapion endpoint 回應就宣稱其來源碼或座標經過額外驗證。手動格式規則僅管使用者手動欄位。
+
+**修正前一輪評估的錯誤建議**
+- 前一輪曾建議點擊 MAPCODE 後以卡片原始 WGS84 座標開啟 Mapion 地圖；此做法只能顯示原座標附近地圖，無法驗證手動輸入的 MAPCODE 是否指向相同位置，與使用者原始目的不符。此建議撤回。
+- 後續設計應以完整 MAPCODE 字串（保留分組半形空格、`*` 及 HR 尾碼）作為 Mapion 搜尋輸入；不需新增 MAPCODE→座標轉換功能。已確認的官方 `mapcode:` query 深連結應同時套用手動碼與自動碼，不能只連結其中一種來源。
+
+**Accepted 規格與驗收矩陣**
+1. **分組空格必填：** 手動基碼唯一格式為 `Zone Block Unit`；Zone 不可省略，為 1～4 位且數值 0～1170（依使用者手動測試邊界）；Block／Unit 各固定 3 位、數值 000～899。各組間必須且只能一個半形空格。禁止無空格、前後空白、連續空格、Tab、全形空格或其他分隔。
+2. **輸入字元正規化：** 全形數字及全形星號輸入時自動轉成半形，且欄位應即時顯示轉換後結果；不得靜默轉換而讓使用者看不到實際保存值。其餘非允許字元拒絕。
+3. **基碼與 HR：** 手動基碼為 7～10 位，且必須包含 Zone、Block、Unit 三組。HR 使用半形星號後 1～2 位數字，每位限 0～8，依 Mapion 現行 UI 輸入檢查；此限制不宣稱為所有 DENSO 車機的完整 HR 相容規格。
+4. **手動／自動來源識別：** 現有 `ItineraryItem` 只有 `mapCode?: string`，並無來源欄位。實作設計須決定最小可持久化的手動／自動識別，涵蓋舊卡片相容、地點變更、複製卡片、清除手動值、同步及衝突合併。
+5. **自動轉換抑制：** 手動值非空時，保存後背景轉換、人工重試、setup-required 檢查及任何其他轉換入口均不得啟動，且最終背景回寫必須再檢查手動來源。清空手動值後才恢復既有 `selfGuided + JPY + saved card + valid final coordinates` 自動流程。
+6. **Mapion 連結（對手動與自動碼一體適用）：** 每張卡片只要顯示 MAPCODE，就將顯示中的完整碼值作為 Mapion 搜尋 query，保留必填分組空格與 HR 星號，完整 URL encode。採已驗證的 `q=mapcode:+{encoded MAPCODE}` 深連結。不得以原始卡片座標代替碼值搜尋，不新增本專案的 MAPCODE→座標轉換；新舊自動碼均必須具有相同連結行為。
+7. **卡片呈現：** MAPCODE 數字放大 50%；所有顯示中的手動碼與自動碼均可點擊開啟 Mapion 新分頁；無碼時不顯示連結。不得與既有「查看地圖」按鈕事件互相攔截，外部連結使用安全的 opener 防護。
+8. **驗收：** 手動輸入格式邊界／分組矩陣測試、全形轉半形即時顯示、非法字元阻止保存、手動優先且零轉換呼叫、背景競態不得覆寫手動碼、刷新及跨裝置持久化、清除手動值恢復自動流程、手動及自動 MAPCODE 皆產生正確 Mapion query、新舊碼含 HR／空格的 URL encoding、手機／桌面字體及卡片互動測試。
+
+**授權與工作界線**
+- 使用者於 2026-12-23 明確授權開始實作本記錄中的三項 MAPCODE 功能：手動輸入與嚴格格式驗證、手動值優先及自動轉換抑制、手動／自動 MAPCODE 共用 Mapion 深連結。
+- 本次授權涵蓋應用程式程式碼、型別、必要同步欄位與對應測試；不包含 DB／migration、Secrets、Edge Function、Extension、部署、commit 或 push。
+- 實作採最小持久化來源識別：既有 `mapCode` 保存實際顯示值，新增可選 `mapCodeSource`（`manual`／`automatic`）；舊資料缺值維持相容，並在同步合併時將值與來源視為同一欄位群組。
+- 實作驗收仍須符合上述輸入驗證矩陣、手動值跨裝置保存／清除後恢復自動流程、背景競態不得覆寫手動值，以及手動與自動碼均以完整顯示值開啟 Mapion。
+- 不得因本次實作授權擴大為發布或遠端操作；完成程式修改與本機驗證後另行回報。
+
+**實作結果（2026-12-23；LOCAL PASS）**
+- 手動輸入：新增全形數字／星號即時轉半形、嚴格 `Zone Block Unit` 三組格式與範圍驗證；非法值在保存前阻止，空白代表清除手動值。
+- 來源優先：新增可選 `mapCodeSource`，手動值在背景轉換入口及最新資料回寫兩處均受保護；手動碼不因地點文字變更而被自動清除；清空手動碼後恢復原自動流程。舊卡片缺少來源欄位仍可正常沿用既有自動碼。
+- 同步與複製：`mapCode` 與 `mapCodeSource` 在跨裝置衝突合併中視為同一欄位群組；複製卡片會一併清除碼值及來源，避免把原卡片位置碼帶到新卡片。
+- Mapion 連結：卡片顯示碼值改為新分頁連結，使用完整顯示字串作為 `mapcode:` query，保留空格及 HR 星號；字體由原 12px 提升至 18px（增加 50%）。
+- 新增 `scripts/test-mapcode-manual-input.test.mjs`，並擴充既有 MAPCODE contract tests；`npm run test:mapcode-contracts`：37/37 PASS。
+- TypeScript app／node 檢查 PASS；本次變更檔案 ESLint PASS；完整 `npm run build` PASS（含既有 release-history／版本驗證、PWA build 與 postbuild browser-security／weather bundle 驗證）；`git diff --check` PASS。
+- 未修改 DB／migration、Secrets、Edge Function 或 Extension；未部署、未 commit／push。瀏覽器實機操作與跨裝置實際同步驗收尚未執行。
+
 ### 2026-12-22 — 淘汰 MapCode ZIP 交付，保留 EXE 封裝來源（LOCAL CONTRACT PASS；實際重新封裝待驗證）
 
 **決策執行範圍**
@@ -2375,9 +2453,14 @@
 - 原 ZIP 解包封裝目錄及既有 Host → Runner → Bridge → Headless Chrome → Mapion 成功證據仍保留於歷史紀錄；本次沒有依賴 ZIP 本身來產生 EXE。
 - 未部署、未操作 DB／Secrets／Edge Function、未 commit／push。
 
-**下一步**
-- 2026-12-22 已核對目前執行程式及 PWA 安裝入口只引用 `Travel-Companion-MapCode-Setup.exe`；專案程式、測試及建置腳本不再引用舊 ZIP。唯一現存舊 ZIP 位於 `public/downloads/Travel-Companion-MapCode-Windows-x64.zip`，64,686,850 bytes，已移除。刪除前先複製至公司主機 TEMP，備份檔 `Travel-Companion-MapCode-Windows-x64-before-zip-retirement-20261222.zip`，SHA-256 `5D55F31969639DF7371A6BA1A1E3DA03ADEE7801D445BDA2D66AABC52BBF1940`，備份與原檔 bytes／SHA-256 一致。
-- 下一步核對 `tools/mapcode-desktop/dist/Travel-Companion-MapCode-Windows-x64/`（目前約 164.96 MB）是否需長期留在工作目錄，或改為每次封裝後保留 EXE、移除可重建的中間來源目錄；此項須分析 `build-installer.mjs`、Inno Setup 輸入要求及日後單獨重編 EXE 能力後再提議，不先刪除。
+**後續清理決議與執行（2026-12-23，本機 HOWARD-NEWPC）**
+- 使用者核准清除可重新產生的封裝中間產物，保留原始碼、測試及最終 Setup EXE。
+- 清理前 `npm --prefix tools/mapcode-desktop test`：10/10 PASS；Node v22.23.2、npm 10.9.8。測試未產生 coverage、test-results 等額外測試輸出目錄。
+- 已刪除 `tools/mapcode-desktop/dist/Travel-Companion-MapCode-Windows-x64/`、`mapcode-native-host.exe`、`mapion-coordinate-bridge.exe`、`mapion-headless-runner.exe` 及舊 `Travel-Companion-MapCode-Windows-x64.zip`。共清除約 329 MB 可重建產物；`dist/` 現僅保留 `Travel-Companion-MapCode-Setup.exe`。
+- `host/`、`extension/`、`installer/`、`tests/`、建置腳本、`package.json`、`package-lock.json` 均保留。Chrome Extension 的 unpacked 來源仍須供 Chrome 載入，不屬於可刪除的 EXE 中間檔。
+- 驗證界線：未重跑 build，避免再次生成剛清除的封裝產物；既有測試結果通過，且測試本身未留下可見測試輸出資料夾。日後重新封裝必須先執行 `npm --prefix tools/mapcode-desktop run build:host` 再執行 installer build（或 `npm --prefix tools/mapcode-desktop run build:all`），不能只直接編譯 Inno Setup。
+- **正式 EXE 雜湊差異提醒：** 清理前本機 `tools/mapcode-desktop/dist/Travel-Companion-MapCode-Setup.exe` 為 16,211,573 bytes、SHA-256 `B3D935ED4CCBA6EEB743B2487E9C40171018D7F693A86D8B4BAB939B67BE6D25`；`public/downloads/Travel-Companion-MapCode-Setup.exe` 為 16,216,780 bytes、SHA-256 `F349C2919F102F4EF23150A999720FE2D346E0E4BFC2C3EC6D366167B955F387`。兩者不一致，且均不同於先前紀錄的 16,212,370 bytes／`08A991...`；本次均未覆寫或刪除，需另行查明來源差異。
+- 最終確認：`git diff --check` PASS；`git status --short` 僅顯示本決策文件既有未提交修改；未 commit／push、未部署、未修改 DB／Secrets／Edge Function。
 
 ### 2026-12-21 — M-02 MapCode Windows x64 桌面安裝套件與 PWA 下載入口（LOCAL BUILD PASS）
 
@@ -2508,7 +2591,7 @@
 - 更新 `tools/mapcode-desktop/tests/installer-contract.test.mjs`，驗證兩階段先後次序、系統模態、Chrome 新分頁導頁參數、使用者核准文案及不呼叫 Explorer。
 - 驗證：`node --test tests/installer-contract.test.mjs` 10/10 PASS；`npm run build:all` 完整完成，Host／Runner／Bridge 三個執行檔重建及 Inno Setup 7.1.1 編譯 PASS。封裝內 VBS bytes 起始 `FF-FE-4F-00`，確認單一 UTF-16LE BOM；核對新版標題、全部核准文案、系統模態設定及 Chrome 導頁參數，且無 Explorer／Shell.Application 呼叫。
 - 新版 `Travel-Companion-MapCode-Setup.exe` 為 16,214,159 bytes，SHA-256 `31569BBA8B79F18E796E88B959CBF2E10FF258DF9A5318C5C220B7E935778C28`；已複製至原有 `public/downloads/Travel-Companion-MapCode-Setup.exe`，並核對 dist／public SHA-256 完全一致。保留既有下載路徑，沒有改動「載入未封裝項目」自動開啟正確資料夾的實作。
-- **尚待使用者實機驗收：** 需以新版安裝器確認先按 Inno Setup「完成」後才顯示引導、Chrome 原程序接管新分頁、第二階段提示持續置頂，以及「載入未封裝項目」仍自動選到正確 Extension 資料夾。尚未重新安裝驗收；未部署、未操作資料庫、未 commit／push。
+- **實機驗收完成（2026-12-23，使用者回報）：** 使用者已確認目前可正常從 PWA 下載安裝檔、執行安裝無異常，且重新轉換功能正常。此回報覆蓋先前「重新安裝及轉換仍待使用者驗收」的狀態；安裝器 1.1.0 實際下載／安裝與再次轉換流程可記為使用者端驗收通過。Chrome 引導各子步驟（原 Chrome 程序接管新分頁、第二階段提示置頂、Extension 資料夾自動定位）未逐項獨立回報，不另宣稱逐項通過。此為使用者實機回報，非本代理重複執行安裝；未部署、未操作資料庫、未 commit／push。
 
 ### 2026-12-22 — 修正每日行程首頁卡片多餘空白 footer
 
@@ -2558,3 +2641,11 @@
 - 新安裝器大小 16,216,780 bytes；FileVersion `1.1.0.0`、ProductVersion `1.1.0`；SHA-256 `F349C2919F102F4EF23150A999720FE2D346E0E4BFC2C3EC6D366167B955F387`。已直接取代 `public/downloads/Travel-Companion-MapCode-Setup.exe` 舊檔，不保留舊版備份；dist 與 public 產物 SHA-256 完全一致，PWA 下載路徑不變。
 - 驗證：桌面 installer contract 10/10 PASS；MapCode contracts 28/28 PASS；MapCode prototypes 27/27 PASS；`git diff --check` PASS。build:all exit code 0。
 - 僅完成建置與公開下載檔案替換；未執行安裝程式、未寫入 HKCU Registry、未移除既有安裝、未部署 PWA、未操作資料庫、未 commit／push。實際升級安裝及 Chrome Native Messaging／Mapion 實機驗收仍待執行。
+
+### 2026-12-23 — MAPCODE 手動輸入功能與 V3.11.37 候選版本固定
+
+- 使用者已授權三項功能實作：手動 MAPCODE 輸入及嚴格驗證；手動碼優先並抑制自動轉換；手動／自動 MAPCODE 均提供 Mapion 完整碼值搜尋連結。
+- 實作包含 `mapCodeSource` 來源標記、全形數字／星號即時正規化、Zone／Block／Unit／HR 格式及範圍驗證、手動值保護與清除後恢復自動轉換、同步欄位原子合併及複製卡片清除舊碼來源。
+- 驗證：`npm run test:mapcode-contracts` 37/37 PASS；`npx tsc -p tsconfig.app.json --noEmit`、`npx tsc -p tsconfig.node.json --noEmit`、變更檔 ESLint（`--max-warnings 0`）、完整 `npm run build`、`git diff --check` 均 PASS。瀏覽器手動操作及實際跨裝置同步尚未驗收。
+- 依使用者要求，本次將此未部署內容固定為 **V3.11.37 候選版本**；`package.json`、`package-lock.json`、`public/app-version.json` 與路線圖／現況文件同步更新。`public/app-version.json` 的 `releaseDate` 暫保留最近正式發布日 2026-12-18，待使用者決定正式發布時間時再更新。
+- 本次僅準備並提交／推送 `develop` Git source；不建立 tag、不合併 `main`、不部署 GitHub Pages／Supabase／Edge Function。正式發布時間待使用者完成本機驗證後決定。

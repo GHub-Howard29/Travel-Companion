@@ -139,6 +139,7 @@ export const createItineraryCopy = (
   delete copy.travelToNext;
   // A copied card has a new identity. Never duplicate the source location MapCode.
   delete copy.mapCode;
+  delete copy.mapCodeSource;
   return copy;
 };
 

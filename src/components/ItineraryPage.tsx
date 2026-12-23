@@ -49,6 +49,12 @@ import {
 } from "../utils/viewportUtils";
 import { trimRichText } from "../utils/richText";
 import {
+  buildMapionMapCodeSearchUrl,
+  isManualMapCode,
+  normalizeManualMapCodeInput,
+  validateManualMapCode,
+} from "../utils/mapCodeManual";
+import {
   formatCompleteNumericTimeInput,
   isDepartureBeforeArrival,
   sortItineraryItemsByTime,
@@ -669,12 +675,12 @@ export const ItineraryPage = ({
   const runMapCodeConversionForSavedCard = useCallback(async (card: ItineraryItem) => {
     const cardId = card.id;
     const placeId = card.place?.placeId;
-    if (!mapCodeEligibleRef.current || !cardId || !placeId) return;
+    if (!mapCodeEligibleRef.current || !cardId || !placeId || isManualMapCode(card)) return;
     const initialTrip = tripRef.current;
     const initialCard = Object.values(initialTrip.content.daysData)
       .flatMap(items => Array.isArray(items) ? items : [])
       .find(item => item.id === cardId);
-    if (!initialCard || initialCard.place?.placeId !== placeId) return;
+    if (!initialCard || initialCard.place?.placeId !== placeId || isManualMapCode(initialCard)) return;
 
     const requestId = crypto.randomUUID();
     mapCodeRequestIdsRef.current.set(cardId, requestId);
@@ -2225,7 +2231,7 @@ export const ItineraryPage = ({
       if (!saveResult.localSaved) throw new Error("目前無法完成複製保存，請確認編輯權限後再試一次。");
       if (isMapCodeEligible) {
         copiedCards.forEach(card => {
-          if (card.place?.placeId) void runMapCodeConversionForSavedCard(card);
+          if (card.place?.placeId && !isManualMapCode(card)) void runMapCodeConversionForSavedCard(card);
         });
       }
       setAutoRouteError(routeFailures > 0
@@ -3382,6 +3388,12 @@ export const ItineraryPage = ({
     }
 
     setItemSaveError(null);
+    const manualMapCodeError = validateManualMapCode(draft.mapCodeSource === "manual" ? draft.mapCode ?? "" : "");
+    if (draft.mapCodeSource === "manual" && draft.mapCode !== undefined && draft.mapCode !== "" && manualMapCodeError) {
+      setItemSaveError(manualMapCodeError);
+      requestAnimationFrame(() => focusAndRevealControl("itinerary-manual-mapcode-input"));
+      return;
+    }
     const dayKey = String(activeDay);
     const stableDaysData = ensureItineraryDaysDataIds(trip.content.daysData);
     const currentEvents = stableDaysData[dayKey] ?? [];
@@ -3452,7 +3464,10 @@ export const ItineraryPage = ({
       previousItem.place?.placeId !== nextEvent.place?.placeId ||
       (previousItem.mapCode && !nextEvent.mapCode)
     ));
-    if (mapCodeLocationChanged) delete nextEvent.mapCode;
+    if (mapCodeLocationChanged && nextEvent.mapCodeSource !== "manual") {
+      delete nextEvent.mapCode;
+      delete nextEvent.mapCodeSource;
+    }
     if (nextEvent.travelKind === "flight") {
       delete nextEvent.travelToNext;
       delete nextEvent.travelModeToNext;
@@ -3570,7 +3585,7 @@ export const ItineraryPage = ({
         },
       });
       const isNewConfirmedPlaceCard = editingIndex === null && Boolean(nextEvent.place?.placeId);
-      if (isMapCodeEligible && nextEvent.place?.placeId &&
+      if (isMapCodeEligible && nextEvent.place?.placeId && !isManualMapCode(nextEvent) &&
           (isNewConfirmedPlaceCard || mapCodeLocationChanged)) {
         void runMapCodeConversionForSavedCard(nextEvent);
       }
@@ -3684,6 +3699,8 @@ export const ItineraryPage = ({
 
   const renderItemForm = (isInlineEdit: boolean) => {
     const errorIdPrefix = isInlineEdit ? `edit-${editingIndex}` : "create";
+    const manualMapCodeValue = draft.mapCodeSource === "manual" ? draft.mapCode ?? "" : "";
+    const manualMapCodeError = validateManualMapCode(manualMapCodeValue);
 
     return (
       <div
@@ -3857,7 +3874,8 @@ export const ItineraryPage = ({
               updateDraft({
                 location,
                 place: undefined,
-                mapCode: undefined,
+                mapCode: isManualMapCode(draft) ? draft.mapCode : undefined,
+                mapCodeSource: isManualMapCode(draft) ? "manual" : undefined,
                 travelToNext: undefined,
               });
               setIsPlaceDecisionPending(Boolean(location.trim()));
@@ -3901,6 +3919,36 @@ export const ItineraryPage = ({
             帶入活動標題
           </button>
         </div>
+
+        {isMapCodeEligible && (
+          <label className="block space-y-1">
+            <input
+              id="itinerary-manual-mapcode-input"
+              value={manualMapCodeValue}
+              onChange={(event) => {
+                const value = normalizeManualMapCodeInput(event.target.value);
+                updateDraft({
+                  mapCode: value || undefined,
+                  mapCodeSource: value ? "manual" : undefined,
+                });
+              }}
+              placeholder="可手動輸入 MapCode"
+              aria-label="手動輸入 MapCode"
+              aria-invalid={Boolean(manualMapCodeValue && manualMapCodeError)}
+              aria-describedby={manualMapCodeValue && manualMapCodeError ? "itinerary-manual-mapcode-error" : undefined}
+              className={`w-full rounded-lg border px-3 py-2 text-base focus:outline-none focus:ring-2 sm:text-sm ${
+                manualMapCodeValue && manualMapCodeError
+                  ? "border-rose-400 focus:ring-rose-400"
+                  : "border-slate-200 focus:ring-emerald-500"
+              }`}
+            />
+            {manualMapCodeValue && manualMapCodeError && (
+              <span id="itinerary-manual-mapcode-error" className="block text-xs text-rose-700" role="alert">
+                {manualMapCodeError}
+              </span>
+            )}
+          </label>
+        )}
 
         {isPlaceSearchOpen && (
           <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm" aria-label="確認地點">
@@ -4852,12 +4900,24 @@ export const ItineraryPage = ({
                     <>
                       {(() => {
                         const optimisticValue = persistedMapCodeByCardId[event.id ?? ""];
-                        const mapCodeValue = optimisticValue && event.place?.placeId && optimisticValue.placeId === event.place.placeId
+                        const mapCodeValue = event.mapCodeSource !== "manual" && optimisticValue && event.place?.placeId && optimisticValue.placeId === event.place.placeId
                           ? optimisticValue.value
                           : event.mapCode;
                         const uiState = mapCodeUiStateByCardId[event.id ?? ""];
                         if (mapCodeValue) {
-                          return <span className="min-w-0 break-all text-xs font-semibold tracking-wide text-slate-700" data-mapcode-row data-mapcode-value>{mapCodeValue}</span>;
+                          return (
+                            <a
+                              href={buildMapionMapCodeSearchUrl(mapCodeValue)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-mapcode-row
+                              data-mapcode-value
+                              data-mapcode-link
+                              className="min-w-0 break-all text-[1.125rem] font-semibold tracking-wide text-slate-700 underline decoration-slate-300 underline-offset-2 hover:text-emerald-700"
+                            >
+                              {mapCodeValue}
+                            </a>
+                          );
                         }
                         if (!isOrderMode && uiState === "pending") {
                           return <span className="text-slate-500" role="status" aria-live="polite">轉換中</span>;

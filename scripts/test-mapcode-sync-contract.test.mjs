@@ -77,6 +77,17 @@ test('legacy ID normalization preserves optional mapCode when present', () => {
   assert.equal(normalized['1'][0].mapCode, 'Mapion original value');
 });
 
+test('manual MapCode and source survive cloud merge as one atomic field group', () => {
+  const base = { '1': [baseCard] };
+  const local = { '1': [{ ...baseCard, title: '本機標題' }] };
+  const cloud = { '1': [{ ...baseCard, mapCode: '553 075 767*74', mapCodeSource: 'manual' }] };
+  const result = mergeItineraryDaysData(base, local, cloud);
+  assert.equal(result.status, 'merged');
+  assert.equal(result.daysData['1'][0].mapCode, '553 075 767*74');
+  assert.equal(result.daysData['1'][0].mapCodeSource, 'manual');
+  assert.equal(result.daysData['1'][0].title, '本機標題');
+});
+
 test('full daysData equality detects MapCode addition, modification, and clearing', () => {
   const withoutMapCode = { '1': [baseCard] };
   const withMapCode = { '1': [{ ...baseCard, mapCode: 'Mapion value' }] };

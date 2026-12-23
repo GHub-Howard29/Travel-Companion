@@ -37,7 +37,8 @@ export const updateCardMapCodeInLatestTrip = (
     }
   }
 
-  if (!targetDayKey || !targetCard || targetCard.place?.placeId !== result.placeId) return null;
+  if (!targetDayKey || !targetCard || targetCard.place?.placeId !== result.placeId ||
+      (targetCard.mapCodeSource === "manual" && typeof targetCard.mapCode === "string" && targetCard.mapCode.length > 0)) return null;
 
   const currentDayItems = latestTrip.content.daysData[targetDayKey];
   if (!Array.isArray(currentDayItems)) return null;
@@ -45,7 +46,7 @@ export const updateCardMapCodeInLatestTrip = (
   return {
     ...latestTrip.content.daysData,
     [targetDayKey]: currentDayItems.map(item => item.id === result.cardId
-      ? { ...item, mapCode: result.mapCode }
+      ? { ...item, mapCode: result.mapCode, mapCodeSource: "automatic" as const }
       : item),
   };
 };

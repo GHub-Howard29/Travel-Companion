@@ -14,6 +14,16 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.36",
+    date: "2026-12-18",
+    isMandatoryRelease: false,
+    notes: [
+      "修正既有旅程封面 metadata-only CAS 保留原始 DB daysData snapshot，維持 ADR-001 Save RPC 保護。",
+      "封面 metadata 保存失敗時，依 ADR-007 cleanup intent 安全清理未引用的新圖片。",
+      "BUG044 正式旅程保存／重新載入 E2E 仍待使用者驗收。",
+    ],
+  },
+  {
     version: "3.11.35",
     date: "2026-12-18",
     isMandatoryRelease: false,

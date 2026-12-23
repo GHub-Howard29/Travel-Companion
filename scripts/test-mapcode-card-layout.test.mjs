@@ -54,11 +54,11 @@ test("homepage hides the otherwise-empty card footer while management keeps its 
     "homepage failed-state retry must share the description action row");
 });
 
-test("saving a card clears MapCode when its location text or confirmed place changes", () => {
-  assert.match(source, /location,\s*place: undefined,\s*mapCode: undefined,\s*travelToNext: undefined/,
-    "typing or clearing location text must clear the draft's old MapCode and confirmed place");
-  assert.match(source, /mapCodeLocationChanged[\s\S]{0,300}delete nextEvent\.mapCode/,
-    "location changes must explicitly remove the persisted MapCode field");
-  assert.match(source, /mapCodeLocationChanged[\s\S]{0,500}runMapCodeConversionForSavedCard\(nextEvent\)/,
-    "a changed location with a confirmed place must trigger conversion after save");
+test("location edits clear automatic MapCode but preserve a manually supplied MapCode", () => {
+  assert.match(source, /location,\s*place: undefined,\s*mapCode: isManualMapCode\(draft\) \? draft\.mapCode : undefined,\s*mapCodeSource: isManualMapCode\(draft\) \? "manual" : undefined/,
+    "typing or clearing location text must preserve manual input but clear an automatic value");
+  assert.match(source, /mapCodeLocationChanged && nextEvent\.mapCodeSource !== "manual"[\s\S]{0,180}delete nextEvent\.mapCode/,
+    "location changes must explicitly remove only automatic MapCode values");
+  assert.match(source, /mapCodeLocationChanged\)\) \{[\s\S]{0,100}runMapCodeConversionForSavedCard\(nextEvent\)/,
+    "a changed location with no manual MapCode must trigger conversion after save");
 });

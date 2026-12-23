@@ -80,6 +80,12 @@ test('rejects ambiguous duplicate card IDs instead of writing to an arbitrary ca
   );
 });
 
+test('background Mapion writeback cannot replace a persisted manual MapCode', () => {
+  const latest = trip({ '1': [card({ mapCode: '553 075 767*74', mapCodeSource: 'manual' })] });
+  assert.equal(updateCardMapCodeInLatestTrip(latest, result, coords, coords), null);
+  assert.equal(latest.content.daysData['1'][0].mapCode, '553 075 767*74');
+});
+
 test('coordinate comparison uses six decimal rounding for both axes', () => {
   assert.equal(
     coordinatesMatchAtSixDecimals(coords, { latitude: 34.3506884, longitude: 134.0469336 }),

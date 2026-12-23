@@ -1,18 +1,19 @@
 /** App 發布版本設定；須與 public/app-version.json 保持一致。 */
-export const APP_VERSION = "3.11.36";
+export const APP_VERSION = "3.11.37";
 
 /**
  * 最近一次已發布版本；此版本必須存在於 versionHistory.ts。
  * production build 會驗證這個規則，避免升版後遺漏版本歷史。
  */
-export const PREVIOUS_RELEASE_VERSION = "3.11.35";
+export const PREVIOUS_RELEASE_VERSION = "3.11.36";
 
 export const RELEASE_DATE = "2026-12-18";
 
 export const RELEASE_NOTES = [
-  "DEBUG 診斷版本，不強制更新。",
-  "修正既有旅程封面 metadata-only CAS 將 sanitizer 修改後的 daysData 寫回資料庫，改為保留原始 DB daysData snapshot，維持 ADR-001 Save RPC 保護。",
-  "既有旅程封面上傳後若 metadata 保存失敗，先回讀雲端引用，再透過 ADR-007 cleanup intent 安全清理未引用的新圖片；無法確認時保留圖片並提示，不冒險刪除。"
+  "V3.11.37 候選版本，尚未部署或正式發布；待使用者完成本機驗證後決定發布時間。",
+  "新增 MAPCODE 手動輸入與嚴格格式／範圍驗證，支援全形數字及星號即時轉半形。",
+  "手動 MAPCODE 優先於自動轉換；清除手動值後恢復自動轉換流程。",
+  "手動與自動 MAPCODE 均可透過 Mapion 完整碼值搜尋連結開啟。"
 ];
 
 /** 目前版本發布時保存的更新政策；不隨執行中客戶端是否已達最低版本而改變。 */
