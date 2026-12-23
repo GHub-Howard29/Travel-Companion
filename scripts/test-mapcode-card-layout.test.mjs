@@ -54,6 +54,46 @@ test("homepage hides the otherwise-empty card footer while management keeps its 
     "homepage failed-state retry must share the description action row");
 });
 
+test("text-mode status uses the concise approved wording", () => {
+  assert.ok(source.includes('"已選擇文字模式保留"'),
+    "text-mode status must use the concise approved wording");
+  assert.ok(!source.includes("已選擇保留原文字；可查看地圖，但不會建立交通區段。"),
+    "obsolete status wording must be removed");
+});
+
+test("keep-as-text action removes the confirmed Place but preserves the manual MAPCODE and clears automatic MAPCODE", () => {
+  const textOnlyActionStart = source.indexOf("updateDraft({", source.indexOf("找不到正確地點，保留原文字") - 1000);
+  assert.ok(textOnlyActionStart >= 0, "keep-as-text action must update draft state");
+  const textOnlyAction = source.slice(textOnlyActionStart, source.indexOf("找不到正確地點，保留原文字"));
+  assert.match(textOnlyAction, /location: draft\.location\.trim\(\),[\s\S]*place: undefined,[\s\S]*mapCode: isManualMapCode\(draft\) \? draft\.mapCode : undefined,[\s\S]*mapCodeSource: isManualMapCode\(draft\) \? "manual" : undefined/);
+  assert.doesNotMatch(textOnlyAction, /travelToNext/,
+    "removing the confirmed map location lets route calculation naturally remove the segment");
+  assert.ok(textOnlyAction.includes("setPlaceInputDraft(draft.location.trim())"));
+  assert.ok(textOnlyAction.includes("setIsPlaceDecisionPending(false)") && textOnlyAction.includes("setIsPlaceSearchOpen(false)"));
+});
+
+test("keep-as-text cards show a manual Mapion link but no map browsing or automatic retry actions", () => {
+  assert.ok(source.includes("{isMapCodeEligible && (\n          <label className=\"block space-y-1\">\n            <input\n              id=\"itinerary-manual-mapcode-input\""),
+    "the manual MapCode input must remain available for eligible trips in text-only mode");
+  const cardStart = source.lastIndexOf("<CollapsibleItineraryDescription", source.indexOf("data-mapcode-card-footer"));
+  const cardEnd = source.indexOf("data-mapcode-card-footer", cardStart);
+  const card = source.slice(cardStart, cardEnd);
+  assert.ok(card.includes("const hasMapLocation = isConfirmedPlace(event.place);"),
+    "card actions must derive from the confirmed-place state");
+  assert.ok(card.includes("{event.location && hasMapLocation && ("),
+    "map browsing must require a confirmed place");
+  assert.ok(card.includes("if ((hasMapLocation || isManualMapCode(event)) && mapCodeValue)"),
+    "a manual MAPCODE must remain visible as a Mapion search link even without a confirmed Place");
+  assert.match(card, /hasMapLocation && !isManageMode && !isOrderMode && isMapCodeEligible/,
+    "desktop conversion retry must require a confirmed place");
+  assert.match(card, /hasMapLocation && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && isMobileEnvironment/,
+    "mobile conversion retry must require a confirmed place");
+  assert.match(card, /hasMapLocation && !isManageMode && !isOrderMode && uiState === "failed"/,
+    "failure retry must require a confirmed place");
+  assert.ok(!card.includes("actions={(event.location ||"),
+    "plain-text location must not activate the map action row");
+});
+
 test("location edits clear automatic MapCode but preserve a manually supplied MapCode", () => {
   assert.match(source, /location,\s*place: undefined,\s*mapCode: isManualMapCode\(draft\) \? draft\.mapCode : undefined,\s*mapCodeSource: isManualMapCode\(draft\) \? "manual" : undefined/,
     "typing or clearing location text must preserve manual input but clear an automatic value");

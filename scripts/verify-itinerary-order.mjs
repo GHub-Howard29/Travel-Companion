@@ -101,13 +101,42 @@ assert.equal(reordered[2].travelToNext, undefined, "目的地改變的來源卡�
 const movedBack = moveItineraryItem(reordered, "c", 1);
 assert.deepEqual(movedBack.map((entry) => entry.id), ["a", "c", "b"]);
 
+const manualMapCodeSource = item("manual-mapcode", "09:30", "Manual MAPCODE", {
+  place: { placeId: "place-manual-123" },
+  mapCode: "123 456 789*12",
+  mapCodeSource: "manual",
+});
+const copiedManualMapCode = createItineraryCopy(manualMapCodeSource, "13:30", "15:00", () => "copy-manual");
+assert.equal(copiedManualMapCode.mapCode, "123 456 789*12", "手動輸入 MAPCODE 必須隨卡片複製");
+assert.equal(copiedManualMapCode.mapCodeSource, "manual", "複製後必須保留手動來源標記");
+assert.deepEqual(copiedManualMapCode.place, { placeId: "place-manual-123" }, "複製後仍保留已確認的地點");
+
+const automaticMapCodeSource = item("automatic-mapcode", "09:45", "Automatic MAPCODE", {
+  place: { placeId: "place-auto-456" },
+  mapCode: "60 635 628*37",
+  mapCodeSource: "automatic",
+});
+const copiedAutomaticMapCode = createItineraryCopy(automaticMapCodeSource, "14:00", "15:00", () => "copy-auto");
+assert.equal(copiedAutomaticMapCode.mapCode, "60 635 628*37", "自動轉換 MAPCODE 必須原值複製");
+assert.equal(copiedAutomaticMapCode.mapCodeSource, "automatic", "複製後必須保留自動來源標記");
+assert.deepEqual(copiedAutomaticMapCode.place, { placeId: "place-auto-456" }, "複製後必須保留確認地點／座標查詢依據");
+
+const legacyMapCodeSource = item("legacy-mapcode", "10:00", "Legacy MAPCODE", {
+  place: { placeId: "place-legacy-789" },
+  mapCode: "77 352 613*02",
+});
+const copiedLegacyMapCode = createItineraryCopy(legacyMapCodeSource, "14:30", "15:30", () => "copy-legacy");
+assert.equal(copiedLegacyMapCode.mapCode, "77 352 613*02", "舊卡片沒有來源標記時仍須原樣複製既有碼值");
+assert.equal(copiedLegacyMapCode.mapCodeSource, undefined, "舊卡片的來源缺值狀態應維持相容");
+
 const copied = createItineraryCopy(original[0], "13:30", "15:00", () => "copy-a");
 assert.equal(copied.id, "copy-a");
 assert.equal(copied.time, "13:30");
 assert.equal(copied.departureTime, "15:00");
 assert.equal(copied.travelModeToNext, undefined);
 assert.equal(copied.travelToNext, undefined);
-assert.equal(copied.mapCode, undefined, "新卡片不得沿用來源地點的 MapCode");
+assert.equal(copied.mapCode, "STALE SOURCE MAPCODE", "來源卡片既有 MAPCODE 必須原樣複製");
+assert.equal(copied.mapCodeSource, undefined, "舊卡片來源標記缺值時不可自行補猜");
 assert.equal(copied.title, "A");
 assert.equal(copied.typeColor, "bg-purple-50 text-purple-700");
 assert.equal(copied.desc, "保留說明");

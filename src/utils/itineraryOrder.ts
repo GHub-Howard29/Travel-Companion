@@ -137,9 +137,8 @@ export const createItineraryCopy = (
   const copy = { ...source, id: createId(), time, departureTime };
   delete copy.travelModeToNext;
   delete copy.travelToNext;
-  // A copied card has a new identity. Never duplicate the source location MapCode.
-  delete copy.mapCode;
-  delete copy.mapCodeSource;
+  // MAPCODE and its confirmed Place belong to the destination data, not the
+  // outgoing route edge. Preserve manual, automatic, and legacy values as-is.
   return copy;
 };
 

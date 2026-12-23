@@ -19,6 +19,23 @@ assert.ok(descriptionStart >= 0 && mapCodeRowStart > descriptionStart && mapCode
   'MapCode value must be rendered in the location action row after the description');
 const mapCodeRowRegion = source.slice(source.lastIndexOf("{(() => {", mapCodeRowStart), mapCodeRowEnd + 7);
 
+test('manual MapCode input remains available in text-only mode', () => {
+  const formStart = source.indexOf('const renderItemForm =');
+  const inputStart = source.indexOf('id="itinerary-manual-mapcode-input"', formStart);
+  const inputEnd = source.indexOf('</label>', inputStart);
+  const inputRegion = source.slice(source.lastIndexOf('{isMapCodeEligible', inputStart), inputEnd);
+  assert.match(inputRegion, /\{isMapCodeEligible && \(/,
+    'manual MapCode input should remain available whenever the trip is MapCode-eligible');
+  assert.doesNotMatch(inputRegion, /isConfirmedPlace\(draft\.place\)|draft\.mapCodeSource === "manual"/,
+    'text-only mode must not hide the input based on Place confirmation or existing MapCode source');
+});
+
+test('manual MapCode without a confirmed Place still mounts the location action row', () => {
+  const descriptionActions = source.slice(descriptionStart, cardStart);
+  assert.match(descriptionActions, /return hasMapLocation \|\| isManualMapCode\(event\)/,
+    'text-only manual MapCode cards must enter the action slot so their Mapion link can render');
+});
+
 test('successful MapCode is rendered in the location action row as the bare value without a visible label', () => {
   assert.match(mapCodeRowRegion, /event\.mapCode/, 'MapCode row must render the saved MapCode value');
   const valueIndex = mapCodeRowRegion.indexOf('event.mapCode');
@@ -90,7 +107,7 @@ test('mobile retry link re-attempts in the current environment without invoking 
   assert.doesNotMatch(handler, /setMapCodeUiState|sendMapCodeConversionRequest/,
     'mobile retry must not alter card status or invoke desktop messaging');
 
-  const failedUiStart = source.indexOf('if (uiState === "failed")');
+  const failedUiStart = source.indexOf('if (hasMapLocation && !isManageMode && !isOrderMode && uiState === "failed")');
   const failedUiEnd = source.indexOf('return null;', failedUiStart);
   const failedUi = source.slice(failedUiStart, failedUiEnd);
   assert.match(failedUi, /isMobileEnvironment \? \([\s\S]*?請在電腦版瀏覽器下再次嘗試/,

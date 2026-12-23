@@ -2649,3 +2649,38 @@
 - 驗證：`npm run test:mapcode-contracts` 37/37 PASS；`npx tsc -p tsconfig.app.json --noEmit`、`npx tsc -p tsconfig.node.json --noEmit`、變更檔 ESLint（`--max-warnings 0`）、完整 `npm run build`、`git diff --check` 均 PASS。瀏覽器手動操作及實際跨裝置同步尚未驗收。
 - 依使用者要求，本次將此未部署內容固定為 **V3.11.37 候選版本**；`package.json`、`package-lock.json`、`public/app-version.json` 與路線圖／現況文件同步更新。`public/app-version.json` 的 `releaseDate` 暫保留最近正式發布日 2026-12-18，待使用者決定正式發布時間時再更新。
 - 本次僅準備並提交／推送 `develop` Git source；不建立 tag、不合併 `main`、不部署 GitHub Pages／Supabase／Edge Function。正式發布時間待使用者完成本機驗證後決定。
+
+### 2026-12-24 — MAPCODE 純文字保留與複製卡片完整沿用（Accepted amendment；LOCAL TEST PASS）
+
+**使用者本次更正與定案**
+- 「找不到正確地點，保留原文字」只解除 Google Confirmed Place／Place ID 與自動地點關聯，不代表使用者要求刪除手動 MAPCODE。若卡片已有非空且來源標記為 `manual` 的 MAPCODE，必須保留 `mapCode` 與 `mapCodeSource: "manual"`，並在純文字卡片仍顯示可點擊的 Mapion 完整碼值搜尋連結。
+- 純文字卡片沒有已確認 Place／有效地點座標，因此不得顯示「查看地圖」地點瀏覽入口，不得啟動 MAPCODE 自動轉換，也不得提供以 Place ID／座標為前提的自動重試入口。手動 MAPCODE 連結直接以完整碼值搜尋，不依賴 Place。
+- 「保留原文字」時自動 MAPCODE（包含舊卡片來源標記缺值、無法證明為手動的既有碼）隨 Place 關聯一起清除；不得把自動碼錯配給未確認的自由文字。使用者手動輸入的碼則保留。
+- **複製卡片應複製地點目的資料，而非重新建立轉換工作：** 保留來源卡片的 `location`、`place`（含 Place ID／既有座標關聯）以及完整 `mapCode`／`mapCodeSource`。手動、automatic 與舊資料來源標記缺值的 MAPCODE 均原樣複製，不清除、不重新轉換、不另查 Mapion。MAPCODE 的 Mapion URL 是依 `mapCode` 即時計算的呈現連結，不另存一份 URL；複製碼值即自然得到相同完整搜尋連結。
+- 複製時仍建立新的卡片 ID，套用指定到達／離開時間；來源卡片的 outgoing route edge（`travelModeToNext`、`travelToNext`）仍不複製，因其屬於來源卡片到下一交通節點的路段資料，不屬於目的地本身。
+- MAPCODE `pending`／`failed`／`setup-required` 為執行期間 UI 狀態，不是持久化卡片資料；複製不繼承這些暫態狀態，也不為它們建立新的轉換請求。碼值及來源標記才是複製的持久化狀態。
+- 這項修訂取代本節 2026-12-23「複製卡片清除碼值及來源」的舊規則；以本 amendment 為最新 Accepted 行為。
+
+**根因與程式落點**
+- `src/utils/itineraryOrder.ts:createItineraryCopy()` 原先只保留 manual MAPCODE，會刪除 automatic／legacy MAPCODE。
+- `src/components/ItineraryPage.tsx:saveCopies()` 在保存副本後，對有 Place ID、非手動且無碼的副本呼叫 `runMapCodeConversionForSavedCard()`；因 helper 已先刪掉自動碼，這個分支便重新轉換，造成重複動作。
+- 「保留原文字」按鈕原先無條件清除 `mapCode` 與 `mapCodeSource`；卡片呈現也要求 `hasMapLocation` 才顯示 Mapion 連結，所以即使手動碼仍存在，也無法在純文字卡片顯示。
+- 本次已修改：複製 helper 保留來源卡片 MapCode 與 Place；複製保存流程不再啟動 MAPCODE conversion；保留原文字動作保留手動碼並清除自動／來源不明碼；純文字卡片可顯示手動 MAPCODE 的 Mapion 連結，但仍不顯示地點瀏覽或自動轉換操作。
+
+**本次驗證**
+- 先更新 `scripts/test-mapcode-card-layout.test.mjs`，確認原「保留原文字」行為對手動碼保留條件 RED（5 PASS／1 FAIL）；實作後 MapCode contracts 39/39 PASS，layout／UI contract 6/6 PASS。
+- `node scripts/verify-itinerary-order.mjs` PASS；新增 automatic、manual 及 legacy markerless MAPCODE 複製測試，並確認 Place ID 保留及 outgoing route edge 仍不複製。
+- TypeScript app／node 檢查、變更檔 ESLint（`--max-warnings 0`）及 `git diff --check` 均 PASS。未進行完整 build 或瀏覽器實機驗收；不宣稱已通過。
+- 本次僅修改本機程式、測試及決策文件；未操作 DB／migration、Secrets、Edge Function、Extension 安裝／Registry、部署或 Git commit／push。
+
+**2026-12-24 實機回報後補充修正**
+- 使用者提供畫面確認：手動 MAPCODE 已留在編輯欄位，但純文字卡片仍未顯示。根因不是碼值遺失，而是 `CollapsibleItineraryDescription` 的 `actions` 外層條件只允許 `hasMapLocation`、其他資訊資料夾或管理模式 pending 狀態；純文字手動碼卡片因此整個 action slot 未掛載，內層既有 `isManualMapCode(event)` 顯示判斷無法執行。
+- 修正 `src/components/ItineraryPage.tsx`：外層 action slot 條件加入 `isManualMapCode(event)`。純文字手動碼因此能顯示既有 Mapion 連結；不會增加 Place 瀏覽入口、自動轉換或 Place 重試。
+- 新增 UI contract regression test：先前版本 RED（1 FAIL／15 PASS）；修正後 `node --test scripts/test-mapcode-card-ui-contract.test.mjs` 16/16 PASS，`npm run test:mapcode-contracts` 41/41 PASS。完整 build 與瀏覽器重新實測尚未執行；本次未 commit／push／部署。
+
+**2026-12-24 第二次實機回報：文字模式手動輸入欄位消失**
+- 使用者畫面確認：選擇「已選擇文字模式保留」後，編輯表單中的手動 MAPCODE 輸入框整個消失，無法繼續查看／編輯手動碼。
+- 根因：輸入框外層條件除 `isMapCodeEligible` 外，又要求 `isConfirmedPlace(draft.place)` 或 `draft.mapCodeSource === "manual"`。文字模式解除 Place 後，只要來源標記在該次 draft 狀態更新中未滿足第二條件，整個輸入框即被隱藏；這與「純文字仍可手動輸入 MAPCODE」的使用需求不符。
+- 最小修正：輸入框現在只受旅程既有 `isMapCodeEligible` 功能資格控制，不再要求已確認 Place 或既有手動碼來源。原有輸入值綁定、手動來源標記、輸入正規化及保存驗證不變；純文字模式仍不會啟動自動轉換或 Place 瀏覽。
+- TDD：新增輸入框可用性 regression test，修正前 RED（1 FAIL／16 PASS），修正後 UI contract 17/17 PASS；`npm run test:mapcode-contracts` 42/42 PASS；`npx tsc -p tsconfig.app.json --noEmit` PASS；變更檔 ESLint `--max-warnings 0` PASS。
+- 使用者已於 2026-12-24 完成修改後瀏覽器實機驗收，明確回報「已測試修改後功能通過」；故文字模式下手動 MAPCODE 輸入框與卡片顯示行為均已取得使用者實機驗收 PASS。完整 build 仍未執行；未 commit／push／部署。

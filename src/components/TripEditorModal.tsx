@@ -740,7 +740,11 @@ export const TripEditorModal = ({
           cleanupWarning = "；新封面照片清理狀態尚未確認，請保留紀錄並稍後重試清理。";
         }
       }
-      const saveError = error instanceof Error ? error.message : "旅程封面儲存失敗，請稍後再試。";
+      const saveError = error instanceof Error
+        ? error.message
+        : uploadedCoverPath || tripCoverFile || removeTripCoverPhoto
+          ? "旅程封面儲存失敗，請稍後再試。"
+          : "無法儲存旅程，請檢查網路連線及編輯權限後再試。";
       setFormError(saveError + cleanupWarning);
     } finally {
       setIsSaving(false);

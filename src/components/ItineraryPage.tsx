@@ -2229,11 +2229,8 @@ export const ItineraryPage = ({
         content: { ...trip.content, daysData: nextDaysData },
       }, stableDaysData, { routeEstimateDiagnostics });
       if (!saveResult.localSaved) throw new Error("目前無法完成複製保存，請確認編輯權限後再試一次。");
-      if (isMapCodeEligible) {
-        copiedCards.forEach(card => {
-          if (card.place?.placeId && !isManualMapCode(card)) void runMapCodeConversionForSavedCard(card);
-        });
-      }
+      // Copying an existing destination preserves its coordinates and MAPCODE.
+      // It is not a new conversion trigger; retry remains available for missing codes.
       setAutoRouteError(routeFailures > 0
         ? `行程已複製，但有 ${routeFailures} 段路線自動查詢失敗；可在交通工具頁面重試。`
         : null);
@@ -3907,7 +3904,7 @@ export const ItineraryPage = ({
               : isPlaceDecisionPending
                 ? "地點已變更，請確認正確地點，或明確選擇保留原文字。"
                 : draft.location.trim()
-                  ? "已選擇保留原文字；可查看地圖，但不會建立交通區段。"
+                  ? "已選擇文字模式保留"
                   : "可輸入地點並確認，讓系統自動建立交通區段。"}
           </p>
           <button
@@ -4026,6 +4023,13 @@ export const ItineraryPage = ({
             <button
               type="button"
               onClick={() => {
+                updateDraft({
+                  location: draft.location.trim(),
+                  place: undefined,
+                  mapCode: isManualMapCode(draft) ? draft.mapCode : undefined,
+                  mapCodeSource: isManualMapCode(draft) ? "manual" : undefined,
+                });
+                setPlaceInputDraft(draft.location.trim());
                 setIsPlaceDecisionPending(false);
                 setIsPlaceSearchOpen(false);
                 setPlaceCandidates([]);
@@ -4896,15 +4900,18 @@ export const ItineraryPage = ({
                 <CollapsibleItineraryDescription
                   key={`${sortableId}-${event.desc ?? ""}`}
                   value={event.desc}
-                  actions={(event.location || linkedOtherInfoFolder || (isMapCodeEligible && !isManageMode && !isOrderMode) || (isManageMode && mapCodeUiStateByCardId[event.id ?? ""] === "pending")) ? (
+                  actions={(() => {
+                    const hasMapLocation = isConfirmedPlace(event.place);
+                    return hasMapLocation || isManualMapCode(event) || linkedOtherInfoFolder || (isManageMode && mapCodeUiStateByCardId[event.id ?? ""] === "pending") ? (
                     <>
                       {(() => {
+                        const hasMapLocation = isConfirmedPlace(event.place);
                         const optimisticValue = persistedMapCodeByCardId[event.id ?? ""];
                         const mapCodeValue = event.mapCodeSource !== "manual" && optimisticValue && event.place?.placeId && optimisticValue.placeId === event.place.placeId
                           ? optimisticValue.value
                           : event.mapCode;
                         const uiState = mapCodeUiStateByCardId[event.id ?? ""];
-                        if (mapCodeValue) {
+                        if ((hasMapLocation || isManualMapCode(event)) && mapCodeValue) {
                           return (
                             <a
                               href={buildMapionMapCodeSearchUrl(mapCodeValue)}
@@ -4919,10 +4926,10 @@ export const ItineraryPage = ({
                             </a>
                           );
                         }
-                        if (!isOrderMode && uiState === "pending") {
+                        if (hasMapLocation && !isOrderMode && uiState === "pending") {
                           return <span className="text-slate-500" role="status" aria-live="polite">轉換中</span>;
                         }
-                        if (!isManageMode && !isOrderMode && uiState === "failed") {
+                        if (hasMapLocation && !isManageMode && !isOrderMode && uiState === "failed") {
                           return (
                             <span className="flex min-w-0 flex-wrap items-center gap-2 text-amber-700">
                               <span role="status">MapCode 轉換失敗</span>
@@ -4941,7 +4948,7 @@ export const ItineraryPage = ({
                           );
                         }
                         if (uiState === "setup-required") return null;
-                        if (!isManageMode && !isOrderMode && isMapCodeEligible && !uiState && !isMobileEnvironment) {
+                        if (hasMapLocation && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && !isMobileEnvironment) {
                           return (
                             <button type="button" data-mapcode-retry-row onClick={() => void runMapCodeConversionForSavedCard(event)}
                               className="text-slate-500 underline underline-offset-2 hover:text-emerald-700">
@@ -4949,7 +4956,7 @@ export const ItineraryPage = ({
                             </button>
                           );
                         }
-                        if (!isManageMode && !isOrderMode && isMapCodeEligible && !uiState && isMobileEnvironment) {
+                        if (hasMapLocation && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && isMobileEnvironment) {
                           return (
                             <a href="#" data-mapcode-retry-row onClick={(clickEvent) => { clickEvent.preventDefault(); handleMapCodeRetry(event); }}
                               className="font-semibold text-emerald-700 underline underline-offset-2">
@@ -4969,7 +4976,7 @@ export const ItineraryPage = ({
                             <FolderOpen size={14} /> {linkedOtherInfoFolder.title}
                           </button>
                         )}
-                        {event.location && (
+                        {event.location && hasMapLocation && (
                           <button
                             type="button"
                             onClick={() => handlePlaceBrowse(event.location!, event.place)}
@@ -4980,7 +4987,8 @@ export const ItineraryPage = ({
                         )}
                       </div>
                     </>
-                  ) : undefined}
+                    ) : undefined;
+                  })()}
                 />
               </div>
               {(isManageMode || isOrderMode || mapCodeUiStateByCardId[event.id ?? ""] === "setup-required") && (
@@ -5030,7 +5038,7 @@ export const ItineraryPage = ({
                         </div>
                       );
                     }
-                    if (uiState === "failed") {
+                    if (uiState === "failed" && isConfirmedPlace(event.place)) {
                       return (
                         <span className="flex flex-wrap items-center gap-2 text-amber-700">
                           <span role="status">MapCode 轉換失敗</span>
