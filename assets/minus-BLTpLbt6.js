@@ -1,0 +1,1 @@
+import{n as e}from"./x-CeB65jMG.js";var t=e(`loader-circle`,[[`path`,{d:`M21 12a9 9 0 1 1-6.219-8.56`,key:`13zald`}]]),n=e(`minus`,[[`path`,{d:`M5 12h14`,key:`1ays0h`}]]);export{t as n,n as t};
