@@ -2683,4 +2683,13 @@
 - 根因：輸入框外層條件除 `isMapCodeEligible` 外，又要求 `isConfirmedPlace(draft.place)` 或 `draft.mapCodeSource === "manual"`。文字模式解除 Place 後，只要來源標記在該次 draft 狀態更新中未滿足第二條件，整個輸入框即被隱藏；這與「純文字仍可手動輸入 MAPCODE」的使用需求不符。
 - 最小修正：輸入框現在只受旅程既有 `isMapCodeEligible` 功能資格控制，不再要求已確認 Place 或既有手動碼來源。原有輸入值綁定、手動來源標記、輸入正規化及保存驗證不變；純文字模式仍不會啟動自動轉換或 Place 瀏覽。
 - TDD：新增輸入框可用性 regression test，修正前 RED（1 FAIL／16 PASS），修正後 UI contract 17/17 PASS；`npm run test:mapcode-contracts` 42/42 PASS；`npx tsc -p tsconfig.app.json --noEmit` PASS；變更檔 ESLint `--max-warnings 0` PASS。
-- 使用者已於 2026-12-24 完成修改後瀏覽器實機驗收，明確回報「已測試修改後功能通過」；故文字模式下手動 MAPCODE 輸入框與卡片顯示行為均已取得使用者實機驗收 PASS。完整 build 仍未執行；未 commit／push／部署。
+- 使用者已於 2026-12-24 完成修改後瀏覽器實機驗收，明確回報「已測試修改後功能通過」；故文字模式下手動 MAPCODE 輸入框與卡片顯示行為均已取得使用者實機驗收 PASS。
+
+### 2026-12-24 — V3.11.37 正式發布紀錄
+
+- Release metadata：`3.11.37`／`2026-12-24`／`minimumSupportedVersion=3.9.27`／`forceUpdate=false`；release 類型依本次一般功能更新採一般更新。
+- Source commit：`24b55b7a90519bb80a073fc5fc2499387fa3e765`，已推送 `develop`／`main` 並 fast-forward 對齊。Annotated tag `v3.11.37`，tag object `b763867c89eb1e4528720a7eb8bb59f70e99b000`，peeled target 指向 source commit。GitHub Pages artifact branch commit `084059c8c476d10862a0089b61299a794e6a2f56`。
+- `npm run build`／`npm run deploy` predeploy build 均 PASS（Node 22.23.2／npm 10.9.8、Vite 8.0.16、1958 modules、PWA precache 68 entries／7026.69 KiB；postbuild browser-security、weather-bundle PASS）；MAPCODE contracts 42/42、Mapion prototypes 27/27、App／Node TypeScript、release-history、docs-links（198 份 Markdown／529 個本地目標）均 PASS。
+- 公開 GitHub Pages smoke：入口顯示 `v3.11.37`；`app-version.json`、`sw.js`、manifest、入口 JS `assets/index-BNRoCYxp.js`、iOS standalone JS 均 HTTP 200，公開 metadata 版本／日期一致，SW precache 引用本版 bundle。CDN 初次讀取曾短暫回應舊版 metadata，經 Pages artifact 更新後再次獨立讀取，已確認新版本生效。
+- Supabase 正式 `travel-route` Edge Function 由 ACTIVE v30 更新至 ACTIVE v31，部署新增 `placeCoordinates` action；無新增 migration／DB schema／正式資料／Secrets／Cron 變更。
+- **仍待實機驗收：**桌面 MapCode 安裝器 1.1.0 實際升級安裝、Chrome 擴充功能頁引導及 Native Messaging／Mapion 操作。此項未因 build、installer contract 或瀏覽器功能驗收而標示 PASS。 Android standalone／跨裝置完整驗收亦未在本次執行，不宣稱通過。
