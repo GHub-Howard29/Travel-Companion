@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * Experimental Mapion browser bridge.
+ * Mapion browser bridge used by the Windows Native Host.
  * Requires Chrome started with --remote-debugging-port=9222 and Node.js 22+.
  * Uses Mapion's own page runtime and reads its data-mapcode attribute.
  * Does not copy Mapion's algorithm or bundle. Private React internals may change.
+ * Performs a Mapion decoder round-trip before returning a candidate MAPCODE.
  *
  * Usage:
- *   node scripts/prototypes/mapion-coordinate-bridge.mjs 34.350688 134.046934 <requestId>
- *   MAPION_CDP=http://127.0.0.1:9222 node scripts/prototypes/mapion-coordinate-bridge.mjs 34.350688 134.046934 <requestId>
+ *   node tools/mapcode-desktop/host/mapion-coordinate-bridge.mjs 34.350688 134.046934 <requestId>
+ *   MAPION_CDP=http://127.0.0.1:9222 node tools/mapcode-desktop/host/mapion-coordinate-bridge.mjs 34.350688 134.046934 <requestId>
  */
 import process from 'node:process';
 
@@ -22,7 +23,11 @@ if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
   process.exit(2);
 }
 
-import { parseMapionSelectedCoordinates, matchesMapionRequestedCoordinates } from './mapion-coordinate-contract.mjs';
+import {
+  parseMapionSelectedCoordinates,
+  matchesMapionRequestedCoordinates,
+  matchesMapionRoundTripCoordinates,
+} from './mapion-coordinate-contract.mjs';
 
 const cdpBase = (process.env.MAPION_CDP || 'http://127.0.0.1:9222').replace(/\/$/, '');
 const mapionUrl = 'https://www.mapion.co.jp/m2/15.00/' + latitude + '/' + longitude + '/0/0';
@@ -75,43 +80,67 @@ try {
 
   const bridgeTimeoutMs = Number(process.env.MAPION_BRIDGE_TIMEOUT_MS || 30000);
   const deadline = Date.now() + bridgeTimeoutMs;
+  const findMapionMap = "(() => { const root = document.querySelector('#map'); const key = Object.keys(root || {}).find(k => k.startsWith('__reactFiber')); let fiber = key ? root[key].return : null; let map = null; for (let node = fiber; node && !map; node = node.return) { for (let hook = node.memoizedState; hook; hook = hook.next) { const value = hook.memoizedState; const candidate = value && typeof value === 'object' && 'current' in value ? value.current : null; if (candidate && typeof candidate.getCenter === 'function' && typeof candidate.project === 'function' && typeof candidate.unproject === 'function' && typeof candidate.fire === 'function') { map = candidate; break; } } } return map; })()";
   let mapcode = '';
   let selectedCoordinates = '';
+  let decodedCoordinates = null;
   let contextMenuDispatched = false;
+  let phase = 'encode';
   while (Date.now() < deadline) {
-    if (!contextMenuDispatched) {
-      const triggered = await send('Runtime.evaluate', {
-        expression: "(() => { if (document.readyState !== 'complete') return ''; const root = document.querySelector('#map'); const key = Object.keys(root || {}).find(k => k.startsWith('__reactFiber')); let fiber = key ? root[key].return : null; let map = null; for (let node = fiber; node && !map; node = node.return) { for (let hook = node.memoizedState; hook; hook = hook.next) { const value = hook.memoizedState; const candidate = value && typeof value === 'object' && 'current' in value ? value.current : null; if (candidate && typeof candidate.getCenter === 'function' && typeof candidate.project === 'function' && typeof candidate.unproject === 'function' && typeof candidate.fire === 'function') { map = candidate; break; } } } if (!map) return ''; if (document.querySelector('.custom-popup-content [data-mapcode]') || document.querySelector('#popup-item-coord')) return 'stale-menu'; window.__tcMapionRequestId = " + JSON.stringify(requestId) + "; const point = map.project([" + longitude + "," + latitude + "]); const lngLat = map.unproject(point); map.fire('contextmenu', { lngLat, point, originalEvent: { target: document.querySelector('#map canvas') } }); return 'triggered'; })()",
-        returnByValue: true
-      }, sessionId);
-      if (triggered.exceptionDetails) throw new Error(triggered.exceptionDetails.text || 'Mapion contextmenu trigger failed');
-      const triggerStatus = triggered.result?.value;
-      if (triggerStatus === 'stale-menu') throw new Error('Mapion page exposed a pre-existing context menu before the new request.');
-      contextMenuDispatched = triggerStatus === 'triggered';
-    }
-    if (contextMenuDispatched) {
-      const read = await send('Runtime.evaluate', {
-        expression: "(() => { const node = document.querySelector('.custom-popup-content [data-mapcode]'); const coord = document.querySelector('#popup-item-coord'); return JSON.stringify({ requestId: window.__tcMapionRequestId || '', mapcode: node ? node.getAttribute('data-mapcode') : null, selectedCoordinates: coord ? coord.textContent.trim() : '' }); })()",
-        returnByValue: true
-      }, sessionId);
-      if (read.exceptionDetails) throw new Error(read.exceptionDetails.text || 'Mapion MAPCODE lookup failed');
-      const result = read.result && read.result.value ? JSON.parse(read.result.value) : {};
-      if (result.requestId !== requestId) throw new Error('Mapion response belongs to a different request.');
-      const rawMapcode = result.mapcode;
-      selectedCoordinates = result.selectedCoordinates || '';
-      if (typeof rawMapcode === 'string' && rawMapcode.trim().length > 0) {
-        const selected = parseMapionSelectedCoordinates(selectedCoordinates);
-        if (!selected || !matchesMapionRequestedCoordinates(selected, latitude, longitude)) {
-          throw new Error('Mapion context-menu coordinates do not match the requested WGS84 coordinates.');
+    if (phase === 'encode') {
+      if (!contextMenuDispatched) {
+        const triggered = await send('Runtime.evaluate', {
+          expression: `(() => { const map = ${findMapionMap}; if (!map) return ''; if (document.querySelector('.custom-popup-content [data-mapcode]') || document.querySelector('#popup-item-coord')) return 'stale-menu'; window.__tcMapionRequestId = ${JSON.stringify(requestId)}; const point = map.project([${longitude},${latitude}]); const lngLat = map.unproject(point); map.fire('contextmenu', { lngLat, point, originalEvent: { target: document.querySelector('#map canvas') } }); return 'triggered'; })()`,
+          returnByValue: true
+        }, sessionId);
+        if (triggered.exceptionDetails) throw new Error(triggered.exceptionDetails.text || 'Mapion contextmenu trigger failed');
+        const triggerStatus = triggered.result?.value;
+        if (triggerStatus === 'stale-menu') throw new Error('Mapion page exposed a pre-existing context menu before the new request.');
+        contextMenuDispatched = triggerStatus === 'triggered';
+      }
+      if (contextMenuDispatched) {
+        const read = await send('Runtime.evaluate', {
+          expression: "(() => { const node = document.querySelector('.custom-popup-content [data-mapcode]'); const coord = document.querySelector('#popup-item-coord'); return JSON.stringify({ requestId: window.__tcMapionRequestId || '', mapcode: node ? node.getAttribute('data-mapcode') : null, selectedCoordinates: coord ? coord.textContent.trim() : '' }); })()",
+          returnByValue: true
+        }, sessionId);
+        if (read.exceptionDetails) throw new Error(read.exceptionDetails.text || 'Mapion MAPCODE lookup failed');
+        const result = read.result && read.result.value ? JSON.parse(read.result.value) : {};
+        if (result.requestId !== requestId) throw new Error('Mapion response belongs to a different request.');
+        const rawMapcode = result.mapcode;
+        selectedCoordinates = result.selectedCoordinates || '';
+        if (typeof rawMapcode === 'string' && rawMapcode.trim().length > 0) {
+          const selected = parseMapionSelectedCoordinates(selectedCoordinates);
+          if (!selected || !matchesMapionRequestedCoordinates(selected, latitude, longitude)) {
+            throw new Error('Mapion context-menu coordinates do not match the requested WGS84 coordinates.');
+          }
+          mapcode = rawMapcode;
+          const decoderUrl = new URL(mapionUrl);
+          decoderUrl.searchParams.set('q', 'mapcode: ' + mapcode);
+          await send('Page.navigate', { url: decoderUrl.toString() }, sessionId);
+          phase = 'decode';
         }
-        mapcode = rawMapcode;
+      }
+    } else if (phase === 'decode') {
+      const expectedQuery = 'mapcode: ' + mapcode;
+      const decoded = await send('Runtime.evaluate', {
+        expression: `(() => { if (new URL(location.href).searchParams.get('q') !== ${JSON.stringify(expectedQuery)}) return ''; if (!document.querySelector('.marker--selected')) return ''; const map = ${findMapionMap}; if (!map) return ''; const center = map.getCenter(); return JSON.stringify({ latitude: center.lat, longitude: center.lng }); })()`,
+        returnByValue: true
+      }, sessionId);
+      if (decoded.exceptionDetails) throw new Error(decoded.exceptionDetails.text || 'Mapion MAPCODE decoder lookup failed');
+      const value = decoded.result?.value;
+      if (typeof value === 'string' && value.length > 0) {
+        try { decodedCoordinates = JSON.parse(value); } catch { decodedCoordinates = null; }
+        if (!matchesMapionRoundTripCoordinates(decodedCoordinates, latitude, longitude)) {
+          throw new Error('Mapion MAPCODE round-trip coordinates do not match the requested coordinates at two-decimal precision.');
+        }
         break;
       }
     }
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   if (!mapcode) throw new Error('Mapion did not expose a MAPCODE before timeout');
-  process.stdout.write(JSON.stringify({ requestId, latitude, longitude, selectedCoordinates, mapcode, provider: 'Mapion page runtime', experimental: true }) + '\n');
+  if (!decodedCoordinates) throw new Error('Mapion did not expose decoded coordinates before timeout');
+  process.stdout.write(JSON.stringify({ requestId, latitude, longitude, selectedCoordinates, decodedCoordinates, mapcode, provider: 'Mapion page runtime', experimental: true }) + '\n');
 } finally {
   if (targetId) {
     try { await send('Target.closeTarget', { targetId }); } catch {}

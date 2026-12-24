@@ -40,3 +40,26 @@ export function matchesMapionRequestedCoordinates(selected, latitude, longitude)
   return roundToSixDecimals(selected.latitude) === roundToSixDecimals(latitude) &&
     roundToSixDecimals(selected.longitude) === roundToSixDecimals(longitude);
 }
+
+function truncateToHundredths(value) {
+  const sign = value < 0 || Object.is(value, -0) ? '-' : '+';
+  const [coefficient, exponentText = '0'] = Math.abs(value).toString().toLowerCase().split('e');
+  const [integerPart, fractionalPart = ''] = coefficient.split('.');
+  const digits = BigInt(`${integerPart}${fractionalPart}`);
+  const shift = Number(exponentText) - fractionalPart.length + 2;
+  const truncated = shift >= 0
+    ? digits * (10n ** BigInt(shift))
+    : digits / (10n ** BigInt(-shift));
+  return `${sign}${truncated}`;
+}
+
+export function matchesMapionRoundTripCoordinates(decoded, latitude, longitude) {
+  if (!decoded ||
+      !Number.isFinite(decoded.latitude) || decoded.latitude < -90 || decoded.latitude > 90 ||
+      !Number.isFinite(decoded.longitude) || decoded.longitude < -180 || decoded.longitude > 180 ||
+      !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+      !Number.isFinite(longitude) || longitude < -180 || longitude > 180) return false;
+
+  return truncateToHundredths(decoded.latitude) === truncateToHundredths(latitude) &&
+    truncateToHundredths(decoded.longitude) === truncateToHundredths(longitude);
+}

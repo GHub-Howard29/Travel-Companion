@@ -1,7 +1,7 @@
 # M-02 — Map 遺留問題、新發現缺陷與功能驗收
 
 - **主線：** M（Map）
-- **狀態：** ACCEPTED／COMPLETE（2026-12-06；M-01 已 PASS；方案 B 全部驗收完成）
+- **狀態：** ACCEPTED／COMPLETE（2026-12-06；M-01 已 PASS；方案 B 全部驗收完成）；M-02 旗下新缺陷 BUG045 另列 OPEN，沿本主檔追蹤，不推翻既有 M-01／方案 B 完成狀態。
 - **前置：** M-01 PASS。
 - **獨立性／等待：** 不等待 W／S／T；若涉及 Workspace trigger，引用 S 線資料，不重做 Workspace 調查。
 - **前階段：** [M-01](M-01-map-route-request-validity-persistence.md) 已完成 Route estimate 呼叫、有效性、觸發、cache/provider 分層及保存／Cloud hydration 驗證。M-02 不重開 M-01 已 PASS 案例。
@@ -2693,3 +2693,87 @@
 - 公開 GitHub Pages smoke：入口顯示 `v3.11.37`；`app-version.json`、`sw.js`、manifest、入口 JS `assets/index-BNRoCYxp.js`、iOS standalone JS 均 HTTP 200，公開 metadata 版本／日期一致，SW precache 引用本版 bundle。CDN 初次讀取曾短暫回應舊版 metadata，經 Pages artifact 更新後再次獨立讀取，已確認新版本生效。
 - Supabase 正式 `travel-route` Edge Function 由 ACTIVE v30 更新至 ACTIVE v31，部署新增 `placeCoordinates` action；無新增 migration／DB schema／正式資料／Secrets／Cron 變更。
 - **仍待實機驗收：**桌面 MapCode 安裝器 1.1.0 實際升級安裝、Chrome 擴充功能頁引導及 Native Messaging／Mapion 操作。此項未因 build、installer contract 或瀏覽器功能驗收而標示 PASS。 Android standalone／跨裝置完整驗收亦未在本次執行，不宣稱通過。
+
+### 2026-12-24 — BUG045：境外座標 MAPCODE 結果被誤判為有效轉換（立案／根因待查）
+
+**使用者回報與直接證據**
+- 使用者指出：正式行程卡片的台灣地點顯示 MAPCODE，依碼值查詢後落在日本離岸區域。
+- 使用者提供兩個 Mapion 真實頁面連結，並實際比較左下方頁面訊息：
+  - 錯誤碼：`https://www.mapion.co.jp/m2/15.00/35.681045/139.767058/0/0?q=mapcode%3A+1093+285+605*85`；使用者確認頁面左下角顯示「住所の取得に失敗しました」（地址取得失敗）。
+  - 卡片碼：`https://www.mapion.co.jp/m2/15.00/35.681045/139.767058/0/0?q=mapcode%3A+1093+164+145*07`；使用者確認該頁面沒有上述錯誤訊息。
+  - 兩個連結的地圖中心／縮放參數相同，MAPCODE 查詢碼不同。此處記錄使用者實際觀察，不推定兩組碼的來源座標相同。
+- 這項證據已確認 Mapion 頁面確實可能顯示可見的地址取得錯誤；目前未知的是該訊息的觸發條件、與 MAPCODE 查詢成功的關係，以及 Bridge 是否檢查此狀態。
+
+**對既有假設的使用者糾正**
+- 2026-12-20 曾記錄 Mapion 對台北、首爾及檀香山測試點均可產生非空 `data-mapcode`，據此接受境外碼值亦可照常顯示。
+- 使用者本次以真實頁面錯誤訊息指出，非空碼值不能直接視為有效轉換。前述「Mapion 有非空值就足以視為成功」標記為 **CORRECTED／SUPERSEDED**；保留原始歷史文字與測試證據，不改寫為 Mapion 當時已明確報錯。
+- 本次尚未定案應採用日本矩形上下限或其他地理 gate；不得先據此修改座標範圍、增加 Polygon 或外部地理資料。
+
+**已確認程式檢查邊界（source review）**
+- `src/utils/mapCodeConversion.ts:requestMapCodeForCard()` 目前只驗證全球 WGS84 合法數值範圍；Bridge 回傳後檢查 requestId、回傳座標與請求座標關聯，以及 mapcode 非空。
+- 桌面 `tools/mapcode-desktop/host/mapion-coordinate-bridge.mjs` 觸發 Mapion contextmenu 後，只讀取 `.custom-popup-content [data-mapcode]` 與 `#popup-item-coord`；沒有讀取「住所の取得に失敗しました」或其他頁面錯誤狀態。`mapcode-native-host.mjs` 只依 requestId、回傳座標及非空 mapcode 判定轉換結果。**因此 Bridge／Host 漏讀頁面錯誤狀態的程式缺口已由 source review 確認**；但尚未證明這就是本次境外碼值產生的唯一根因。
+- 以相同兩個使用者 URL 讀取 Mapion 頁面回應，第一組 MAPCODE 查詢最終解析路徑為 `27.584799, 142.123243`，第二組為 `27.547024, 142.120621`；兩者均在日本離岸區域。第二組沒有使用者觀察到的地址錯誤文案，仍然落在離岸位置，故錯誤文案有無不能單獨作為 MAPCODE 對應台灣輸入座標正確與否的判準。此為本次頁面回應／最終路徑觀察，非使用者瀏覽器同 session 的 DOM／Network／Console 證據。
+- 上述 source omission 已確認，但兩組碼值的原始轉換輸入座標、Mapion 選單選取座標及地址錯誤觸發條件仍未建立同次 request 關聯；2026-12-20 境外座標原型結果亦不能替代正式卡片證據。
+
+**實際 Chromium／Mapion bundle 補充（2026-12-24）**
+- **修正前一輪判讀：** 原始 `q=mapcode:` URL 並非只預填搜尋欄。Mapion bundle 會由 `Ze()` 識別 `^mapcode\s*:\s*(.+)$`，再呼叫本地 decoder `qe()`；頁面會建立 `marker--selected` 指向解碼結果。搜尋後 map center 會移至解碼座標，`marker--selected` 位於中心，原始 URL 的 `url-point-marker` 則移到視窗外。實測 `map.getCenter()` 可直接讀出 decoder 結果；對兩組原始碼、台北控制碼及父島控制碼均與解碼座標一致，提供了 round-trip prototype 的簡單讀取方式。一般 `/m2/api/v1/suggest` 的空結果不是 MapCode 解碼請求，不能當成無結果證據。
+- 兩組使用者碼值已由 Mapion 本地 decoder 解碼：`1093 285 605*85` → `27.5847985476,142.1232432386`；`1093 164 145*07` → `27.5470244061,142.1206209021`。均落在日本離岸區域。
+- 對上述兩組**精確解碼座標**直接讀取 Mapion `ReverseGeocoder.json` JSONP：兩筆回應均為 `header.status=0`，但 `value.body.where.full.address` 為空字串。`q=mapcode:` 搜尋會把 map center 移到解碼位置，因此 `.address` 會對該位置執行獨立的 reverse-geocoder 查詢；其顯示是非同步狀態。使用者觀察到第二組未顯示地址錯誤，不能解讀成第二組碼值有效；兩組 API 回應均無地址，UI 顯示差異仍待釐清。
+- Mapion bundle 將「住所の取得に失敗しました」定義為 `locationInfo.messages.addressError`；`Us()` 在回應缺少 `value.body.where.full.address` 時回傳該文案。`addressFetchFailed` 是另一個不同文案「住所情報を取得できませんでした」。地址 reverse-geocoder 與 MAPCODE encoder／decoder 是不同資料路徑。
+- **台灣座標控制組（實際 Chromium）：** 對台北 101 `25.033964,121.564468` 觸發 Mapion contextmenu，頁面實際產生非空 `data-mapcode=1093 117 537*82`，同時 `.address` 顯示「住所の取得に失敗しました」。再以 Mapion 自己的 `q=mapcode:` decoder 查詢該碼，解碼位置為 `27.534034,142.229348`（日本離岸區域），與原始台灣輸入相距約 **2,076 km**。這是直接證據：**Mapion 可以對台灣座標產生非空但無法回到原座標的 MAPCODE**。
+- **日本 round-trip 控制組（Mapion contextmenu encoder + 同一 bundle decoder）：** 七個分布於北海道、本州、四國、沖繩及小笠原的點均成功產生碼值，解碼誤差如下：東京站 `647 313*21` 1.81 m；大阪城 `1 378 074*03` 3.49 m；札幌時計台 `9 522 149*21` 1.46 m；那霸國際通 `33 156 028*68` 1.11 m；廣島和平紀念公園 `22 219 082*58` 3.49 m；高松 `60 635 628*37` 4.13 m；父島附近 `882 308 701*82` 3.02 m。高松碼由 headless Bridge 實際回傳；父島附近碼由 60 秒 prototype headless runner 實際回傳。七點最大誤差 4.13 m；**10 m 可作 round-trip 門檻候選，但尚未定案**，仍需補測其他邊界／不同縮放及正式卡片座標。
+- **Bridge 時序補充：** 台北 101 的 prototype headless runner 預設 25 秒執行逾時；將同一 runner 暫時複製到 `%TEMP%`、只把 timeout 延長至 60 秒後，成功回傳 `1093 117 537*82`（輸入座標仍是 `25.033964,121.564468`）。另一個隔離 probe 在 `document.readyState=interactive`、`map.loaded=false`、`styleLoaded=false` 時觸發 contextmenu，也成功讀到同一碼。這表示延長 timeout 只會讓錯碼更容易被讀到，並非修正；現行 `document.readyState=complete` gate 可能是 25 秒逾時來源之一，但精確觸發點尚未隔離。本次執行的是 prototype source runner，未執行已安裝 EXE。
+- **根因邊界：** Mapion 的 contextmenu encoder 已被證明可產生非空錯碼；Bridge／Host 目前只驗證 requestId、輸入座標關聯及 mapcode 非空，沒有將回傳碼再交給 Mapion decoder 做座標 round-trip 比對。因此最直接的接受缺口是「非空即成功」，不是單純漏讀 `.address`。地址錯誤訊息本身仍不能單獨作為 MAPCODE 有效性判準。
+
+**待驗證假設與剩餘缺口**
+1. **已確認主要失敗模式：** 台灣座標 `25.033964,121.564468` 會得到非空碼 `1093 117 537*82`，但 Mapion 自己解碼後落在離岸區域；Bridge／Host 的非空檢查會接受這種錯碼。
+2. **待確認最小驗證邊界：** 應在 Bridge 或 Host 對回傳 MAPCODE 執行 round-trip decode，將解碼座標與本次請求座標比較；七個日本控制點誤差為 1.11–4.13 m，10 m 是可測試的候選門檻，但尚未定案。
+3. **待確認 Mapion encoder 內部原因：** 已證明台灣輸入會產生不相符碼值，但尚未完全定位 Mapion `vs(lat,lng)` 內部 area selection／座標轉換的錯誤分支；不需要先複製或重寫 Mapion 演算法。
+4. **獨立時序問題：** headless Bridge 有逾時與延遲後成功的差異，需確認 `document.readyState`、map/style readiness、contextmenu handler 與單次 dispatch 的關係。
+5. 原始正式卡片的精確輸入座標尚未取得；本輪以台北 101 作為可重現控制組，不能冒充原始卡片座標。
+
+**最小修正候選（分析建議，未定案／未授權實作）**
+- 在 Bridge 取得候選碼後，導向 Mapion 自己的 `q=mapcode:` decoder；等待 `marker--selected` 建立並讀取 `map.getCenter()` 作為解碼座標，再與本次原始輸入座標計算距離。解碼不存在或距離超過門檻即拒絕，不以 `.address` 或日本矩形座標作為替代判準。四組實測碼已證明此讀取方式可取得 decoder 結果。
+- 目前七個日本控制點最大 round-trip 誤差 4.13 m，台北控制組誤差約 2,076 km；10 m 是可行候選門檻，但尚未定案。先以獨立 prototype 驗證 decoder 結果擷取與距離計算，不改正式 Bridge／Host。
+- 若 prototype 可行，再評估 Bridge 回傳 `decodedCoordinates`／`roundTripDistanceMeters`，由 Host 維持 requestId、原始輸入座標及 round-trip 狀態檢查；不重寫 Mapion encoder。
+- Headless readiness 候選方向：不再硬性等待 `document.readyState=complete`；以 Mapion map instance 可用為起點，dispatch 後確認 popup／`data-mapcode` 已由本次事件建立，必要時重試事件。不要只把 25 秒 timeout 加大，因 60 秒雖可讀到錯碼，並未修正錯碼。
+
+**調查完成度與下一步**
+- **Round-trip decoder 證據（歷史調查）：** `q=mapcode:` 搜尋後讀取 Mapion `map.getCenter()` 可取得解碼座標；曾以兩組原始碼、台北錯誤控制碼及父島有效控制碼確認。七個日本控制點歷史距離誤差 1.11–4.13 m；台北錯碼偏移約 2,076 km。先前 10 m 候選門檻已被下方 Accepted amendment 的兩位小數截斷規則取代。
+- **仍待處理：** 原始正式卡片的精確輸入座標未取得；原始七個日本控制點的輸入座標亦未保存。實際安裝的 Native Host／Chrome Extension／PWA 操作端到端驗收仍待執行。
+- **下一步：** 在實際安裝的 Native Host／Chrome Extension／Travel-Companion PWA 環境完成使用者操作端到端驗收；本輪尚未安裝或部署。
+- **前一輪完成標準（已由 2026-12-24 Accepted amendment 更新）：** 原定以 10 m 候選門檻驗證七個日本控制點；使用者已改定為兩位小數截斷比較，且原始七點輸入座標未保存，不能宣稱本輪已用同一組七點重跑。現行驗收以兩個可重現日本輸入（東京站、高松）、台北 101 錯碼拒絕、邊界單元測試及實際安裝環境端到端驗收為準。
+
+**本輪授權與狀態**
+- **前一輪調查範圍（2026-12-24，歷史紀錄）：** 僅執行唯讀 source review、實際 Chromium／Mapion 測試、隔離 headless 診斷及文件更新；未修改程式、測試、座標上下限、Extension、Native Messaging、資料庫、部署或 Git commit／push。本輪程式實作與授權範圍另記於下方 Accepted amendment。
+- **前一輪狀態（已更新）：** BUG045 OPEN／已確認 Mapion 會對台灣座標產生非空但錯誤的 MAPCODE；當時 Bridge／Host 尚缺 round-trip 驗證。`.address` 是獨立 reverse-geocoder 狀態，不能當作碼值有效性判準。
+- **前一輪 Next Move（已由下方 2026-12-24 Accepted amendment 取代）：** 原定以距離門檻校準 round-trip，並等待程式修改授權；不再沿用 10 m 候選門檻。
+
+### 2026-12-24 — BUG045 Round-trip 粗略座標一致性驗證（Accepted amendment）
+
+- **目的：** 只排除 Mapion 對輸入座標產生明顯錯誤的 MAPCODE；不追求道路／門牌級定位精度，也不以此判定日本行政國界。
+- **解碼來源：** Bridge 取得 Mapion 非空候選 MAPCODE 後，使用 Mapion 自己的 `q=mapcode:` 搜尋流程重新解碼，等待 `marker--selected` 建立並讀取 Mapion map instance 的 `getCenter()` 作為解碼座標；不自行實作 MAPCODE 解碼器、不複製 Mapion bundle。
+- **核對規則（定案）：** 原始請求座標與解碼座標的緯度、經度，分別比較「正負號、整數部分及小數點後前兩位」是否相同。比較採**直接截取／截斷至小數點後兩位，不四捨五入**；第三位以後不參與判斷。緯度與經度兩軸都相同才通過。
+- **失敗條件：** Mapion decoder 無法產生可讀中心座標、座標格式／數值無效，或任一軸截取至兩位後不相同，均拒絕本次 MAPCODE，不得交給 Host／PWA 當作成功結果。保留既有 requestId、原始請求座標、Mapion context-menu `selectedCoordinates` 六位小數關聯檢查；這項既有檢查與 round-trip 檢查各自獨立，不能互相取代。
+- **明確排除：** 不採 10 m 距離門檻、不比較第三／第四位、不做四捨五入、不增加日本矩形／Polygon／時區／行政區地理 gate，也不讀取 `.address` 作為碼值有效性判準。此規則是粗略異常篩選，不代表座標一定位於日本或地址一定可反查。
+- **時序處理：** Bridge 不再只因 `document.readyState` 尚未到 `complete` 就拒絕開始；以 Mapion map instance 可用為觸發前提，事件後必須確認本次 popup／MAPCODE 建立。完成 MAPCODE 取得後再導向 `q=mapcode:` 解碼，等待本次解碼 marker 與 map center；不以單純延長 timeout 代替 readiness。
+- **本次授權：** 使用者於 2026-12-24 明確定案上述驗證規則，並授權更新文件及實作 Bridge／Host 最小 round-trip 驗證與必要回歸測試。授權不包含 Extension 安裝、正式環境部署、資料庫操作、版本發布或 Git commit／push。
+- **驗收條件：** 可重現的日本輸入控制點通過兩位小數截斷比較；台北 101 `25.033964,121.564468` 產生的錯碼 `1093 117 537*82` 解碼後必須拒絕；小數第三位進位邊界不得因四捨五入而誤拒；解碼缺失／無效及 requestId／輸入座標關聯失敗均拒絕。原始七個日本控制點輸入座標未保存，故不將同一組七點重跑列為本輪已完成條件。
+
+- **目前實作與驗證結果（2026-12-24）：** 已完成 `mapion-coordinate-contract.mjs` 兩位小數截斷比較、Bridge 的 Mapion `q=mapcode:` 解碼與 map-center 讀取、Native Host 二次驗證，以及 headless map-instance readiness 調整；保留既有 requestId／六位小數 selectedCoordinates 關聯檢查。專項測試 31/31 PASS，MapCode contract tests 42/42 PASS，Bridge／Host `node --check`、變更檔 ESLint、`git diff --check` 均 PASS；文件連結驗證 198 份 Markdown／531 個本地目標 PASS。`build-host.mjs` 已重建 Windows x64 Native Host、Headless Runner、Coordinate Bridge 三個 EXE。Packaged Native Host／Runner／Bridge 實測：東京站 `35.681236,139.767125` 產生 `647 313*21` 並通過；高松 `34.350688,134.046934` 產生 `60 635 628*37` 並通過；台北 101 `25.033964,121.564468` 的錯碼被拒絕。原始七個日本控制點的輸入座標未保存，不能宣稱已用同一組七點重新驗證。實際安裝的 Native Host／Chrome Extension／PWA 操作端到端驗收仍待執行；未安裝、部署、commit／push。
+
+### 2026-12-24 — MapCode Windows 安裝器 1.1.1 重封裝
+
+- **版本調整：** MapCode 桌面安裝器由 1.1.0 升級為 1.1.1；同步更新 Inno Setup `AppVersion`、`VersionInfoVersion`、`VersionInfoProductVersion`、桌面子專案 `package.json`／`package-lock.json` 版本及 installer contract tests。
+- **輸出識別：** 新安裝檔命名為 `Travel-Companion-MapCode-Setup-1.1.1.exe`，避免覆寫舊版。舊 `Travel-Companion-MapCode-Setup.exe` 保留，實測檔案長度 16,216,780 bytes，時間戳仍為 2026-12-22 21:10:19。
+- **封裝內容：** 先以專案 Node.js v22.23.2／npm 10.9.8 重建 Windows x64 Native Host、Headless Runner、Coordinate Bridge，再以 Inno Setup 7.1.1 編譯新版單檔安裝器。
+- **驗證：** `npm test`（tools/mapcode-desktop）10/10 PASS；`npm run build:host` PASS；`npm run build:installer` PASS。實際輸出 16,224,060 bytes；PE FileVersion `1.1.1.0`、ProductVersion `1.1.1`；SHA-256 `994874855F24E2C6E2A9E6ABAB584AD234B7369C7CA913E23998636A4A213BDC`。建置腳本修正輸出路徑後再執行一次，確認摘要正確指向版本化 EXE。
+- **限制：** 本次重封裝當時只完成本機版本更新；未執行安裝、未驗證 Chrome Extension／PWA 實機流程，未部署，未 commit／push。Git 工作樹原有 MAPCODE 實作與文件變更保留，另增加本次安裝器版本相關變更。
+
+### 2026-12-24 — MapCode 1.1.1 正式下載資產更新
+
+- **發布範圍：** 只更新 GitHub Pages `gh-pages` 的安裝程式下載資產；未執行 `npm run deploy`、未重建／發布 PWA bundle，未修改正式 DB／Edge Function，也未 commit／push `develop`／`main`。
+- **正式下載路徑：** `https://ghub-howard29.github.io/Travel-Companion/downloads/Travel-Companion-MapCode-Setup.exe`。以 1.1.1 封裝檔取代原路徑上的 1.1.0 EXE，維持原檔名與下載 URL。
+- **導引連結：** `src/components/ItineraryPage.tsx` 原有 `BASE_URL + downloads/Travel-Companion-MapCode-Setup.exe` 路徑已正確；已檢查正式 `gh-pages` bundle，確認編譯後連結為 `/Travel-Companion/downloads/Travel-Companion-MapCode-Setup.exe`，因此不需改動 PWA 原始碼或重新部署整個網站。
+- **發布證據：** `gh-pages` commit `02b948994af85d4fc32ac89b4014ec61d1287e32`；GitHub raw branch file 與正式下載 URL 取得檔案均為 16,224,060 bytes，SHA-256 `994874855F24E2C6E2A9E6ABAB584AD234B7369C7CA913E23998636A4A213BDC`，FileVersion `1.1.1.0`。正式下載 URL HTTP 200，回應內容雜湊與本機封裝檔完全一致。
+- **後續驗收：** 已完成正式下載資產更新與連結路徑核對；1.1.1 的實際下載操作、Windows 安裝、Chrome Extension 載入及 PWA Native Messaging 端到端驗收仍待使用者在測試環境執行。

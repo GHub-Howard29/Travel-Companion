@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   matchesMapionRequestedCoordinates,
+  matchesMapionRoundTripCoordinates,
   parseMapionSelectedCoordinates,
 } from '../../tools/mapcode-desktop/host/mapion-coordinate-contract.mjs';
 
@@ -73,4 +74,41 @@ test('keeps values immediately below and above a six-decimal midpoint on their c
     ),
     true,
   );
+});
+
+test('round-trip validation compares signed integer and first two decimal digits without rounding', () => {
+  assert.equal(
+    matchesMapionRoundTripCoordinates(
+      { latitude: 35.689320, longitude: 139.769280 },
+      35.681045,
+      139.767058,
+    ),
+    true,
+  );
+  assert.equal(
+    matchesMapionRoundTripCoordinates(
+      { latitude: 35.690001, longitude: 139.767999 },
+      35.689999,
+      139.767001,
+    ),
+    false,
+    'a third-decimal carry must not be rounded into a match',
+  );
+  assert.equal(
+    matchesMapionRoundTripCoordinates(
+      { latitude: -33.6899, longitude: -70.6699 },
+      -33.6811,
+      -70.6611,
+    ),
+    true,
+  );
+});
+
+test('round-trip validation rejects a mismatch on either axis and invalid decoded coordinates', () => {
+  assert.equal(matchesMapionRoundTripCoordinates({ latitude: 35.69, longitude: 139.76 }, 35.68, 139.76), false);
+  assert.equal(matchesMapionRoundTripCoordinates({ latitude: 35.68, longitude: 139.77 }, 35.68, 139.76), false);
+  assert.equal(matchesMapionRoundTripCoordinates(null, 35.68, 139.76), false);
+  assert.equal(matchesMapionRoundTripCoordinates({ latitude: 91, longitude: 139.76 }, 35.68, 139.76), false);
+  assert.equal(matchesMapionRoundTripCoordinates({ latitude: 35.68, longitude: 181 }, 35.68, 139.76), false);
+  assert.equal(matchesMapionRoundTripCoordinates({ latitude: -0.001, longitude: 139.76 }, 0.001, 139.76), false);
 });
