@@ -7,13 +7,13 @@ export const APP_VERSION = "3.11.37";
  */
 export const PREVIOUS_RELEASE_VERSION = "3.11.36";
 
-export const RELEASE_DATE = "2026-12-18";
+export const RELEASE_DATE = "2026-12-24";
 
 export const RELEASE_NOTES = [
-  "V3.11.37 候選版本，尚未部署或正式發布；待使用者完成本機驗證後決定發布時間。",
   "新增 MAPCODE 手動輸入與嚴格格式／範圍驗證，支援全形數字及星號即時轉半形。",
   "手動 MAPCODE 優先於自動轉換；清除手動值後恢復自動轉換流程。",
-  "手動與自動 MAPCODE 均可透過 Mapion 完整碼值搜尋連結開啟。"
+  "純文字模式保留手動 MAPCODE 與 Mapion 搜尋連結；複製卡片完整沿用地點及 MAPCODE。",
+  "強化已確認地點的座標讀取與驗證，支援 MAPCODE 桌面轉換流程。"
 ];
 
 /** 目前版本發布時保存的更新政策；不隨執行中客戶端是否已達最低版本而改變。 */
