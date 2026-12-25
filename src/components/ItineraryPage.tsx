@@ -177,6 +177,7 @@ interface ItineraryPageProps {
   isHistoricalTripReadOnly: boolean;
   isOnline: boolean;
   isMapCodeEligible: boolean;
+  isSuperAdmin: boolean;
   onActiveDayChange: (day: number) => void;
   onSaveTripDetail: (
     trip: TripDetail,
@@ -494,6 +495,7 @@ export const ItineraryPage = ({
   activeDay,
   hasEditPermission,
   isSignedIn,
+  isSuperAdmin,
   isHistoricalTripReadOnly,
   isOnline,
   isMapCodeEligible,
@@ -4926,10 +4928,10 @@ export const ItineraryPage = ({
                             </a>
                           );
                         }
-                        if (hasMapLocation && !isOrderMode && uiState === "pending") {
+                        if (hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && uiState === "pending") {
                           return <span className="text-slate-500" role="status" aria-live="polite">轉換中</span>;
                         }
-                        if (hasMapLocation && !isManageMode && !isOrderMode && uiState === "failed") {
+                        if (hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && uiState === "failed") {
                           return (
                             <span className="flex min-w-0 flex-wrap items-center gap-2 text-amber-700">
                               <span role="status">MapCode 轉換失敗</span>
@@ -4948,7 +4950,7 @@ export const ItineraryPage = ({
                           );
                         }
                         if (uiState === "setup-required") return null;
-                        if (hasMapLocation && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && !isMobileEnvironment) {
+                        if (hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && !isMobileEnvironment) {
                           return (
                             <button type="button" data-mapcode-retry-row onClick={() => void runMapCodeConversionForSavedCard(event)}
                               className="text-slate-500 underline underline-offset-2 hover:text-emerald-700">
@@ -4956,7 +4958,7 @@ export const ItineraryPage = ({
                             </button>
                           );
                         }
-                        if (hasMapLocation && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && isMobileEnvironment) {
+                        if (hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && isMobileEnvironment) {
                           return (
                             <a href="#" data-mapcode-retry-row onClick={(clickEvent) => { clickEvent.preventDefault(); handleMapCodeRetry(event); }}
                               className="font-semibold text-emerald-700 underline underline-offset-2">
@@ -4991,9 +4993,10 @@ export const ItineraryPage = ({
                   })()}
                 />
               </div>
-              {(isManageMode || isOrderMode || mapCodeUiStateByCardId[event.id ?? ""] === "setup-required") && (
+              {(isManageMode || isOrderMode || (isSuperAdmin && mapCodeUiStateByCardId[event.id ?? ""] === "setup-required")) && (
               <div data-mapcode-card-footer className="clear-both mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2 text-xs">
+                {isSuperAdmin && (
+                <div data-mapcode-technical-status className="flex min-h-8 min-w-0 flex-wrap items-center gap-2 text-xs">
                   {(() => {
                     const uiState = mapCodeUiStateByCardId[event.id ?? ""];
                     if (isOrderMode && uiState === "pending") {
@@ -5068,6 +5071,7 @@ export const ItineraryPage = ({
                     return null;
                   })()}
                 </div>
+                )}
                 {canManageItinerary && isManageMode && !isOrderMode && (
                   <div className="flex flex-wrap justify-end gap-2">
                   <button

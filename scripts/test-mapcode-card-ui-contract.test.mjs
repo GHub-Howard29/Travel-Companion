@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const source = fs.readFileSync('src/components/ItineraryPage.tsx', 'utf8');
+const appSource = fs.readFileSync('src/App.tsx', 'utf8');
 const conversionSource = fs.readFileSync('src/utils/mapCodeConversion.ts', 'utf8');
 const cardStart = source.indexOf('data-mapcode-card-footer');
 const cardEnd = source.indexOf('{canAdjustItineraryTime &&', cardStart);
+const mapCodeManagementFooter = source.slice(source.indexOf('isSuperAdmin && (isManageMode || isOrderMode', cardStart), cardEnd);
 assert.ok(cardStart >= 0 && cardEnd > cardStart, 'itinerary card description and footer region must exist');
 const cardRegion = source.slice(cardStart, cardEnd);
 const managerActionsStart = source.indexOf('{canManageItinerary && isManageMode && !isOrderMode && (', cardStart);
@@ -18,6 +20,29 @@ const mapCodeRowEnd = source.indexOf("</span>", mapCodeRowStart);
 assert.ok(descriptionStart >= 0 && mapCodeRowStart > descriptionStart && mapCodeRowEnd > mapCodeRowStart,
   'MapCode value must be rendered in the location action row after the description');
 const mapCodeRowRegion = source.slice(source.lastIndexOf("{(() => {", mapCodeRowStart), mapCodeRowEnd + 7);
+
+test('MapCode technical UI is restricted to super_admin while trip_editor retains itinerary editing and manual input', () => {
+  assert.match(source, /isSuperAdmin: boolean;/,
+    'ItineraryPage must receive a dedicated super_admin capability instead of reusing itinerary edit permission');
+  assert.match(appSource, /isSuperAdmin=\{adminProfile\?\.role === ROLE\.SUPER_ADMIN\}/,
+    'App must derive the technical UI capability from the authenticated administrator role');
+  assert.ok(source.includes('{isSuperAdmin && (\n                <div data-mapcode-technical-status'),
+    'only the MapCode technical status region must be wrapped in the super_admin condition');
+  assert.match(source, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && uiState === "pending"/,
+    'pending conversion status must be hidden from every non-super-admin role');
+  assert.match(source, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && uiState === "failed"/,
+    'conversion failure and retry controls must be hidden from every non-super-admin role');
+  assert.match(source, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState/,
+    'manual re-conversion entry points must be hidden from every non-super-admin role');
+  assert.match(source, /\(isManageMode \|\| isOrderMode \|\| \(isSuperAdmin && mapCodeUiStateByCardId\[event\.id \?\? ""\] === "setup-required"\)\)/,
+    'installation guide must only cause the footer to render for super_admin');
+  assert.match(source, /isMapCodeEligible && \(\s*<label className="block space-y-1">\s*<input\s*id="itinerary-manual-mapcode-input"/,
+    'manual MapCode input must remain independent of the super_admin technical UI capability');
+  assert.match(source, /\{canManageItinerary && isManageMode && !isOrderMode && \(/,
+    'trip_editor itinerary card management actions must remain outside the super_admin-only technical region');
+  assert.match(source, /hasEditPermission,/,
+    'existing itinerary edit permission must remain an independent capability');
+});
 
 test('manual MapCode input remains available in text-only mode', () => {
   const formStart = source.indexOf('const renderItemForm =');
@@ -107,7 +132,7 @@ test('mobile retry link re-attempts in the current environment without invoking 
   assert.doesNotMatch(handler, /setMapCodeUiState|sendMapCodeConversionRequest/,
     'mobile retry must not alter card status or invoke desktop messaging');
 
-  const failedUiStart = source.indexOf('if (hasMapLocation && !isManageMode && !isOrderMode && uiState === "failed")');
+  const failedUiStart = source.indexOf('if (hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && uiState === "failed")');
   const failedUiEnd = source.indexOf('return null;', failedUiStart);
   const failedUi = source.slice(failedUiStart, failedUiEnd);
   assert.match(failedUi, /isMobileEnvironment \? \([\s\S]*?請在電腦版瀏覽器下再次嘗試/,

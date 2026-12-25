@@ -2323,6 +2323,15 @@
 - **驗收條件：** 未安裝時能正確偵測並顯示指定訊息及安裝入口；完成安裝後重新檢查能辨識元件可用並啟用自動轉換；元件缺失、未授權或 Host 無法啟動時不得誤判成功；整個流程不進行靜默安裝。
 - **權威規格：** 本節與 M-02 §6 的 MapCode 產品行為及 M-02-MAPCODE-DESKTOP-01 共同構成桌面 MapCode 安裝引導規格。此決策核准記錄與後續實作，不代表本輪已授權實際安裝、Registry／Manifest 寫入、正式 PWA 修改、部署或 Git commit／push。
 
+### 2026-12-25 — MapCode 轉換技術 UI 依角色分層顯示（Accepted amendment）
+
+- **核准原則：** 只有 `super_admin` 可看到 MapCode 轉換技術管理資訊，包括元件安裝／下載入口、轉換中與錯誤狀態、重試及再次轉換操作。
+- **`trip_editor` 權限保留：** 不因隱藏 MapCode 技術資訊而撤銷既有行程管理、卡片新增／編輯／複製／刪除、照片管理及手動輸入 MapCode 的權限。手動 MapCode 仍依原有驗證、保存及優先於自動轉換的規則運作。
+- **一般公開讀者：** 只顯示公開行程內已保存的有效自動／手動 MapCode 數值及既有 Mapion 連結；不顯示轉換管理資訊、狀態、錯誤、下載或重試入口。
+- **不變更的既有行為：** `selfGuided + JPY` 資格、卡片保存成功後的非阻塞背景轉換、有效手動碼優先、MapCode 寫回／同步、Mapion 連結及桌面 Bridge／Host 生命週期均維持原規格。本次只限制 UI 可見性，不改變背景轉換觸發或持久化行為。
+- **安全界線：** 隱藏公開下載入口屬 UI 可見性控制，不構成靜態安裝檔 URL 的存取授權機制；本次不新增下載 URL 保護、資料庫權限或伺服器端轉換授權。
+- **實作與驗證：** `App.tsx` 將 `adminProfile?.role === ROLE.SUPER_ADMIN` 以獨立 `isSuperAdmin` prop 傳入 `ItineraryPage`；轉換技術 UI 僅由該 prop 控制，不共用 `hasEditPermission`。新增／更新 source-contract tests，確認非管理者技術資訊隱藏、`trip_editor` 一般卡片管理及手動碼入口保留，以及 MapCode 數值／Mapion 連結行為不變。
+
 ### 2026-12-21 — 本機 PWA 首次實際轉換失敗診斷
 
 - 使用者已在本機 PWA 看到 MapCode 轉換失敗狀態；卡片本身已正常顯示，失敗發生於背景 MapCode 流程。

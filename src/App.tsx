@@ -1893,6 +1893,7 @@ function ConfiguredApp({
                 isHistoricalTripReadOnly={isSharedTripReadOnly}
                 isOnline={isOnline}
                 isMapCodeEligible={currentTrip.content.mode === "selfGuided" && selectedTripMeta?.currencyConfig.code === "JPY"}
+                isSuperAdmin={adminProfile?.role === ROLE.SUPER_ADMIN}
                 onActiveDayChange={setActiveDay}
                 otherInfoFolders={(currentTrip.content.otherInfoFolders ?? getFolders(selectedTripId)).filter((folder) => folder.isVisible !== false).filter((folder) => {
                   const folderItems = (currentTrip.content.otherInfoItems ?? []).filter(

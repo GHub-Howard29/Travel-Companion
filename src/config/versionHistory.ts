@@ -14,6 +14,17 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.37",
+    date: "2026-12-24",
+    isMandatoryRelease: false,
+    notes: [
+      "新增 MAPCODE 手動輸入與嚴格格式／範圍驗證，支援全形數字及星號即時轉半形。",
+      "手動 MAPCODE 優先於自動轉換；清除手動值後恢復自動轉換流程。",
+      "純文字模式保留手動 MAPCODE 與 Mapion 搜尋連結；複製卡片完整沿用地點及 MAPCODE。",
+      "強化已確認地點的座標讀取與驗證，支援 MAPCODE 桌面轉換流程。",
+    ],
+  },
+  {
     version: "3.11.36",
     date: "2026-12-18",
     isMandatoryRelease: false,

@@ -84,12 +84,16 @@ test("keep-as-text cards show a manual Mapion link but no map browsing or automa
     "map browsing must require a confirmed place");
   assert.ok(card.includes("if ((hasMapLocation || isManualMapCode(event)) && mapCodeValue)"),
     "a manual MAPCODE must remain visible as a Mapion search link even without a confirmed Place");
-  assert.match(card, /hasMapLocation && !isManageMode && !isOrderMode && isMapCodeEligible/,
-    "desktop conversion retry must require a confirmed place");
-  assert.match(card, /hasMapLocation && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && isMobileEnvironment/,
-    "mobile conversion retry must require a confirmed place");
-  assert.match(card, /hasMapLocation && !isManageMode && !isOrderMode && uiState === "failed"/,
-    "failure retry must require a confirmed place");
+  assert.match(card, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible/,
+    "desktop conversion retry must require a confirmed place and super_admin visibility");
+  assert.match(card, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && isMobileEnvironment/,
+    "mobile conversion retry must require a confirmed place and super_admin visibility");
+  assert.match(card, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && uiState === "failed"/,
+    "failure status and retry must require a confirmed place and super_admin visibility");
+  assert.match(source, /\{isSuperAdmin && \([\s\S]{0,120}data-mapcode-technical-status/,
+    "only the MapCode technical status container is role-restricted");
+  assert.match(source, /\{canManageItinerary && isManageMode && !isOrderMode && \(/,
+    "trip_editor retains its card-management actions outside the MapCode technical container");
   assert.ok(!card.includes("actions={(event.location ||"),
     "plain-text location must not activate the map action row");
 });
