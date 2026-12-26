@@ -1,10 +1,10 @@
 {
   "version": "3.11.38",
   "minimumSupportedVersion": "3.9.27",
-  "releaseDate": "2026-12-24",
+  "releaseDate": "2026-12-26",
   "releaseNotes": [
-    "校準本機測試資料庫與專案 Migration／SQL 定義，保留既有可變旅程測試資料。",
-    "建立僅使用本機 Supabase 與合成資料的候選版本瀏覽器測試環境。"
+    "新增 MAPCODE 兩階段往返驗證，避免錯誤碼值被顯示或保存。",
+    "完成台灣地點錯碼拒絕及日本地點轉換的實機整合驗收。"
   ],
   "forceUpdate": false
 }

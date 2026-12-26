@@ -6,9 +6,11 @@
 >
 > 最後整理：2026-12-26
 
-## 尚未結案／待正式驗證
+## 已修正、候選版本待發布
 
 ### BUG045：境外座標 MAPCODE 結果被誤判為有效轉換
+
+> 狀態：**已結案 — 實機整合驗收 PASS（2026-12-26）**。本條保留完整調查與修正歷史；現行結論以本節末的實機驗收紀錄為準。
 
 - 發現日期：2026-12-24。
 - 使用者回報：正式行程卡片的台灣地點顯示 MAPCODE，依碼值查詢後落在日本離岸區域。
@@ -25,12 +27,14 @@
 - **新定案流程（2026-12-26）：** 必須執行兩次獨立查詢：① 使用原始 WGS84 緯經度開啟 Mapion，在該座標右鍵取得 MAPCODE；② 將第一次取得的 MAPCODE 放入 Mapion `q=mapcode:` 搜尋，再讀取該次解碼產生的 `marker--selected` 與 Map 實際中心經緯度。只有第二次解碼座標通過原始輸入的既定比對規則，才允許回傳／顯示 MAPCODE。第一次右鍵選單座標只作為第一階段取碼證據，不得作為最終核對依據。
 - **第二階段座標比對規則：** 延用使用者於 2026-12-24 定案的規則：原始輸入與 MAPCODE 解碼後的緯度、經度，分別比較正負號、整數部分及小數點後兩位；採截斷，不四捨五入。任一軸不符、解碼 marker／中心缺失或座標無效，均拒絕釋放 MAPCODE。
 - **程式修正（2026-12-26）：** Windows packaged Bridge 與 PWA prototype Bridge 均改為兩階段查詢：先以輸入座標在 Mapion context menu 取 MAPCODE，再以 Mapion `q=mapcode:` URL 搜尋該 MAPCODE，讀取第二次查詢產生的 `.marker--selected` 及 Map center，輸出 `encodedCoordinates`、`decodedCoordinates`。兩個 Native Host／Worker 回應驗證層均要求兩階段證據存在，最終只使用 `decodedCoordinates` 套用兩位小數截斷比對；不符合時回報 `MAPCODE_COORDINATE_MISMATCH`，不得釋放 MAPCODE。Extension 原有 Native Messaging 成功回應格式維持不變。
-- **驗證狀態（2026-12-26）：** 座標契約、PWA local worker、prototype Native Host、正式 Native Host 共 37/37 測試通過；MapCode Desktop installer contract tests 10/10 PASS。正式 Windows packaged runner 實測：東京站 `35.681236,139.767125` → `647 313*21` → 二次解碼 `35.68123348900686,139.76710884933414`，通過；台北 101 `25.033964,121.564468` → `1093 117 537*82` → 二次解碼 `27.533780647237535,142.22722850026025`，拒絕。PWA prototype runner 亦實測東京站通過、台北 101 拒絕（解碼 `27.534034237542826,142.2293476939683`）。**桌面安裝器版本已升級至 1.1.3**：`package.json`／lock、Inno Setup AppVersion／FileVersion／ProductVersion、installer output filename 與 contract tests 同步為 1.1.3；`npm run build:all` exit code 0，三個 Windows x64 EXE 及單檔安裝器已重建。安裝器 `Travel-Companion-MapCode-Setup-1.1.3.exe` 為 16,223,695 bytes，FileVersion `1.1.3.0`、ProductVersion `1.1.3`，SHA-256 `1A2CA5879BFB85A3174447FC4650EDF0505A55C4C28D09CC93BCA70654A4F7CC`。正式下載路徑本機來源 `public/downloads/Travel-Companion-MapCode-Setup.exe` 與 GitHub Pages `gh-pages` branch 已同步更新為 1.1.3；發布 commit `ec0478e6fb1f8b9159957adbcf12409bca8bcf34`，只修改 `downloads/Travel-Companion-MapCode-Setup.exe`。正式 URL HTTP 200 實際下載驗證：16,223,695 bytes、FileVersion `1.1.3.0`、ProductVersion `1.1.3`、SHA-256 `1A2CA5879BFB85A3174447FC4650EDF0505A55C4C28D09CC93BCA70654A4F7CC`，與本機封裝檔完全一致。**尚未**在使用者實際安裝的 Extension／Native Host／PWA 環境執行 UI 端到端驗收。
+- **自動化與 packaged 驗證（2026-12-26）：** 座標契約、PWA local worker、prototype Native Host、正式 Native Host 共 37/37 測試通過；MapCode Desktop installer contract tests 10/10 PASS。正式 Windows packaged runner 實測東京站通過、台北 101 錯碼遭拒；PWA prototype runner 亦實測東京站通過、台北 101 拒絕。完整輸入座標、解碼座標及 installer 1.1.3 檔案大小／SHA-256／下載發布 commit 等細節保留於本文件既有歷史驗證資料。使用者其後回報的真實裝置整合結果，見本節最後的實機驗收紀錄。
 - **錯誤文案語意：** 「住所の取得に失敗しました」是 reverse-geocoder 找不到 `value.body.where.full.address` 時顯示於 `.address` 的地址狀態；它與 MAPCODE encoder／decoder 不同路徑，不能單獨當作碼值錯誤或有效的判準。`addressFetchFailed` 是另一個不同文案「住所情報を取得できませんでした」。
-- **目前結論：** BUG045 的 round-trip 粗略異常篩選已依使用者定案實作；Mapion encoder 對台灣座標產生錯碼的內部原因不在本次修正範圍。`.address` 不作為判準；本次以 decoder 回傳座標為唯一 round-trip 證據。
-- **唯一 Next Move：** 在實際安裝的 Native Host／Chrome Extension／Travel-Companion PWA 環境執行使用者操作端到端驗收，確認正常日本地點回傳 MAPCODE、台灣錯碼不回傳。原始七個日本控制點輸入座標未保存，不能宣稱已用同一組座標完成新規則重跑。
-- **範圍與授權（2026-12-24 當時狀態；後續已依 2026-12-26 新授權擴充）：** 該日僅修改 Mapion Bridge、Native Host、座標契約 helper、專項測試及 `test:mapcode-prototypes` 入口；當時尚未修改 Extension 前端、PWA 或安裝器版本。2026-12-26 另已授權並實作正式／prototype Extension Service Worker、PWA 自動轉換與回寫防護、兩階段 MAPCODE round-trip、桌面安裝器 1.1.3；安裝器下載資產已獨立發布至 `gh-pages`。截至本文件整理時，仍未安裝新 EXE／Extension、未寫入 Registry／Manifest、未部署 PWA 或操作正式 DB；develop 程式與文件 commit／push 由本次使用者指示執行。
-- **狀態：OPEN／程式與 packaged EXE round-trip 驗證已完成；東京站、高松兩個日本輸入通過，台北 101 錯碼遭拒絕；仍待實際安裝的 Extension／PWA 端到端驗收。**
+- **修正結論：** Mapion encoder 對台灣座標產生錯碼的內部原因不在本次修正範圍；透過第二次 `q=mapcode:` 解碼座標作唯一 round-trip 證據，依使用者定案的兩軸兩位小數截斷規則，已能拒絕錯誤碼值。`.address` 不作為判準。
+- **歷史 Next Move（已完成，2026-12-26）：** 原定在實際安裝的 Native Host／Chrome Extension／Travel-Companion PWA 環境進行使用者操作端到端驗收；已由使用者回報完成，現行結果見本節最後的實機驗收紀錄。
+- **範圍與授權（歷史紀錄）：** 2026-12-24 初始調查階段僅修改 Mapion Bridge、Native Host、座標契約 helper 與專項測試。2026-12-26 後續授權已擴充並完成正式／prototype Extension Service Worker、PWA 自動轉換與回寫防護、兩階段 MAPCODE round-trip、桌面安裝器 1.1.3；安裝器下載資產已獨立發布至 `gh-pages`。本次 PWA 正式版尚未部署，正式 DB／Secrets 未變更。
+- **狀態：實機整合驗收 PASS（2026-12-26）。** 使用者回報已完成轉換程式與 PWA 實機測試：台灣三個地點均正確拒絕／不顯示 MAPCODE，且不出現錯誤提醒；日本沖繩三個地點及東京車站等地點均正常轉換並顯示 MAPCODE。此回報確認轉換程式、Extension／PWA 操作鏈及前端顯示結果符合預期。原始個別地點名稱、輸入座標、轉換碼值、截圖及裝置／瀏覽器版本未隨本次回報提供，因此紀錄為使用者實機驗收回報，不宣稱已有逐點可重現的獨立測試封包。BUG045 功能驗收可結案；Map 主線 M-02 仍依其餘項目狀態管理，不因 BUG045 通過而擴大宣稱整條主線完成。
+
+## 尚未結案／待正式驗證
 
 ### BUG044：四國既有旅程封面照片無法保存
 

@@ -29,8 +29,9 @@
 ### 驗證證據與尚未完成項
 - 最新兩階段 MAPCODE prototype／Native Host 專項測試 **37/37 PASS**；桌面 installer contract tests **10/10 PASS**；`npm run build:all` 成功，重建 Windows x64 Native Host、Headless Runner、Coordinate Bridge 及 1.1.3 安裝器。
 - Packaged runner 的東京站兩階段 round-trip 通過；台北 101 雖取得非空候選碼，但第二次解碼座標落在錯誤位置，已被拒絕。PWA prototype runner 也實測東京通過、台北 101 拒絕。不得把第一次選單座標 smoke test 當成最終碼值驗證。
-- **仍為 OPEN 的唯一整合驗收：** 尚未由使用者實際安裝新 EXE／Extension，尚未完成真實 Native Messaging Host → Chrome Extension → PWA UI 端到端、Chrome disconnect／restart lifecycle，以及正式 PWA 卡片保存／自動寫回的操作驗收。未寫入 Registry／Manifest、未部署 PWA、未操作正式 DB／Secrets。
-- BUG045 在上述實機整合驗收完成前維持 OPEN；其餘本機程式、測試、桌面建置與下載資產發布不應再標為未實作。
+- **使用者實機整合驗收 PASS（2026-12-26）：** 使用者確認轉換程式與 PWA 測試均通過。台灣三個地點均正確判定為不提供 MAPCODE，畫面不顯示碼值且不出現錯誤提醒；日本沖繩三個地點、東京車站等地點均正常轉換並顯示 MAPCODE。此回報作為真實使用流程的人工端到端驗收證據。
+- **證據限制：** 本次使用者回報未附各地點名稱清單、原始座標、回傳 MAPCODE、裝置／Chrome 版本或截圖；因此保留為使用者實機驗收紀錄，不宣稱有逐點可獨立重跑的測試封包。自動化測試數字仍以實際執行結果為準。
+- **BUG045：** 功能與實機整合驗收已 PASS，可由 OPEN 結案；此結論只涵蓋 BUG045，不推翻 M-02 其他獨立項目或擴大宣稱整條 M-02 主線重新驗收完成。
 
 ## 1. 調查目的與範圍
 

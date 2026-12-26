@@ -7,11 +7,11 @@ export const APP_VERSION = "3.11.38";
  */
 export const PREVIOUS_RELEASE_VERSION = "3.11.37";
 
-export const RELEASE_DATE = "2026-12-24";
+export const RELEASE_DATE = "2026-12-26";
 
 export const RELEASE_NOTES = [
-  "校準本機測試資料庫與專案 Migration／SQL 定義，保留既有可變旅程測試資料。",
-  "建立僅使用本機 Supabase 與合成資料的候選版本瀏覽器測試環境。"
+  "新增 MAPCODE 兩階段往返驗證，避免錯誤碼值被顯示或保存。",
+  "完成台灣地點錯碼拒絕及日本地點轉換的實機整合驗收。"
 ];
 
 /** 目前版本發布時保存的更新政策；不隨執行中客戶端是否已達最低版本而改變。 */
