@@ -53,13 +53,13 @@ function truncateToHundredths(value) {
   return `${sign}${truncated}`;
 }
 
-export function matchesMapionRoundTripCoordinates(decoded, latitude, longitude) {
-  if (!decoded ||
-      !Number.isFinite(decoded.latitude) || decoded.latitude < -90 || decoded.latitude > 90 ||
-      !Number.isFinite(decoded.longitude) || decoded.longitude < -180 || decoded.longitude > 180 ||
+export function matchesMapionRoundTripCoordinates(selected, latitude, longitude) {
+  if (!selected ||
+      !Number.isFinite(selected.latitude) || selected.latitude < -90 || selected.latitude > 90 ||
+      !Number.isFinite(selected.longitude) || selected.longitude < -180 || selected.longitude > 180 ||
       !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
       !Number.isFinite(longitude) || longitude < -180 || longitude > 180) return false;
 
-  return truncateToHundredths(decoded.latitude) === truncateToHundredths(latitude) &&
-    truncateToHundredths(decoded.longitude) === truncateToHundredths(longitude);
+  return truncateToHundredths(selected.latitude) === truncateToHundredths(latitude) &&
+    truncateToHundredths(selected.longitude) === truncateToHundredths(longitude);
 }

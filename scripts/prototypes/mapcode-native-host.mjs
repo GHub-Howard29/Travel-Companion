@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseMapionSelectedCoordinates, matchesMapionRoundTripCoordinates } from '../../tools/mapcode-desktop/host/mapion-coordinate-contract.mjs';
 
 const MAX_MESSAGE_BYTES = 64 * 1024;
 const MAX_OUTPUT_BYTES = 16 * 1024;
@@ -152,10 +153,26 @@ export function runMapionHeadlessRunner({
         finish(new NativeHostError('INVALID_MAPCODE_RESPONSE', 'Mapion runner returned invalid JSON.'));
         return;
       }
+      const decoded = parseMapionSelectedCoordinates(result.decodedCoordinates);
       if (result.requestId !== requestId ||
           result.latitude !== latitude || result.longitude !== longitude ||
-          typeof result.mapcode !== 'string' || result.mapcode.trim().length === 0) {
-        finish(new NativeHostError('INVALID_MAPCODE_RESPONSE', 'Mapion runner response did not match the request or did not include a MAPCODE.'));
+          typeof result.mapcode !== 'string' || result.mapcode.trim().length === 0 || !decoded ||
+          typeof result.encodedCoordinates !== 'string' || result.encodedCoordinates.trim().length === 0 ||
+          !['accepted', 'rejected'].includes(result.status)) {
+        finish(new NativeHostError('INVALID_MAPCODE_RESPONSE', 'Mapion runner response did not match the request or omitted first-pass and decoded MAPCODE coordinates.'));
+        return;
+      }
+      if (result.status === 'rejected' && result.rejectionCode === 'MAPCODE_COORDINATE_MISMATCH') {
+        if (matchesMapionRoundTripCoordinates(decoded, latitude, longitude)) {
+          finish(new NativeHostError('INVALID_MAPCODE_RESPONSE', 'Mapion runner marked matching decoded MAPCODE coordinates as rejected.'));
+          return;
+        }
+        finish(new NativeHostError('MAPCODE_COORDINATE_MISMATCH', 'Coordinates decoded from the MAPCODE do not match the original request.'));
+        return;
+      }
+      if (result.status !== 'accepted' || result.rejectionCode ||
+          !matchesMapionRoundTripCoordinates(decoded, latitude, longitude)) {
+        finish(new NativeHostError('INVALID_MAPCODE_RESPONSE', 'Mapion runner returned an invalid MAPCODE round-trip candidate.'));
         return;
       }
       finish(null, result);
@@ -240,12 +257,23 @@ export function createNativeMessageHost({
         signal: abortController.signal,
       });
       if (ended) return;
-      if (!result || result.latitude !== request.latitude || result.longitude !== request.longitude ||
-          typeof result.mapcode !== 'string' || result.mapcode.trim().length === 0) {
-        throw new NativeHostError('INVALID_MAPCODE_RESPONSE', 'Converter did not return a non-empty MAPCODE for the requested coordinates.');
+      const decoded = parseMapionSelectedCoordinates(result?.decodedCoordinates);
+      if (!result || result.requestId !== request.requestId ||
+          result.latitude !== request.latitude || result.longitude !== request.longitude ||
+          typeof result.mapcode !== 'string' || result.mapcode.trim().length === 0 || !decoded ||
+          typeof result.encodedCoordinates !== 'string' || result.encodedCoordinates.trim().length === 0 ||
+          !['accepted', 'rejected'].includes(result.status)) {
+        throw new NativeHostError('INVALID_MAPCODE_RESPONSE', 'Converter did not return the active request with first-pass and decoded MAPCODE coordinates.');
       }
-      if (result.requestId !== request.requestId) {
-        throw new NativeHostError('INVALID_MAPCODE_RESPONSE', 'Converter response requestId did not match the active request.');
+      if (result.status === 'rejected' && result.rejectionCode === 'MAPCODE_COORDINATE_MISMATCH') {
+        if (matchesMapionRoundTripCoordinates(decoded, request.latitude, request.longitude)) {
+          throw new NativeHostError('INVALID_MAPCODE_RESPONSE', 'Converter marked matching decoded MAPCODE coordinates as rejected.');
+        }
+        throw new NativeHostError('MAPCODE_COORDINATE_MISMATCH', 'Coordinates decoded from the MAPCODE do not match the original request.');
+      }
+      if (result.status !== 'accepted' || result.rejectionCode ||
+          !matchesMapionRoundTripCoordinates(decoded, request.latitude, request.longitude)) {
+        throw new NativeHostError('INVALID_MAPCODE_RESPONSE', 'Converter did not return a valid MAPCODE round-trip candidate.');
       }
       const response = {
         type: 'result',
@@ -271,7 +299,9 @@ export function createNativeMessageHost({
         ? 'Mapion conversion timed out.'
         : code === 'INVALID_MAPCODE_RESPONSE'
           ? 'Converter returned an invalid result.'
-          : 'Mapion conversion is unavailable.';
+          : code === 'MAPCODE_COORDINATE_MISMATCH'
+            ? 'Mapion selected coordinates do not match the requested coordinates.'
+            : 'Mapion conversion is unavailable.';
       sendError(code, message, request.requestId);
     }
   };

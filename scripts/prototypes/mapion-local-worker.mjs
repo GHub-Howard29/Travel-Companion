@@ -186,8 +186,11 @@ function runHeadlessRunner({ latitude, longitude, requestId, runnerPath, timeout
       }
       if (result.requestId !== requestId ||
           result.latitude !== latitude || result.longitude !== longitude ||
-          typeof result.mapcode !== 'string' || result.mapcode.trim().length === 0) {
-        reject(new WorkerError('INVALID_MAPCODE_RESPONSE', 502, 'Mapion runner response did not match the request or did not include a MAPCODE.'));
+          typeof result.mapcode !== 'string' || result.mapcode.trim().length === 0 ||
+          typeof result.encodedCoordinates !== 'string' || result.encodedCoordinates.trim().length === 0 ||
+          typeof result.decodedCoordinates !== 'string' || result.decodedCoordinates.trim().length === 0 ||
+          !['accepted', 'rejected'].includes(result.status)) {
+        reject(new WorkerError('INVALID_MAPCODE_RESPONSE', 502, 'Mapion runner response did not match the request or omitted first-pass and decoded MAPCODE coordinates.'));
         return;
       }
       resolve(result);
@@ -226,6 +229,7 @@ export function createMapionWorkerServer({
 
   const server = createServer(async (request, response) => {
     let origin;
+    let requestId;
     try {
       validateHost(request, server.address()?.port ?? port);
       origin = parseOrigin(request, origins);
@@ -269,6 +273,7 @@ export function createMapionWorkerServer({
       }
 
       const input = validatePayload(await readJsonBody(request));
+      requestId = input.requestId;
       const fingerprint = input.latitude + ',' + input.longitude;
       const now = Date.now();
       for (const [key, entry] of idempotency) {
@@ -301,13 +306,25 @@ export function createMapionWorkerServer({
       })).then(result => {
         if (!result || result.requestId !== input.requestId ||
             result.latitude !== input.latitude || result.longitude !== input.longitude ||
-            typeof result.mapcode !== 'string' || result.mapcode.trim().length === 0) {
-          throw new WorkerError('INVALID_MAPCODE_RESPONSE', 502, 'Mapion did not return a non-empty MAPCODE for the requested coordinates and requestId.');
+            typeof result.mapcode !== 'string' || result.mapcode.trim().length === 0 ||
+            typeof result.encodedCoordinates !== 'string' || result.encodedCoordinates.trim().length === 0 ||
+            typeof result.decodedCoordinates !== 'string' || result.decodedCoordinates.trim().length === 0 ||
+            !['accepted', 'rejected'].includes(result.status)) {
+          throw new WorkerError('INVALID_MAPCODE_RESPONSE', 502, 'Mapion did not return the active request with first-pass coordinates, decoded MAPCODE coordinates and status.');
+        }
+        if (result.status === 'rejected' && result.rejectionCode === 'MAPCODE_COORDINATE_MISMATCH') {
+          throw new WorkerError('MAPCODE_COORDINATE_MISMATCH', 422, 'Coordinates decoded from the MAPCODE do not match the original request.');
+        }
+        if (result.status !== 'accepted' || result.rejectionCode) {
+          throw new WorkerError('INVALID_MAPCODE_RESPONSE', 502, 'Mapion runner returned an unknown round-trip status.');
         }
         return {
+          status: result.status,
           requestId: input.requestId,
           latitude: input.latitude,
           longitude: input.longitude,
+          encodedCoordinates: result.encodedCoordinates,
+          decodedCoordinates: result.decodedCoordinates,
           mapcode: result.mapcode,
           provider: 'Mapion page runtime',
           experimental: true
@@ -331,7 +348,8 @@ export function createMapionWorkerServer({
         error: {
           code: failure.code || 'INTERNAL_ERROR',
           message: failure.message,
-          ...(request.headers['x-request-id'] ? { requestId: String(request.headers['x-request-id']).slice(0, 80) } : {})
+          retryable: failure.code !== 'MAPCODE_COORDINATE_MISMATCH',
+          requestId: String(requestId || request.headers['x-request-id'] || '').slice(0, 80) || undefined
         }
       }, origin);
     }

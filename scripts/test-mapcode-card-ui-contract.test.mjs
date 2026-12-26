@@ -164,16 +164,28 @@ test('mobile save remains successful when the desktop Extension is unavailable',
     'missing Extension must be classified as setup-required rather than card-save failure');
 });
 
-test('desktop retry re-fetches confirmed Place coordinates and validates them again before writeback', () => {
+test('confirmed place coordinates are captured once and persisted with the saved card', () => {
+  const confirmationStart = source.indexOf('const confirmPlaceCandidate = async');
+  const confirmationEnd = source.indexOf('  const openTravelPanel =', confirmationStart);
+  const confirmation = source.slice(confirmationStart, confirmationEnd);
+  assert.match(confirmation, /getConfirmedPlaceCoordinates\(supabase, trip\.id, candidate\.placeId\)/,
+    'selected place coordinates must be obtained at confirmation time');
+  assert.match(confirmation, /getConfirmedPlace\(candidate, originalCoordinates\)/,
+    'the confirmed-place object must persist the original WGS84 pair');
+  assert.match(conversionSource, /card\.place\.latitude/);
+  assert.match(conversionSource, /card\.place\.longitude/);
+});
+
+test('desktop conversion uses saved original card coordinates and never re-fetches Google Places coordinates', () => {
   const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
   const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
   const conversion = source.slice(conversionStart, conversionEnd);
-  assert.match(conversion, /getConfirmedPlaceCoordinates\(\s*supabase,\s*tripId,\s*requestedPlaceId,/,
-    'desktop conversion must fetch current Place Details coordinates before requesting Mapion');
-  assert.match(conversion, /const currentCoordinates = await getConfirmedPlaceCoordinates\(supabase, initialTrip\.id, placeId\)/,
-    'desktop conversion must fetch coordinates again before accepting the result');
-  assert.match(conversion, /coordinatesMatchAtSixDecimals\(converted\.coordinates, currentCoordinates\)/,
-    'desktop conversion must reject stale or changed coordinates before writeback');
+  assert.match(conversion, /requestMapCodeForCard\(\s*initialCard,\s*requestId/);
+  assert.doesNotMatch(conversion, /getConfirmedPlaceCoordinates/,
+    'verification must not substitute fresh Google Places coordinates for the original saved coordinates');
+  assert.match(conversion, /currentCard\.place\?\.latitude !== converted\.coordinates\.latitude/);
+  assert.match(conversion, /currentCard\.place\?\.longitude !== converted\.coordinates\.longitude/);
+  assert.match(conversion, /updateCardMapCodeInLatestTrip\(\s*latestTrip,\s*converted,?\s*\)/);
 });
 
 test('the actual saved MapCode is promoted to immediate card UI only after the latest-card write succeeded', () => {
@@ -224,21 +236,20 @@ test('an unrelated trip object update does not invalidate an in-flight MapCode r
     'only a trip ID or eligibility scope change may invalidate in-flight requests');
 });
 
-test('background writeback rechecks trip identity and reads the latest trip after async coordinate lookup', () => {
+test('background writeback rechecks trip identity and reads the latest saved card after conversion', () => {
   const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
   const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
   const conversion = source.slice(conversionStart, conversionEnd);
   const conversionAwait = conversion.indexOf('const converted = await requestMapCodeForCard(');
-  const coordinateLookup = conversion.indexOf('const currentCoordinates = await getConfirmedPlaceCoordinates', conversionAwait);
   const tripGuardAfterConversion = conversion.indexOf('tripRef.current.id !== initialTrip.id', conversionAwait);
-  const tripGuardAfterCoordinateLookup = conversion.indexOf('tripRef.current.id !== initialTrip.id', coordinateLookup);
-  const latestTripRead = conversion.indexOf('const currentTrip = tripRef.current', tripGuardAfterCoordinateLookup);
-  assert.ok(conversionAwait >= 0 && coordinateLookup > conversionAwait,
-    'background conversion must recheck the confirmed place coordinates before writeback');
-  assert.ok(tripGuardAfterConversion > conversionAwait && tripGuardAfterConversion < coordinateLookup,
+  const latestTripRead = conversion.indexOf('const currentTrip = tripRef.current', tripGuardAfterConversion);
+  const cardRead = conversion.indexOf('.find(item => item.id === cardId)', latestTripRead);
+  assert.ok(conversionAwait >= 0 && tripGuardAfterConversion > conversionAwait,
     'a conversion response must be discarded if the user has switched trips');
-  assert.ok(tripGuardAfterCoordinateLookup > coordinateLookup && latestTripRead > tripGuardAfterCoordinateLookup,
-    'the save must use the latest trip object after the asynchronous coordinate recheck');
+  assert.ok(latestTripRead > tripGuardAfterConversion && cardRead > latestTripRead,
+    'the save must use the latest trip and card after the Mapion response');
+  assert.match(conversion.slice(cardRead), /currentCard\.place\?\.latitude !== converted\.coordinates\.latitude/);
+  assert.match(conversion.slice(cardRead), /currentCard\.place\?\.longitude !== converted\.coordinates\.longitude/);
 });
 
 test('manual MapCode input normalizes full-width characters and blocks save on invalid grouped values', () => {
@@ -249,14 +260,32 @@ test('manual MapCode input normalizes full-width characters and blocks save on i
   assert.match(source, /focusAndRevealControl\("itinerary-manual-mapcode-input"\)/);
 });
 
-test('manual MapCode source suppresses automatic conversion and is rechecked before background writeback', () => {
+test('manual MapCode source suppresses automatic conversion and unknown legacy values are protected', () => {
   assert.match(source, /!mapCodeEligibleRef\.current \|\| !cardId \|\| !placeId \|\| isManualMapCode\(card\)/);
   assert.match(source, /!initialCard \|\| initialCard\.place\?\.placeId !== placeId \|\| isManualMapCode\(initialCard\)/);
-  assert.match(conversionSource, /targetCard\.mapCodeSource === "manual" && typeof targetCard\.mapCode === "string" && targetCard\.mapCode\.length > 0/);
+  assert.match(conversionSource, /targetCard\.mapCodeSource !== "automatic"/);
+  assert.match(conversionSource, /typeof targetCard\.mapCode === "string" && targetCard\.mapCode\.length > 0/);
 });
 
 test('manual and automatic MapCodes share a Mapion deep link using the exact displayed value', () => {
-  assert.match(source, /href=\{buildMapionMapCodeSearchUrl\(mapCodeValue\)\}/);
+  assert.match(source, /href=\{buildMapionMapCodeSearchUrl\(displayMapCodeValue!\)\}/);
   assert.match(source, /target="_blank"[\s\S]*?rel="noopener noreferrer"[\s\S]*?data-mapcode-link/);
   assert.match(source, /text-\[1\.125rem\]/);
+});
+
+test('coordinate mismatch and missing original coordinates are terminal states without retry UI', () => {
+  assert.match(conversionSource, /coordinatesMatchAtTwoDecimalTruncation/);
+  assert.doesNotMatch(source, /coordinatesMatchAtTwoDecimalTruncation\(converted\.coordinates, currentCoordinates\)/);
+  const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
+  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
+  const conversion = source.slice(conversionStart, conversionEnd);
+  assert.match(source, /"pending" \| "failed" \| "setup-required" \| "rejected" \| "coordinates-missing"/);
+  assert.match(conversion, /failureCode === "MAPCODE_COORDINATE_MISMATCH"[\s\S]*?\[cardId\]: "rejected"/);
+  assert.match(conversion, /failureCode === "MAPCODE_ORIGINAL_COORDINATES_MISSING"[\s\S]*?\[cardId\]: "coordinates-missing"/);
+  assert.match(conversion, /\[cardId\]: setupRequired \? "setup-required" : "failed"/);
+  const actionRegion = source.slice(descriptionStart, cardStart);
+  assert.match(actionRegion, /uiState === "failed"[\s\S]*?重新轉換/);
+  assert.match(actionRegion, /!uiState[\s\S]*?重新轉換/);
+  assert.doesNotMatch(actionRegion, /uiState === "rejected"[\s\S]*?重新轉換/);
+  assert.match(actionRegion, /uiState === "coordinates-missing"/);
 });

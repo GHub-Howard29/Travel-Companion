@@ -95,7 +95,7 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
     }
   })).then((result) => {
     if (result.type === "error") {
-      sendResponse({ type: "error", code: result.error?.code || "MAPION_UNAVAILABLE", message: result.error?.message || "Mapion conversion failed." });
+      sendResponse({ type: "error", code: result.error?.code || "MAPION_UNAVAILABLE", requestId: result.requestId || request.requestId, message: result.error?.message || "Mapion conversion failed." });
       return;
     }
     sendResponse(result);

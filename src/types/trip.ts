@@ -46,6 +46,9 @@ export interface TripEditorInput {
 export interface ConfirmedPlace {
   /** Google Maps 政策允許永久保存的穩定識別；顯示文案仍沿用使用者輸入。 */
   placeId: string;
+  /** 地點確認時取得並隨卡片保存的原始 WGS84 座標；舊卡片可能缺值。 */
+  latitude?: number;
+  longitude?: number;
 }
 
 export type TravelMode = "drive" | "walk" | "transit";

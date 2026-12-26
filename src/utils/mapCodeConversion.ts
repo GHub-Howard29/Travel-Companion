@@ -4,25 +4,29 @@ export interface MapCodeConversionResult {
   cardId: string;
   placeId: string;
   mapCode: string;
+  coordinates: { latitude: number; longitude: number };
 }
 
-export const roundCoordinateToSixDecimals = (value: number): number =>
-  Number(value.toFixed(6));
+const truncateCoordinateToTwoDecimals = (value: number): number =>
+  Math.trunc(Math.abs(value) * 100) / 100;
 
-export const coordinatesMatchAtSixDecimals = (
+const coordinatePartsMatchAtTwoDecimalTruncation = (left: number, right: number): boolean =>
+  Number.isFinite(left) &&
+  Number.isFinite(right) &&
+  Math.sign(left) === Math.sign(right) &&
+  truncateCoordinateToTwoDecimals(left) === truncateCoordinateToTwoDecimals(right);
+
+export const coordinatesMatchAtTwoDecimalTruncation = (
   left: { latitude: number; longitude: number },
   right: { latitude: number; longitude: number },
 ): boolean =>
-  roundCoordinateToSixDecimals(left.latitude) === roundCoordinateToSixDecimals(right.latitude) &&
-  roundCoordinateToSixDecimals(left.longitude) === roundCoordinateToSixDecimals(right.longitude);
+  coordinatePartsMatchAtTwoDecimalTruncation(left.latitude, right.latitude) &&
+  coordinatePartsMatchAtTwoDecimalTruncation(left.longitude, right.longitude);
 
 export const updateCardMapCodeInLatestTrip = (
   latestTrip: TripDetail,
   result: MapCodeConversionResult,
-  requestCoordinates: { latitude: number; longitude: number },
-  currentCoordinates: { latitude: number; longitude: number },
 ): Record<string, ItineraryItem[]> | null => {
-  if (!coordinatesMatchAtSixDecimals(requestCoordinates, currentCoordinates)) return null;
 
   let targetDayKey: string | null = null;
   let targetCard: ItineraryItem | null = null;
@@ -37,8 +41,13 @@ export const updateCardMapCodeInLatestTrip = (
     }
   }
 
+  const savedCoordinates = targetCard?.place;
   if (!targetDayKey || !targetCard || targetCard.place?.placeId !== result.placeId ||
-      (targetCard.mapCodeSource === "manual" && typeof targetCard.mapCode === "string" && targetCard.mapCode.length > 0)) return null;
+      !savedCoordinates ||
+      savedCoordinates.latitude !== result.coordinates.latitude ||
+      savedCoordinates.longitude !== result.coordinates.longitude ||
+      (typeof targetCard.mapCode === "string" && targetCard.mapCode.length > 0 &&
+        targetCard.mapCodeSource !== "automatic")) return null;
 
   const currentDayItems = latestTrip.content.daysData[targetDayKey];
   if (!Array.isArray(currentDayItems)) return null;
@@ -52,8 +61,6 @@ export const updateCardMapCodeInLatestTrip = (
 };
 
 export const requestMapCodeForCard = async (
-  getCoordinates: (tripId: string, placeId: string) => Promise<{ placeId: string; latitude: number; longitude: number }>,
-  tripId: string,
   card: Pick<ItineraryItem, "id" | "place">,
   requestId: string,
   sendToDesktopBridge: (input: {
@@ -64,17 +71,22 @@ export const requestMapCodeForCard = async (
 ): Promise<MapCodeConversionResult & { coordinates: { latitude: number; longitude: number } }> => {
   const cardId = card.id;
   const placeId = card.place?.placeId;
-  if (!cardId || !placeId) throw new Error("MapCode 轉換需要穩定卡片 ID 與已確認的 Place ID。");
+  const coordinates = card.place &&
+      Number.isFinite(card.place.latitude) &&
+      card.place.latitude! >= -90 && card.place.latitude! <= 90 &&
+      Number.isFinite(card.place.longitude) &&
+      card.place.longitude! >= -180 && card.place.longitude! <= 180
+    ? { latitude: card.place.latitude!, longitude: card.place.longitude! }
+    : null;
 
+  if (!cardId || !placeId) throw new Error("MapCode 轉換需要穩定卡片 ID 與已確認的 Place ID。");
   if (!requestId) throw new Error("MapCode 轉換需要本次請求識別碼。");
-  const coordinates = await getCoordinates(tripId, placeId);
-  if (coordinates.placeId !== placeId ||
-      !Number.isFinite(coordinates.latitude) ||
-      coordinates.latitude < -90 || coordinates.latitude > 90 ||
-      !Number.isFinite(coordinates.longitude) ||
-      coordinates.longitude < -180 || coordinates.longitude > 180) {
-    throw new Error("Google Places Details 未回傳與卡片地點相符的有效 WGS84 座標。");
+  if (!coordinates) {
+    const error = new Error("此舊卡片沒有保存原始 WGS84 座標；請編輯卡片並重新確認地點後再轉換。");
+    (error as Error & { code?: string }).code = "MAPCODE_ORIGINAL_COORDINATES_MISSING";
+    throw error;
   }
+
   const response = await sendToDesktopBridge({
     requestId,
     latitude: coordinates.latitude,
@@ -84,10 +96,11 @@ export const requestMapCodeForCard = async (
   if (response.requestId !== requestId ||
       !Number.isFinite(response.latitude) ||
       !Number.isFinite(response.longitude) ||
-      !coordinatesMatchAtSixDecimals(response, coordinates) ||
+      response.latitude !== coordinates.latitude ||
+      response.longitude !== coordinates.longitude ||
       typeof response.mapcode !== "string" ||
       response.mapcode.trim().length === 0) {
-    throw new Error("Mapion 回傳資料與本次轉換請求不一致。");
+    throw new Error("Mapion 回傳資料與本次原始座標請求不一致。");
   }
 
   return {

@@ -76,39 +76,35 @@ test('keeps values immediately below and above a six-decimal midpoint on their c
   );
 });
 
-test('round-trip validation compares signed integer and first two decimal digits without rounding', () => {
-  assert.equal(
-    matchesMapionRoundTripCoordinates(
-      { latitude: 35.689320, longitude: 139.769280 },
-      35.681045,
-      139.767058,
-    ),
-    true,
-  );
-  assert.equal(
-    matchesMapionRoundTripCoordinates(
-      { latitude: 35.690001, longitude: 139.767999 },
-      35.689999,
-      139.767001,
-    ),
-    false,
-    'a third-decimal carry must not be rounded into a match',
-  );
-  assert.equal(
-    matchesMapionRoundTripCoordinates(
-      { latitude: -33.6899, longitude: -70.6699 },
-      -33.6811,
-      -70.6611,
-    ),
-    true,
-  );
+test('MAPCODE lookup coordinates must independently round-trip to the original request', () => {
+  const decoded = parseMapionSelectedCoordinates('35.681233,139.767109');
+  assert.equal(matchesMapionRoundTripCoordinates(decoded, 35.681236, 139.767125), true);
+  assert.equal(matchesMapionRoundTripCoordinates(decoded, 25.033964, 121.564468), false);
+  assert.equal(matchesMapionRoundTripCoordinates(null, 35.681236, 139.767125), false);
 });
 
-test('round-trip validation rejects a mismatch on either axis and invalid decoded coordinates', () => {
-  assert.equal(matchesMapionRoundTripCoordinates({ latitude: 35.69, longitude: 139.76 }, 35.68, 139.76), false);
-  assert.equal(matchesMapionRoundTripCoordinates({ latitude: 35.68, longitude: 139.77 }, 35.68, 139.76), false);
+test('first-pass context-menu coordinates are not accepted as MAPCODE round-trip evidence', () => {
+  const encodedAt = parseMapionSelectedCoordinates('35.689320,139.769280');
+  assert.equal(matchesMapionRoundTripCoordinates(encodedAt, 35.681045, 139.767058), true);
+  // A matching first-pass coordinate says nothing about what the returned MAPCODE decodes to.
+  const decodedFromMapcode = parseMapionSelectedCoordinates('27.534034,142.229348');
+  assert.equal(matchesMapionRoundTripCoordinates(decodedFromMapcode, 25.033964, 121.564468), false);
+});
+
+test('right-click menu coordinates reject a candidate when either axis differs at two decimals', () => {
+  assert.equal(matchesMapionRoundTripCoordinates({ latitude: 35.691, longitude: 139.767 }, 35.681, 139.767), false);
+  assert.equal(matchesMapionRoundTripCoordinates({ latitude: 35.681, longitude: 139.771 }, 35.681, 139.767), false);
+  assert.equal(matchesMapionRoundTripCoordinates({ latitude: -33.6899, longitude: -70.6699 }, -33.6811, -70.6611), true);
+});
+
+test('right-click menu coordinate sign, integer, invalid value and missing value are checked', () => {
+  assert.equal(matchesMapionRoundTripCoordinates({ latitude: -0.001, longitude: 139.76 }, 0.001, 139.76), false);
+  assert.equal(matchesMapionRoundTripCoordinates({ latitude: 36.68, longitude: 139.76 }, 35.68, 139.76), false);
   assert.equal(matchesMapionRoundTripCoordinates(null, 35.68, 139.76), false);
   assert.equal(matchesMapionRoundTripCoordinates({ latitude: 91, longitude: 139.76 }, 35.68, 139.76), false);
   assert.equal(matchesMapionRoundTripCoordinates({ latitude: 35.68, longitude: 181 }, 35.68, 139.76), false);
-  assert.equal(matchesMapionRoundTripCoordinates({ latitude: -0.001, longitude: 139.76 }, 0.001, 139.76), false);
+});
+
+test('six-decimal request correlation remains independent of two-decimal candidate acceptance', () => {
+  assert.equal(matchesMapionRequestedCoordinates({ latitude: 35.681, longitude: 139.767 }, 35.682, 139.767), false);
 });

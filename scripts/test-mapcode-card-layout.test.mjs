@@ -82,8 +82,14 @@ test("keep-as-text cards show a manual Mapion link but no map browsing or automa
     "card actions must derive from the confirmed-place state");
   assert.ok(card.includes("{event.location && hasMapLocation && ("),
     "map browsing must require a confirmed place");
-  assert.ok(card.includes("if ((hasMapLocation || isManualMapCode(event)) && mapCodeValue)"),
+  assert.ok(card.includes("(isManualMapCode(event) || uiState !== \"rejected\") &&"),
+    "manual values remain visible even when an automatic attempt was rejected");
+  assert.ok(card.includes("(hasMapLocation || isManualMapCode(event)) && displayMapCodeValue"),
     "a manual MAPCODE must remain visible as a Mapion search link even without a confirmed Place");
+  assert.ok(card.includes("href={buildMapionMapCodeSearchUrl(displayMapCodeValue!)}"),
+    "the Mapion link must use the guarded display value");
+  assert.match(card, /!isManualMapCode\(event\) && !hasSavedOriginalCoordinates[\s\S]*?undefined/,
+    "automatic MapCodes must not display when the legacy card has no saved original coordinates");
   assert.match(card, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible/,
     "desktop conversion retry must require a confirmed place and super_admin visibility");
   assert.match(card, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && isMobileEnvironment/,
@@ -101,8 +107,10 @@ test("keep-as-text cards show a manual Mapion link but no map browsing or automa
 test("location edits clear automatic MapCode but preserve a manually supplied MapCode", () => {
   assert.match(source, /location,\s*place: undefined,\s*mapCode: isManualMapCode\(draft\) \? draft\.mapCode : undefined,\s*mapCodeSource: isManualMapCode\(draft\) \? "manual" : undefined/,
     "typing or clearing location text must preserve manual input but clear an automatic value");
-  assert.match(source, /mapCodeLocationChanged && nextEvent\.mapCodeSource !== "manual"[\s\S]{0,180}delete nextEvent\.mapCode/,
-    "location changes must explicitly remove only automatic MapCode values");
+  assert.match(source, /mapCodeLocationChanged && nextEvent\.mapCodeSource === "automatic"[\s\S]{0,180}delete nextEvent\.mapCode/,
+    "location changes must explicitly remove known automatic MapCode values");
+  assert.match(source, /previousItem && previousItem\.mapCodeSource === undefined[\s\S]{0,180}nextEvent\.mapCode = previousItem\.mapCode/,
+    "location edits must keep legacy MapCodes with unknown source rather than assuming they are automatic");
   assert.match(source, /mapCodeLocationChanged\)\) \{[\s\S]{0,100}runMapCodeConversionForSavedCard\(nextEvent\)/,
     "a changed location with no manual MapCode must trigger conversion after save");
 });

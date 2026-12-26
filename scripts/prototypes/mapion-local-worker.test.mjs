@@ -122,9 +122,12 @@ test('conversion requires a valid bearer token', async () => {
 test('accepts valid WGS84 coordinates worldwide and rejects coordinates outside WGS84', async () => {
   await withServer({
     convert: async input => ({
+      status: 'accepted',
       requestId: input.requestId,
       latitude: input.latitude,
       longitude: input.longitude,
+      encodedCoordinates: `${input.latitude},${input.longitude}`,
+      decodedCoordinates: `${input.latitude},${input.longitude}`,
       mapcode: 'Mapion returned code'
     })
   }, async ({ baseUrl }) => {
@@ -170,15 +173,18 @@ test('returns Mapion MAPCODE verbatim without imposing a numeric format or lengt
   await withServer({
     convert: async input => {
       received = input;
-      return { requestId: input.requestId, latitude: input.latitude, longitude: input.longitude, mapcode: mapionValue };
+      return { status: 'accepted', requestId: input.requestId, latitude: input.latitude, longitude: input.longitude, encodedCoordinates: `${input.latitude},${input.longitude}`, decodedCoordinates: `${input.latitude},${input.longitude}`, mapcode: mapionValue };
     }
   }, async ({ baseUrl }) => {
     const response = await post(baseUrl);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
+      status: 'accepted',
       requestId: REQUEST_ID,
       latitude: INPUT.latitude,
       longitude: INPUT.longitude,
+      encodedCoordinates: `${INPUT.latitude},${INPUT.longitude}`,
+      decodedCoordinates: `${INPUT.latitude},${INPUT.longitude}`,
       mapcode: mapionValue,
       provider: 'Mapion page runtime',
       experimental: true
@@ -198,7 +204,7 @@ test('same requestId and coordinates are deduplicated; changed coordinates confl
     convert: async input => {
       calls += 1;
       await new Promise(resolve => setTimeout(resolve, 30));
-      return { requestId: input.requestId, latitude: input.latitude, longitude: input.longitude, mapcode: '60 635 628*37' };
+      return { status: 'accepted', requestId: input.requestId, latitude: input.latitude, longitude: input.longitude, encodedCoordinates: `${input.latitude},${input.longitude}`, decodedCoordinates: `${input.latitude},${input.longitude}`, mapcode: '60 635 628*37' };
     }
   }, async ({ baseUrl }) => {
     const first = post(baseUrl);
@@ -224,7 +230,7 @@ test('enforces one-at-a-time execution and one-minute cooldown', async () => {
     convert: async input => {
       calls += 1;
       await gate;
-      return { requestId: input.requestId, latitude: input.latitude, longitude: input.longitude, mapcode: '60 635 628*37' };
+      return { status: 'accepted', requestId: input.requestId, latitude: input.latitude, longitude: input.longitude, encodedCoordinates: `${input.latitude},${input.longitude}`, decodedCoordinates: `${input.latitude},${input.longitude}`, mapcode: '60 635 628*37' };
     }
   }, async ({ baseUrl }) => {
     const active = post(baseUrl);
@@ -267,18 +273,33 @@ test('hard timeout terminates a stuck runner and returns MAPION_TIMEOUT', async 
   }
 });
 
-test('rejects runner output with mismatched coordinates or an empty MAPCODE', async () => {
-  for (const convert of [
-    async input => ({
-      latitude: input.latitude + 0.001,
-      longitude: input.longitude,
-      mapcode: 'Mapion supplied value'
-    }),
-    async input => ({
+test('preserves a complete coordinate-mismatch rejection as a terminal response', async () => {
+  await withServer({
+    convert: async input => ({
+      status: 'rejected',
+      rejectionCode: 'MAPCODE_COORDINATE_MISMATCH',
+      requestId: input.requestId,
       latitude: input.latitude,
       longitude: input.longitude,
-      mapcode: '   '
+      encodedCoordinates: `${input.latitude},${input.longitude}`,
+      decodedCoordinates: `${input.latitude + 0.01},${input.longitude}`,
+      mapcode: 'Mapion supplied value'
     })
+  }, async ({ baseUrl }) => {
+    const response = await post(baseUrl);
+    assert.equal(response.status, 422);
+    const payload = await response.json();
+    assert.equal(payload.error.code, 'MAPCODE_COORDINATE_MISMATCH');
+    assert.equal(payload.error.retryable, false);
+    assert.equal(payload.error.requestId, REQUEST_ID);
+  });
+});
+
+test('rejects missing first-pass or decoded MAPCODE coordinates as a retryable response error', async () => {
+  for (const convert of [
+    async input => ({ status: 'accepted', requestId: input.requestId, latitude: input.latitude, longitude: input.longitude, encodedCoordinates: '', decodedCoordinates: `${input.latitude},${input.longitude}`, mapcode: 'Mapion supplied value' }),
+    async input => ({ status: 'accepted', requestId: input.requestId, latitude: input.latitude, longitude: input.longitude, encodedCoordinates: `${input.latitude},${input.longitude}`, decodedCoordinates: '', mapcode: 'Mapion supplied value' }),
+    async input => ({ status: 'accepted', requestId: input.requestId, latitude: input.latitude, longitude: input.longitude, encodedCoordinates: `${input.latitude},${input.longitude}`, decodedCoordinates: `${input.latitude},${input.longitude}`, mapcode: '   ' })
   ]) {
     await withServer({ convert }, async ({ baseUrl }) => {
       const response = await post(baseUrl);

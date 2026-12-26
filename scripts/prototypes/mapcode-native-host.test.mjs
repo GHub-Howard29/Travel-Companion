@@ -47,7 +47,7 @@ function withHost(options = {}) {
       messages.push(JSON.parse(frame.toString('utf8')));
     }
   });
-  const { convert = async ({ requestId, latitude, longitude }) => ({ requestId, latitude, longitude, mapcode: MAPCODE }), ...hostOptions } = options;
+  const { convert = async ({ requestId, latitude, longitude }) => ({ status: 'accepted', requestId, latitude, longitude, encodedCoordinates: `${latitude},${longitude}`, decodedCoordinates: `${latitude},${longitude}`, mapcode: MAPCODE }), ...hostOptions } = options;
   const host = createNativeMessageHost({
     input,
     output,
@@ -88,7 +88,7 @@ test('decodes partial native frames and returns a validated result frame', async
   const { input, messages, host } = withHost({
     convert: async ({ requestId, latitude, longitude }) => {
       calls += 1;
-      return { requestId, latitude, longitude, mapcode: rawMapionCode };
+      return { status: 'accepted', requestId, latitude, longitude, encodedCoordinates: `${latitude},${longitude}`, decodedCoordinates: `${latitude},${longitude}`, mapcode: rawMapionCode };
     },
   });
   const frame = encodeNativeMessageFrame(INPUT);
@@ -113,7 +113,7 @@ test('processes multiple frames in order and deduplicates requestId with identic
   const { input, messages, host } = withHost({
     convert: async ({ requestId, latitude, longitude }) => {
       calls += 1;
-      return { requestId, latitude, longitude, mapcode: MAPCODE };
+      return { status: 'accepted', requestId, latitude, longitude, encodedCoordinates: `${latitude},${longitude}`, decodedCoordinates: `${latitude},${longitude}`, mapcode: MAPCODE };
     },
   });
   const duplicate = { ...INPUT, requestId: 'e45d9c8a-9f7e-4a4b-8f21-2b45e5c87a11' };
@@ -146,24 +146,38 @@ test('rejects requestId reuse with different coordinates and strict extra fields
   await host.done;
 });
 
-test('rejects converter output with mismatched coordinates or an empty MAPCODE', async () => {
+test('rejects converter output with a MAPCODE whose decoded coordinates disagree or incomplete phase evidence', async () => {
   for (const convert of [
     async ({ requestId, latitude, longitude }) => ({
       requestId,
-      latitude: latitude + 0.001,
+      latitude,
       longitude,
+      status: 'accepted',
       mapcode: 'Mapion provided but for another coordinate',
+      encodedCoordinates: `${latitude},${longitude}`,
+      decodedCoordinates: `${latitude + 0.01},${longitude}`,
     }),
     async ({ requestId, latitude, longitude }) => ({
       requestId,
       latitude,
       longitude,
       mapcode: '   ',
+      encodedCoordinates: `${latitude},${longitude}`,
+      decodedCoordinates: `${latitude},${longitude}`,
     }),
-    async ({ latitude, longitude }) => ({
+    async ({ requestId, latitude, longitude }) => ({
+      requestId,
       latitude,
       longitude,
       mapcode: MAPCODE,
+      encodedCoordinates: `${latitude},${longitude}`,
+    }),
+    async ({ requestId, latitude, longitude }) => ({
+      requestId,
+      latitude,
+      longitude,
+      mapcode: MAPCODE,
+      decodedCoordinates: `${latitude},${longitude}`,
     }),
   ]) {
     const { input, messages, host } = withHost({ convert });
@@ -180,7 +194,7 @@ test('rejects converter output with mismatched coordinates or an empty MAPCODE',
 
 test('accepts worldwide valid WGS84 coordinates and rejects out-of-range values', async () => {
   const { input, messages, host } = withHost({
-    convert: async ({ requestId, latitude, longitude }) => ({ requestId, latitude, longitude, mapcode: MAPCODE }),
+    convert: async ({ requestId, latitude, longitude }) => ({ status: 'accepted', requestId, latitude, longitude, encodedCoordinates: `${latitude},${longitude}`, decodedCoordinates: `${latitude},${longitude}`, mapcode: MAPCODE }),
   });
   const acceptedCoordinates = [
     [25.033, 121.5654],

@@ -123,7 +123,6 @@ import { ITINERARY_COVER_CACHE_NAME } from "../services/itineraryCoverOfflineCac
 import { getWeatherDescription, getWeatherReminders, getWeatherTimezoneLabel, getWeathernewsForecastUrl, isLongRangeForecast, loadWeatherForecastCache, requestTripWeather, storeWeatherForecastResults, type WeatherForecastItem } from "../services/weatherForecastService";
 import { disableWeatherForMatchingTargets } from "../services/itinerarySync";
 import {
-  coordinatesMatchAtSixDecimals,
   requestMapCodeForCard,
   updateCardMapCodeInLatestTrip,
 } from "../utils/mapCodeConversion";
@@ -579,7 +578,7 @@ export const ItineraryPage = ({
   const [hasManagedTripLease, setHasManagedTripLease] = useState(false);
   const [isClaimingManagedLease, setIsClaimingManagedLease] = useState(false);
   const mapCodeUiScope = `${trip.id}:${isMapCodeEligible ? "enabled" : "disabled"}`;
-  const [mapCodeUiState, setMapCodeUiState] = useState<{ scope: string; values: Record<string, "pending" | "failed" | "setup-required"> }>(() => ({
+  const [mapCodeUiState, setMapCodeUiState] = useState<{ scope: string; values: Record<string, "pending" | "failed" | "setup-required" | "rejected" | "coordinates-missing"> }>(() => ({
     scope: mapCodeUiScope,
     values: {},
   }));
@@ -653,7 +652,9 @@ export const ItineraryPage = ({
           }
           const result = response as Record<string, unknown>;
           if (result.type === "error") {
-            reject(new Error(typeof result.message === "string" ? result.message : "MapCode 轉換失敗。"));
+            const error = new Error(typeof result.message === "string" ? result.message : "MapCode 轉換失敗。");
+            (error as Error & { code?: string }).code = typeof result.code === "string" ? result.code : undefined;
+            reject(error);
             return;
           }
           if (result.requestId !== input.requestId ||
@@ -696,20 +697,10 @@ export const ItineraryPage = ({
 
     try {
       const converted = await requestMapCodeForCard(
-        (tripId, requestedPlaceId) => getConfirmedPlaceCoordinates(
-          supabase,
-          tripId,
-          requestedPlaceId,
-        ),
-        initialTrip.id,
-        card,
+        initialCard,
         requestId,
         sendMapCodeConversionRequest,
       );
-      if (mapCodeRequestIdsRef.current.get(cardId) !== requestId ||
-          tripRef.current.id !== initialTrip.id) return;
-
-      const currentCoordinates = await getConfirmedPlaceCoordinates(supabase, initialTrip.id, placeId);
       if (mapCodeRequestIdsRef.current.get(cardId) !== requestId ||
           tripRef.current.id !== initialTrip.id) return;
 
@@ -717,8 +708,9 @@ export const ItineraryPage = ({
       const currentCard = Object.values(currentTrip.content.daysData)
         .flatMap(items => Array.isArray(items) ? items : [])
         .find(item => item.id === cardId);
-      if (!currentCard || currentCard.place?.placeId !== placeId) return;
-      if (!coordinatesMatchAtSixDecimals(converted.coordinates, currentCoordinates)) return;
+      if (!currentCard || currentCard.place?.placeId !== placeId ||
+          currentCard.place?.latitude !== converted.coordinates.latitude ||
+          currentCard.place?.longitude !== converted.coordinates.longitude) return;
 
       let mapCodeAppliedToLatestTrip = false;
       const writeResult = await onSaveTripDetail(
@@ -729,8 +721,6 @@ export const ItineraryPage = ({
             const nextDaysData = updateCardMapCodeInLatestTrip(
               latestTrip,
               converted,
-              converted.coordinates,
-              currentCoordinates,
             );
             mapCodeAppliedToLatestTrip = nextDaysData !== null;
             return nextDaysData;
@@ -750,12 +740,27 @@ export const ItineraryPage = ({
     } catch (error) {
       if (mapCodeRequestIdsRef.current.get(cardId) !== requestId) return;
       const failureMessage = error instanceof Error ? error.message : String(error);
-      const setupRequired = /尚未設定專用 Extension ID|尚未安裝或啟用 Travel-Companion MapCode Extension|Native Messaging host|Specified native messaging host not found|Native host has exited/i.test(failureMessage);
-      setMapCodeUiState(current => ({
-        scope: mapCodeUiScope,
-        values: { ...(current.scope === mapCodeUiScope ? current.values : {}), [cardId]: setupRequired ? "setup-required" : "failed" },
-      }));
-      console.warn("MapCode background conversion failed.", error);
+      const failureCode = error instanceof Error ? (error as Error & { code?: string }).code : undefined;
+      if (failureCode === "MAPCODE_COORDINATE_MISMATCH") {
+        setMapCodeUiState(current => ({
+          scope: mapCodeUiScope,
+          values: { ...(current.scope === mapCodeUiScope ? current.values : {}), [cardId]: "rejected" },
+        }));
+        console.info("MapCode candidate rejected by Mapion coordinate verification.");
+      } else if (failureCode === "MAPCODE_ORIGINAL_COORDINATES_MISSING") {
+        setMapCodeUiState(current => ({
+          scope: mapCodeUiScope,
+          values: { ...(current.scope === mapCodeUiScope ? current.values : {}), [cardId]: "coordinates-missing" },
+        }));
+        console.info("MapCode conversion skipped because this legacy card has no saved original coordinates.");
+      } else {
+        const setupRequired = /尚未設定專用 Extension ID|尚未安裝或啟用 Travel-Companion MapCode Extension|Native Messaging host|Specified native messaging host not found|Native host has exited/i.test(failureMessage);
+        setMapCodeUiState(current => ({
+          scope: mapCodeUiScope,
+          values: { ...(current.scope === mapCodeUiScope ? current.values : {}), [cardId]: setupRequired ? "setup-required" : "failed" },
+        }));
+        console.warn("MapCode background conversion failed.", error);
+      }
     } finally {
       if (mapCodeRequestIdsRef.current.get(cardId) === requestId) {
         mapCodeRequestIdsRef.current.delete(cardId);
@@ -2856,7 +2861,17 @@ export const ItineraryPage = ({
     setIsPlaceSearching(true);
     setPlaceSearchError(null);
     try {
-      const place = getConfirmedPlace(candidate);
+      const previousPlaceId = draft.place?.placeId;
+      const originalCoordinates = previousPlaceId === candidate.placeId &&
+          Number.isFinite(draft.place?.latitude) &&
+          Number.isFinite(draft.place?.longitude)
+        ? {
+            placeId: candidate.placeId,
+            latitude: draft.place!.latitude!,
+            longitude: draft.place!.longitude!,
+          }
+        : await getConfirmedPlaceCoordinates(supabase, trip.id, candidate.placeId);
+      const place = getConfirmedPlace(candidate, originalCoordinates);
       const confirmedLocation = placeQuery.trim() || placeInputDraft.trim();
       recordRouteDiagnosticEvent("draft_travel_estimate_cleared", {
         source: "place-confirmation",
@@ -3461,10 +3476,17 @@ export const ItineraryPage = ({
     const mapCodeLocationChanged = Boolean(previousItem && (
       previousItem.location !== nextEvent.location ||
       previousItem.place?.placeId !== nextEvent.place?.placeId ||
+      previousItem.place?.latitude !== nextEvent.place?.latitude ||
+      previousItem.place?.longitude !== nextEvent.place?.longitude ||
       (previousItem.mapCode && !nextEvent.mapCode)
     ));
-    if (mapCodeLocationChanged && nextEvent.mapCodeSource !== "manual") {
+    if (mapCodeLocationChanged && nextEvent.mapCodeSource === "automatic") {
       delete nextEvent.mapCode;
+      delete nextEvent.mapCodeSource;
+    }
+    if (mapCodeLocationChanged && previousItem && previousItem.mapCodeSource === undefined &&
+        previousItem.mapCode && !nextEvent.mapCode) {
+      nextEvent.mapCode = previousItem.mapCode;
       delete nextEvent.mapCodeSource;
     }
     if (nextEvent.travelKind === "flight") {
@@ -4909,14 +4931,22 @@ export const ItineraryPage = ({
                       {(() => {
                         const hasMapLocation = isConfirmedPlace(event.place);
                         const optimisticValue = persistedMapCodeByCardId[event.id ?? ""];
+                        const uiState = mapCodeUiStateByCardId[event.id ?? ""];
+                        const hasSavedOriginalCoordinates = Number.isFinite(event.place?.latitude) &&
+                          event.place!.latitude! >= -90 && event.place!.latitude! <= 90 &&
+                          Number.isFinite(event.place?.longitude) &&
+                          event.place!.longitude! >= -180 && event.place!.longitude! <= 180;
                         const mapCodeValue = event.mapCodeSource !== "manual" && optimisticValue && event.place?.placeId && optimisticValue.placeId === event.place.placeId
                           ? optimisticValue.value
                           : event.mapCode;
-                        const uiState = mapCodeUiStateByCardId[event.id ?? ""];
-                        if ((hasMapLocation || isManualMapCode(event)) && mapCodeValue) {
+                        const displayMapCodeValue = !isManualMapCode(event) && !hasSavedOriginalCoordinates
+                          ? undefined
+                          : mapCodeValue;
+                        if ((isManualMapCode(event) || uiState !== "rejected") &&
+                            (hasMapLocation || isManualMapCode(event)) && displayMapCodeValue) {
                           return (
                             <a
-                              href={buildMapionMapCodeSearchUrl(mapCodeValue)}
+                              href={buildMapionMapCodeSearchUrl(displayMapCodeValue!)}
                               target="_blank"
                               rel="noopener noreferrer"
                               data-mapcode-row
@@ -4924,7 +4954,7 @@ export const ItineraryPage = ({
                               data-mapcode-link
                               className="min-w-0 break-all text-[1.125rem] font-semibold tracking-wide text-slate-700 underline decoration-slate-300 underline-offset-2 hover:text-emerald-700"
                             >
-                              {mapCodeValue}
+                              {displayMapCodeValue}
                             </a>
                           );
                         }
@@ -4948,6 +4978,9 @@ export const ItineraryPage = ({
                               )}
                             </span>
                           );
+                        }
+                        if (uiState === "coordinates-missing") {
+                          return <span className="text-amber-700" role="status">請編輯卡片並重新確認地點，才能安全轉換 MapCode。</span>;
                         }
                         if (uiState === "setup-required") return null;
                         if (hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && !isMobileEnvironment) {

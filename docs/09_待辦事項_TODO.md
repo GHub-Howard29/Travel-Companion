@@ -2,7 +2,7 @@
 
 > 本文件只保留未完成、待補驗或待評估工作；不累積 `[x]` 歷史。
 >
-> 目前狀態以《[14_專案現況總覽](14_專案現況總覽.md)》為準；未完成工作不代表已通過驗收，須依各專項文件列出的證據確認。V3.11.4 批次時間調整依《[115_V3.11.4_批次調整時間修正規格與實作驗收基準](115_V3.11.4_批次調整時間修正規格與實作驗收基準.md)》；每日詳細行程統一編輯／保存架構（ADR-001）依《[116_卡片編輯故障根因與旅程級編輯契約調查紀錄](116_卡片編輯故障根因與旅程級編輯契約調查紀錄.md)》及決策索引。V3.11.11 DEBUG 路段資訊閃跳診斷依 ADR-002 階段紀錄；診斷追蹤完成後必須移除暫時性埋點。最後核對：2026-12-21。
+> 目前狀態以《[14_專案現況總覽](14_專案現況總覽.md)》為準；未完成工作不代表已通過驗收，須依各專項文件列出的證據確認。V3.11.4 批次時間調整依《[115_V3.11.4_批次調整時間修正規格與實作驗收基準](115_V3.11.4_批次調整時間修正規格與實作驗收基準.md)》；每日詳細行程統一編輯／保存架構（ADR-001）依《[116_卡片編輯故障根因與旅程級編輯契約調查紀錄](116_卡片編輯故障根因與旅程級編輯契約調查紀錄.md)》及決策索引。V3.11.11 DEBUG 路段資訊閃跳診斷依 ADR-002 階段紀錄；診斷追蹤完成後必須移除暫時性埋點。最後核對：2026-12-26。
 
 ## 工程驗證治理待辦
 
@@ -20,7 +20,7 @@
 - [x] **BUG035：卡片過期且無可用天氣快取時未自動取消天氣勾選。** 已實作：僅在 Edge Function 明確回報 `ineligible` 且合併後快取無可用天氣／`fetched_at` 時，才於卡片 ID、地點、目的地日期和到達時間都仍一致的條件下自動取消勾選；由既有 `onSaveTripDetail` 路徑儲存並沿用遠端變更檢查／版本衝突保護。服務端需判定目的地當地資格及遠端快取，前端不再只依 UTC 日期自行推定無快取。本機專用天氣契約、ESLint、`git diff --check` 與完整 `npm run build` 已通過；正式／跨裝置端到端驗收尚待執行。詳細見《[03_Bug修正紀錄](03_Bug修正紀錄.md)》。
 - [ ] **BUG039 部署後正式請求層觀察**：前端最小修正、持續性 regression 與本機 APP → Edge → DB correlation integration acceptance 已完成；成功且目標相符的 LocalStorage 天氣快取在 6 小時窗口內重用，避免 remount 再次呼叫 Edge。V3.11.14 已部署 `weather-forecast` Edge Function ACTIVE v17。正式環境目前沒有新的成功快取重複 invoke 樣本，因此不宣稱正式 Trips read／provider request／費用已量化下降；若 Android PWA 再出現該現象，保存同一操作的前端 correlation events 與 Edge logs，核對 Edge invoke、Trips read、後端 cache／Lease 及 Open-Meteo dispatch，沒有新樣本不擴大調查。沿用既有 LocalStorage、Daily／Interval cache、Lease／Cron，不新增 schema／RPC／索引表或 DB Cron。完整證據見《[117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄](117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)》。
 - [ ] **BUG040：手機版切換旅程時側邊欄延遲收合。** 已確認 App 將側邊欄收合排在 `refreshTripOptionsAndSelect` 完成之後；該流程先查單筆 Trip，再刷新完整 Trip 清單，登入情境亦會執行 participant email map hydration。手機實際分段耗時尚未量測，暫不將手機差異全數歸因於網路／hydration。唯讀程式證據及下一步量測項目見《[03_Bug修正紀錄](03_Bug修正紀錄.md)》BUG040。
-- [ ] **BUG045：境外座標 MAPCODE 結果被誤判為有效轉換。** 2026-12-24 已定案並實作 round-trip 粗略篩選：原始與解碼緯度、經度各自的正負號、整數部分及小數點後兩位必須相同，採截斷、不四捨五入；任一軸不符或無法取得解碼座標即拒絕。Bridge 以 Mapion `q=mapcode:` 解碼後讀取 `map.getCenter()`；Native Host 再獨立驗證 `decodedCoordinates`。保留 requestId 及原始 context-menu 座標六位小數關聯檢查；不採 10 m 距離門檻、不設日本矩形／Polygon gate、不讀 `.address`。已重建 Windows x64 Host／Runner／Bridge EXE，packaged 實測東京站 `35.681236,139.767125`、高松 `34.350688,134.046934` 通過；台北 101 `25.033964,121.564468` 的錯碼被拒絕。專項 tests：31/31；MapCode contract tests：42/42。原先七個日本控制點的輸入座標未保存，不能宣稱已以相同七組輸入重跑。仍待實際安裝的 Native Host／Chrome Extension／Travel-Companion PWA 端到端驗收；本輪未安裝、部署、commit／push。唯一進度主檔見《[M-02 Map 主線](decisions/active/M-02-map-evidence-gap-and-minimal-proof.md)》及《[03_Bug修正紀錄](03_Bug修正紀錄.md)》BUG045。
+- [ ] **BUG045：境外座標 MAPCODE 結果被誤判為有效轉換。** 2026-12-26 最新 Accepted 流程已實作：第一階段以原始 WGS84 座標在 Mapion 取得候選 MAPCODE；第二階段將候選碼送入 Mapion `q=mapcode:` 獨立解碼，只以第二次解碼座標與原始輸入逐軸核對正負號、整數部分及小數點後兩位（截斷、不四捨五入）。兩軸均相符才釋放 MAPCODE；不符即拒絕、不顯示／保存且不重試。第一次選單座標僅為取碼證據，不作最終核對；不設日本地理 gate、不讀 `.address`、不採 10 m 距離門檻。Windows packaged Bridge／Native Host 與 PWA prototype Bridge／Worker 均已套用兩階段契約；prototype／Native Host 測試 37/37、桌面 installer contract tests 10/10 PASS。Packaged runner 實測東京站通過、台北 101 非空錯碼遭拒絕；桌面安裝器 1.1.3 已重建並更新正式 GitHub Pages 下載資產。仍待使用者實際安裝後 Native Host／Chrome Extension／PWA UI 端到端及卡片保存／寫回驗收；未安裝 Extension、未部署 PWA。唯一進度主檔見《[M-02 Map 主線](decisions/active/M-02-map-evidence-gap-and-minimal-proof.md)》及《[03_Bug修正紀錄](03_Bug修正紀錄.md)》BUG045。
 
 
 

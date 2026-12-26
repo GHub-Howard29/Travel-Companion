@@ -31,7 +31,7 @@ const result = spawnSync(compiler, [path.join(here, "installer", "Travel-Compani
 });
 if (result.error) throw result.error;
 if (result.status !== 0) throw new Error("Inno Setup compilation failed (exit " + result.status + ").");
-const outputPath = path.join(distDir, "Travel-Companion-MapCode-Setup-1.1.1.exe");
+const outputPath = path.join(distDir, "Travel-Companion-MapCode-Setup-1.1.3.exe");
 const outputStat = await stat(outputPath);
 if (outputStat.size < 1024 * 1024) throw new Error("Installer EXE is unexpectedly small: " + outputStat.size);
 console.log(JSON.stringify({

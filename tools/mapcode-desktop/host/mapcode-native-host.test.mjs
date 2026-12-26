@@ -48,13 +48,15 @@ async function waitForMessage(messages) {
   assert.equal(messages.length, 1, 'expected one Native Messaging response');
 }
 
-test('production Native Host accepts a MAPCODE only when decoded coordinates match at two decimals', async () => {
+test('production Native Host releases a MAPCODE only when the second lookup coordinates match at two decimals', async () => {
   const { input, messages, host } = createHarness(async ({ requestId, latitude, longitude }) => ({
+    status: 'accepted',
     requestId,
     latitude,
     longitude,
+    encodedCoordinates: '35.689320,139.769280',
+    decodedCoordinates: '35.681044,139.767057',
     mapcode: '647 313*21',
-    decodedCoordinates: { latitude: 35.689320, longitude: 139.769280 },
   }));
   input.write(encodeNativeMessageFrame(REQUEST));
   await waitForMessage(messages);
@@ -69,24 +71,66 @@ test('production Native Host accepts a MAPCODE only when decoded coordinates mat
   await host.done;
 });
 
-test('production Native Host rejects a MAPCODE whose decoded coordinate differs on either axis', async () => {
+test('production Native Host rejects a MAPCODE when its second lookup resolves elsewhere', async () => {
   for (const decodedCoordinates of [
-    { latitude: 35.691, longitude: 139.767 },
-    { latitude: 35.681, longitude: 139.771 },
-    null,
+    '35.691045,139.767058',
+    '35.681045,139.771058',
   ]) {
     const { input, messages, host } = createHarness(async ({ requestId, latitude, longitude }) => ({
+      status: 'rejected',
+      rejectionCode: 'MAPCODE_COORDINATE_MISMATCH',
       requestId,
       latitude,
       longitude,
       mapcode: '647 313*21',
+      encodedCoordinates: '35.681045,139.767058',
       decodedCoordinates,
     }));
     input.write(encodeNativeMessageFrame(REQUEST));
     await waitForMessage(messages);
     assert.equal(messages[0].type, 'error');
+    assert.equal(messages[0].requestId, REQUEST.requestId);
+    assert.equal(messages[0].error.code, 'MAPCODE_COORDINATE_MISMATCH');
+    input.end();
+    await host.done;
+  }
+});
+
+test('production Native Host requires decoded coordinates and first-pass evidence', async () => {
+  for (const resultFields of [
+    { encodedCoordinates: '35.681045,139.767058' },
+    { decodedCoordinates: '35.681045,139.767058' },
+    { encodedCoordinates: '35.681045,139.767058', decodedCoordinates: '91,139.767058' },
+    { encodedCoordinates: '', decodedCoordinates: '35.681045,139.767058' },
+  ]) {
+    const { input, messages, host } = createHarness(async ({ requestId, latitude, longitude }) => ({
+      status: 'accepted', requestId, latitude, longitude, mapcode: '647 313*21', ...resultFields,
+    }));
+    input.write(encodeNativeMessageFrame(REQUEST));
+    await waitForMessage(messages);
+    assert.equal(messages[0].type, 'error');
+    assert.equal(messages[0].requestId, REQUEST.requestId);
     assert.equal(messages[0].error.code, 'INVALID_MAPCODE_RESPONSE');
     input.end();
     await host.done;
   }
+});
+
+test('production Native Host rejects first-pass agreement when MAPCODE round-trip coordinates disagree', async () => {
+  const { input, messages, host } = createHarness(async ({ requestId, latitude, longitude }) => ({
+    status: 'rejected',
+    rejectionCode: 'MAPCODE_COORDINATE_MISMATCH',
+    requestId,
+    latitude,
+    longitude,
+    encodedCoordinates: '25.033974,121.564468',
+    decodedCoordinates: '27.534034,142.229348',
+    mapcode: '1093 117 537*82',
+  }));
+  input.write(encodeNativeMessageFrame({ ...REQUEST, latitude: 25.033964, longitude: 121.564468 }));
+  await waitForMessage(messages);
+  assert.equal(messages[0].type, 'error');
+  assert.equal(messages[0].error.code, 'MAPCODE_COORDINATE_MISMATCH');
+  input.end();
+  await host.done;
 });

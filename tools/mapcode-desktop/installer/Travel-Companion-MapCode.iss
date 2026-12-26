@@ -1,9 +1,9 @@
 [Setup]
 AppId={{A9E8F1B7-5C93-4E5D-A2D3-7E4C9A6B1120}
 AppName=Travel-Companion MapCode
-AppVersion=1.1.1
-VersionInfoVersion=1.1.1.0
-VersionInfoProductVersion=1.1.1
+AppVersion=1.1.3
+VersionInfoVersion=1.1.3.0
+VersionInfoProductVersion=1.1.3
 AppPublisher=Travel-Companion
 DefaultDirName={localappdata}\Programs\Travel-Companion MapCode
 DefaultGroupName=Travel-Companion MapCode
@@ -12,7 +12,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=Travel-Companion-MapCode-Setup-1.1.1
+OutputBaseFilename=Travel-Companion-MapCode-Setup-1.1.3
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

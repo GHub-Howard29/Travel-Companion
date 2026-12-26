@@ -30,10 +30,29 @@ Deno.test("fetches only Place ID and WGS84 location and returns exact coordinate
   });
 });
 
-Deno.test("rejects mismatched Place ID, missing location, and invalid WGS84", async () => {
+Deno.test("accepts Google's refreshed Place ID while preserving the requested Place ID", async () => {
+  const requestedPlaceId = "Ejrlj7DngaPoh7rljJfluILkv6HnvqnljYDopb_mnZHph4wxMDHlpKfmqJMy5qiT6YCj6YCa5aSp5qmLIi4qLAoUChIJ2dqZA7erQjQRt32a79aC-kESFAoSCWl9z3S3q0I0EQI4JV4T8JPM";
+  const refreshedPlaceId = "ElcxMDFEYWxvdTJsb3VsaWFudG9uZ3RpYW4gQnJpZGdlLCBYaWN1biBWaWxsYWdlLCBYaW55aSBEaXN0cmljdCwgVGFpcGVpIENpdHksIFRhaXdhbiAxMTAiLiosChQKEgnZ2pkDt6tCNBG3fZrv1oL6QRIUChIJaX3PdLerQjQRAjglXhPwk8w";
+  const result = await fetchPlaceCoordinates(
+    requestedPlaceId,
+    "test-key",
+    async () => Response.json({
+      id: refreshedPlaceId,
+      location: { latitude: 25.0346445, longitude: 121.5648407 },
+    }),
+  );
+
+  assertEquals(result, {
+    placeId: requestedPlaceId,
+    latitude: 25.0346445,
+    longitude: 121.5648407,
+  });
+});
+
+Deno.test("rejects missing Place ID, missing location, and invalid WGS84", async () => {
   const placeId = "ChIJN1t_tDeuEmsRUsoyG83frY4";
   for (const body of [
-    { id: "ChIJotherPlaceIdentifier", location: { latitude: 1, longitude: 2 } },
+    { location: { latitude: 1, longitude: 2 } },
     { id: placeId },
     { id: placeId, location: { latitude: 90.00001, longitude: 2 } },
     { id: placeId, location: { latitude: 1, longitude: Number.NaN } },

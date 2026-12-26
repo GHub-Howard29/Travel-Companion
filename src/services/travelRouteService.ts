@@ -243,7 +243,19 @@ export const getCommonsEligibleCategoryPhotoBatch = async (
 
 export const getConfirmedPlace = (
   candidate: PlaceCandidate,
-): ConfirmedPlace => ({ placeId: candidate.placeId });
+  coordinates: PlaceCoordinates,
+): ConfirmedPlace => {
+  if (coordinates.placeId !== candidate.placeId ||
+    !Number.isFinite(coordinates.latitude) || coordinates.latitude < -90 || coordinates.latitude > 90 ||
+    !Number.isFinite(coordinates.longitude) || coordinates.longitude < -180 || coordinates.longitude > 180) {
+    throw new Error("所選地點未取得有效的原始 WGS84 座標，無法完成地點確認。");
+  }
+  return {
+    placeId: candidate.placeId,
+    latitude: coordinates.latitude,
+    longitude: coordinates.longitude,
+  };
+};
 
 export const getRouteEstimate = async (
   supabase: SupabaseClient,

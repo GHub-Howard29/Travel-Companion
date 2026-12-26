@@ -41,7 +41,10 @@ export const fetchPlaceCoordinates = async (
     const payload: unknown = await response.json();
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
     const details = payload as Record<string, unknown>;
-    if (details.id !== normalizedPlaceId ||
+    // Google may return a refreshed Place ID for the same place requested by its previous ID.
+    // The Details lookup itself is anchored to normalizedPlaceId, so keep that requested ID
+    // in our response contract while accepting Google's non-empty canonical response ID.
+    if (typeof details.id !== "string" || !details.id.trim() ||
       !details.location ||
       typeof details.location !== "object" ||
       Array.isArray(details.location)) return null;
