@@ -6,7 +6,7 @@
 >
 > 最後整理：2026-12-26
 
-## 已修正、候選版本待發布
+## 已修正並發布（V3.11.38）
 
 ### BUG045：境外座標 MAPCODE 結果被誤判為有效轉換
 
@@ -31,7 +31,7 @@
 - **錯誤文案語意：** 「住所の取得に失敗しました」是 reverse-geocoder 找不到 `value.body.where.full.address` 時顯示於 `.address` 的地址狀態；它與 MAPCODE encoder／decoder 不同路徑，不能單獨當作碼值錯誤或有效的判準。`addressFetchFailed` 是另一個不同文案「住所情報を取得できませんでした」。
 - **修正結論：** Mapion encoder 對台灣座標產生錯碼的內部原因不在本次修正範圍；透過第二次 `q=mapcode:` 解碼座標作唯一 round-trip 證據，依使用者定案的兩軸兩位小數截斷規則，已能拒絕錯誤碼值。`.address` 不作為判準。
 - **歷史 Next Move（已完成，2026-12-26）：** 原定在實際安裝的 Native Host／Chrome Extension／Travel-Companion PWA 環境進行使用者操作端到端驗收；已由使用者回報完成，現行結果見本節最後的實機驗收紀錄。
-- **範圍與授權（歷史紀錄）：** 2026-12-24 初始調查階段僅修改 Mapion Bridge、Native Host、座標契約 helper 與專項測試。2026-12-26 後續授權已擴充並完成正式／prototype Extension Service Worker、PWA 自動轉換與回寫防護、兩階段 MAPCODE round-trip、桌面安裝器 1.1.3；安裝器下載資產已獨立發布至 `gh-pages`。本次 PWA 正式版尚未部署，正式 DB／Secrets 未變更。
+- **範圍與發布（2026-12-26）：** 依後續授權完成正式／prototype Extension Service Worker、PWA 自動轉換與回寫防護、兩階段 MAPCODE round-trip、桌面安裝器 1.1.3；PWA V3.11.38 與 `travel-route` v32 已正式部署。未新增正式 DB migration／schema／資料或 Secrets 變更。
 - **狀態：實機整合驗收 PASS（2026-12-26）。** 使用者回報已完成轉換程式與 PWA 實機測試：台灣三個地點均正確拒絕／不顯示 MAPCODE，且不出現錯誤提醒；日本沖繩三個地點及東京車站等地點均正常轉換並顯示 MAPCODE。此回報確認轉換程式、Extension／PWA 操作鏈及前端顯示結果符合預期。原始個別地點名稱、輸入座標、轉換碼值、截圖及裝置／瀏覽器版本未隨本次回報提供，因此紀錄為使用者實機驗收回報，不宣稱已有逐點可重現的獨立測試封包。BUG045 功能驗收可結案；Map 主線 M-02 仍依其餘項目狀態管理，不因 BUG045 通過而擴大宣稱整條主線完成。
 
 ## 尚未結案／待正式驗證

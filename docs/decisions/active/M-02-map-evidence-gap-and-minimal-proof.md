@@ -1,7 +1,7 @@
 # M-02 — Map 遺留問題、新發現缺陷與功能驗收
 
 - **主線：** M（Map）
-- **狀態：** ACCEPTED／COMPLETE（2026-12-06；M-01 已 PASS；方案 B 全部驗收完成）；M-02 旗下新缺陷 BUG045 另列 OPEN，沿本主檔追蹤，不推翻既有 M-01／方案 B 完成狀態。
+- **狀態：** ACCEPTED／COMPLETE（2026-12-06；M-01 已 PASS；方案 B 全部驗收完成）；旗下 BUG045 已於 2026-12-26 完成實機整合驗收並隨 V3.11.38 正式發布結案，不推翻既有 M-01／方案 B 完成狀態。
 - **前置：** M-01 PASS。
 - **獨立性／等待：** 不等待 W／S／T；若涉及 Workspace trigger，引用 S 線資料，不重做 Workspace 調查。
 - **前階段：** [M-01](M-01-map-route-request-validity-persistence.md) 已完成 Route estimate 呼叫、有效性、觸發、cache/provider 分層及保存／Cloud hydration 驗證。M-02 不重開 M-01 已 PASS 案例。
@@ -23,7 +23,7 @@
 - 已修改前端地點確認／卡片保存／背景 MapCode 流程、原始 WGS84 持久化、回寫防護、手動／自動來源保護及拒絕結果 UI。
 - 已修改 Mapion Bridge／Runner、prototype 與正式 Native Host、PWA local Worker，以及 Extension Service Worker 的訊息轉送；Bridge／Runner 提供 `encodedCoordinates` 與 `decodedCoordinates`，Host／Worker 只依第二次解碼座標核對。
 - 已修改 Google Places `placeCoordinates` 回應驗證：接受非空回應 Place ID（Google 可能更新 Place ID），但仍要求有效 location 與 WGS84；前端保留卡片原請求 Place ID 及原始座標作為回寫核對基準。
-- **桌面安裝器：** 舊正式下載資產為 1.1.2；本次已先將桌面專案、lock、Inno Setup AppVersion／FileVersion／ProductVersion、輸出名稱及測試契約升級為 1.1.3，再完成重建與發布。PWA 正式版仍是 V3.11.37；1.1.3 是獨立桌面安裝器版本，不代表 PWA 版本升級或 PWA 重新部署。
+- **桌面安裝器：** 舊正式下載資產為 1.1.2；本次已先將桌面專案、lock、Inno Setup AppVersion／FileVersion／ProductVersion、輸出名稱及測試契約升級為 1.1.3，再完成重建與發布。PWA 已於 2026-12-26 正式升級至 V3.11.38；1.1.3 是獨立桌面安裝器版本，兩者版本號各自管理。
 - **正式下載：** [MapCode 安裝器](https://ghub-howard29.github.io/Travel-Companion/downloads/Travel-Companion-MapCode-Setup.exe)；檔案 16,223,695 bytes，FileVersion 1.1.3.0，ProductVersion 1.1.3，SHA-256 `1A2CA5879BFB85A3174447FC4650EDF0505A55C4C28D09CC93BCA70654A4F7CC`。僅更新 `gh-pages` 的下載 EXE，發布 commit `ec0478e6fb1f8b9159957adbcf12409bca8bcf34`；正式 URL HTTP 200 實際下載後，大小、版本及 SHA-256 均與本機建置檔一致。
 
 ### 驗證證據與尚未完成項
@@ -274,20 +274,20 @@
 - **非日本座標實測與後續決策：** 2026-12-20 實際操作 Mapion `/m2/`，以臨時測試副本解除原型程式的日本粗略座標限制，分別輸入台北 `25.033,121.5654`、首爾 `37.5665,126.978`、檀香山 `21.3069,-157.8583`。三者均成功取得 `data-mapcode` 數字碼，且 `#popup-item-coord` 顯示座標與輸入值一致（六位小數）。使用者定案：只要旅程符合 `selfGuided + JPY`，所有有效保存座標一律交由 Mapion 網站轉換；Mapion 有提供 MAPCODE 就記錄並顯示，沒有提供就不顯示。不得自行依座標是否位於日本而拒絕轉換。
 - **核准決策與範圍（2026-12-20）：** `selfGuided + JPY` 是唯一旅程啟用條件；符合後，所有成功保存且有有效最終 WGS84 座標的景點均交由 Mapion 網頁轉換，不論座標是否在日本。明確取消獨立 JPN 地理資格 gate，不採用 MLIT N03、日本行政區域 Polygon、OSM 邊界、時區或粗略經緯度範圍；不增加外部地理資料、下載量或維護工作。Mapion 有提供 MAPCODE 就照網站回傳原樣保存及顯示，沒有提供就不顯示；不自行制定碼值位數、分組、總長度或字元格式限制。保留輸入座標與選單座標關聯及本次請求新鮮度檢查。
 - **排除項：** Mapcode Foundation API provider／使用權／費率／SLA、`territories`／`local.territory` 三欄位 API 契約、`mapcode-ts`、DENSO Posting Policy，以及 MAPCODE 車機相容性調查，均不是目前 Mapion 網頁取碼路線的實作阻塞或驗收條件。不得再調查或質疑 Mapion 回傳值是否適用日本車機。
-> **當時授權界線（2026-12-20；已由後續授權更新）：** 此 amendment 當時僅定案取碼來源與輸出驗證原則，尚未授權產品程式、正式 PWA／DB／Secrets／Edge Function 修改、Extension 安裝、Registry／Manifest 寫入、部署或 Git commit／push。2026-12-26 後續授權已允許本機程式、測試與安裝器修改／下載資產替換；本次使用者另明確授權 develop 文件與程式 commit／push。現仍未授權 Extension 安裝、Registry／Manifest 寫入、正式 DB 操作或 PWA 部署。
+> **當時授權界線（2026-12-20，歷史）：** 此 amendment 當時僅定案取碼來源與輸出驗證原則，尚未授權產品程式、正式 PWA／DB／Secrets／Edge Function 修改、Extension 安裝、Registry／Manifest 寫入、部署或 Git commit／push。2026-12-26 後續授權已明確允許本機程式、測試、安裝器修改、文件與程式 commit／push，以及 PWA／Edge Function 正式發布；V3.11.38 現已正式部署。正式 DB／Secrets 未變更，Registry／Manifest 未由本次發布流程修改。
 
 > **歷史資料模型快照（截至 2026-12-20；已由後續 2026-12-26 實作更新）：** 當時 `ConfirmedPlace` 僅保存 `placeId`、尚未持久化 WGS84／MapCode。現行模型已在 `place` 中保存 Place ID 與原始 WGS84；`ItineraryItem` 採 `mapCode`、`mapCodeSource`，詳見本文件開頭現況摘要。仍有效的基礎決策：旅程資格依 `selfGuided + JPY`，不可誤用 `travelModeToNext` 單段 `drive`；轉換在卡片成功保存後執行，不以 `confirmPlaceCandidate()` 作觸發點。
-> **歷史產品程式快照（2026-12-20；SUPERSEDED by 2026-12-26 implementation）：** 當時 `src/` 尚無 MapCode production code，只有 `scripts/prototypes/` PoC；僅修正文檔／索引，PWA 自動觸發與手機提示尚未實作。這不代表目前程式狀態；現行前端自動觸發、手動重試、手機提示、資料回寫及 Extension Worker 已實作，唯一未完成項為真實安裝後的 UI E2E 驗收。
+> **歷史產品程式快照（2026-12-20；SUPERSEDED by 2026-12-26 implementation）：** 當時 `src/` 尚無 MapCode production code，只有 `scripts/prototypes/` PoC；僅修正文檔／索引，PWA 自動觸發與手機提示尚未實作。這不代表目前程式狀態；現行前端自動觸發、手動重試、手機提示、資料回寫及 Extension Worker 已實作，後續 2026-12-26 使用者實機回報已確認轉換程式與 PWA 測試通過。
 - **地點座標取得路徑（已測試；非本輪待辦）：** Place ID → 有效 latitude／longitude 的取得路徑已完成測試。MapCode 整合直接使用景點卡片保存流程取得並即將保存的最終座標，不另依賴 Weather 的 `showWeather` 篩選、30 天座標快取或 timezone resolver；不新增 `placeGeography` 時區 action，也不改動 Weather 流程。
 
 ### 尚待解決（2026-12-20 盤點快照；已由 2026-12-26 實作狀態更新）
-> 本清單是程式實作授權前的歷史阻塞列表，不再代表全部未完成工作。前 3 項已在後續實作完成；只有第 4 項的真實安裝環境整合驗收仍待使用者操作。
+> 本清單是程式實作授權前的歷史阻塞列表，不再代表目前未完成工作。前 3 項及第 4 項已於後續實作與 2026-12-26 使用者實機驗收完成；以下第 4 項僅保留當時待驗範圍的歷史描述，現行結論以本文件開頭及 V3.11.38 發布紀錄為準。
 - **日本地理資格 gate：** 已由 2026-12-20 使用者 Accepted amendment 明確取消，維持不採用 MLIT N03、行政區域 Polygon、OSM 邊界、時區或粗略經緯度 gate。此為仍有效的排除規則，不是待辦。
 - **Mapion 結果驗證：已完成並替換舊規則。** 最新兩階段 round-trip 已實作於 Windows Bridge／Native Host 及 PWA prototype／Worker；僅第二次 `q=mapcode:` 解碼座標作最終核對。不可再按本清單舊文期待 `selectedCoordinates` 作最終驗收。
 - **既有資料管線整合：已完成本機實作。** 原始 WGS84／Place ID、`mapCode`／`mapCodeSource`、save-success 非阻塞觸發、手動優先與回寫防護已整合於既有卡片保存／同步管線；不新增 DB schema／migration。
-- **真實安裝端到端驗收（唯一未完成項）：** 使用者實際安裝新版 EXE／Extension 後，確認 Chrome 真實 `runtime.connectNative()` lifecycle、browser-close／disconnect、Extension restart／reconnect、安全配對，以及 PWA 保存後自動轉換／重試和卡片實際保存／寫回。尚未安裝及寫入 Registry／Manifest，因此 BUG045 維持 OPEN。
+- **真實安裝端到端驗收（2026-12-20 歷史待驗項，已由 2026-12-26 使用者實機回報完成）：** 當時規劃驗證 Chrome `runtime.connectNative()` lifecycle、browser-close／disconnect、Extension restart／reconnect、安全配對，以及 PWA 保存後自動轉換／重試和卡片保存／寫回。後續使用者已回報轉換程式與 PWA 實機測試通過；台灣三個地點正確不顯示碼值且無錯誤提醒，沖繩三個地點與東京車站等日本地點正常輸出 MAPCODE。BUG045 已結案。
 > - **既有資料一致性（當時尚待實作；現已完成）：** 現行背景回寫前會於最新行程資料重新核對卡片存在、Place ID 及原始 WGS84；不另建座標 revision／版本系統。
-> - **當時授權邊界（2026-12-20）：** 當時尚未授權產品程式、正式 PWA／DB／Secrets／Edge Function、Extension 安裝、部署或 Git commit／push。這不影響 2026-12-26 後續明確授權的本機產品／測試／安裝器修改，以及本次明確授權的 develop commit／push；目前仍未授權安裝 Extension、寫入 Registry／Manifest、部署 PWA 或操作正式 DB／Secrets。
+> - **當時授權邊界（2026-12-20，歷史）：** 當時尚未授權產品程式、正式 PWA／DB／Secrets／Edge Function、Extension 安裝、部署或 Git commit／push。2026-12-26 後續明確授權本機產品／測試／安裝器修改、文件與版本 commit／push、PWA／Edge Function 發布；正式 PWA V3.11.38 與 `travel-route` v32 已部署。正式 DB migration／資料／Secrets 未變更，Extension Registry／Manifest 未由本次流程修改。
 
 ### 2026-12-18 — MAPCODE 時區取得與座標資料生命週期補充討論（歷史 PROPOSED；時區判定及其當時轉換觸發／資料流程均非現行規則，已由 2026-12-20 Accepted amendments 取代）
 
@@ -2205,7 +2205,7 @@
 - 每次轉換建立及清理獨立 Headless Chrome 暫存 profile，與已 Accepted 的「Native Host／Worker 在同一瀏覽器工作階段重用」並不衝突；但必須由真實 Extension lifecycle 證明 Host 重用、單次 Chrome 清理及 browser-close 終止。
 
 **達到實作標準前的 Next Move（歷史審查清單；SUPERSEDED／已由 2026-12-21 至 2026-12-26 後續實作逐項更新）**
-> 本清單記錄 2026-12-20 審查時的 Not Ready 狀態，不是目前待辦。原型、資料欄位、保存觸發、背景回寫、兩階段 round-trip 與本機測試的最新實作狀態，請以本文件後續 2026-12-26 Accepted amendment 及驗證紀錄為準；目前唯一未完成項是使用者實際安裝後的 Native Host／Chrome Extension／PWA UI 端到端與卡片保存／寫回驗收。
+> 本清單記錄 2026-12-20 審查時的 Not Ready 狀態，不是目前待辦。原型、資料欄位、保存觸發、背景回寫、兩階段 round-trip 與本機測試的最新實作狀態，請以本文件開頭的現行狀態及 2026-12-26 發布紀錄為準；後續使用者已回報轉換程式與 PWA 實機測試通過。
 1. 當時規劃依 2026-12-21 Accepted amendment 修正 prototype 的全球有效 WGS84 及 Mapion 非空碼值原樣傳遞；已在後續實作完成。
 2. 當時待補的 Mapion 最終驗證，已於 2026-12-26 改定為兩階段 round-trip：以第二次 `q=mapcode:` 解碼座標作唯一最終核對，並已實作於 Bridge／Runner／Native Host／PWA Worker。
 3. `ItineraryItem.mapCode`、手動／自動來源、保存契約與既有同步合併的缺口，已在後續產品程式及回歸測試完成；不新增 DB migration。
@@ -2875,4 +2875,4 @@
 > - 東京輸入 `35.681236,139.767125`，第一次選單座標 `35.681245,139.767125`、候選 MAPCODE `647 313*21`；台灣輸入 `25.033964,121.564468`，第一次選單座標 `25.033974,121.564468`、候選 MAPCODE `1093 117 537*82`。兩次均由真實 Mapion 頁面回傳，requestId 與原始輸入座標一致；隔離 Chrome profile 均已清理。
 > - 當時依舊的一次查詢規則接受台灣樣本；該結果是促成新一輪驗證的歷史證據。最新 2026-12-26 Accepted amendment 已明確規定：第一次選單座標不作最終核對，必須第二次 `q=mapcode:` 解碼後才按兩位小數截斷規則接受或拒絕。現行兩階段測試結果及安裝器 1.1.3 發布證據見前述 BUG045 兩階段 amendment。
 - **原始卡片 WGS84 修正階段驗證（2026-12-26 當時快照）：** `npm run test:mapcode-contracts`、`npm run test:mapcode-prototypes`、App／Node TypeScript 與完整 `npm run build` 均 exit code 0。當時真實 Mapion Bridge 僅完成第一次右鍵選單 smoke test；這是歷史測試階段，不代表後續兩階段 Accepted round-trip 已完成，也不作為目前最終碼值驗收依據。該階段尚未重建 EXE／安裝器；其後已另依兩階段 amendment 重建並發布 1.1.3，詳見上方 2026-12-26 兩階段驗證紀錄。
-- **目前驗收界線：** 原始座標保存、傳遞、回寫防護、兩階段 Bridge／Runner／Native Host／Worker 驗證及 1.1.3 下載資產發布均已完成本機與下載檔核對；BUG045 仍維持 OPEN，因為尚未在使用者實際安裝環境驗收 Native Messaging Host → Chrome Extension → PWA UI 端到端及卡片實際保存／寫回。未安裝新 EXE／Extension、未寫入 Registry／Manifest、未部署 PWA、未操作正式 DB。
+- **當時驗收界線（2026-12-26 使用者回報前的歷史快照）：** 原始座標保存、傳遞、回寫防護、兩階段 Bridge／Runner／Native Host／Worker 驗證及 1.1.3 下載資產發布均已完成本機與下載檔核對；當時 BUG045 尚待使用者實際安裝環境驗收。此快照已由文件開頭的實機驗收紀錄及 V3.11.38 正式發布結果更新，不再代表目前狀態。
