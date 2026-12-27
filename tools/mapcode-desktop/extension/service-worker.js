@@ -47,6 +47,9 @@ function connectNative() {
 
 function isValidRequest(message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) return false;
+  if (message.type === "mapcode:health-check") {
+    return Object.keys(message).length === 1;
+  }
   const keys = Object.keys(message).sort();
   if (keys.join(",") !== "latitude,longitude,requestId,type" || message.type !== "mapcode:convert") return false;
   if (typeof message.requestId !== "string" ||
@@ -69,8 +72,20 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
     return false;
   }
   if (!isValidRequest(message)) {
-    sendResponse({ type: "error", code: "INVALID_REQUEST", message: "Invalid MapCode conversion request." });
+    sendResponse({ type: "error", code: "INVALID_REQUEST", message: "Invalid MapCode request." });
     return false;
+  }
+  if (message.type === "mapcode:health-check") {
+    connectNative().then(() => {
+      sendResponse({ type: "health:ok" });
+    }).catch((error) => {
+      sendResponse({
+        type: "health:error",
+        code: "NATIVE_HOST_UNAVAILABLE",
+        message: error?.message || "Native Messaging Host unavailable."
+      });
+    });
+    return true;
   }
 
   const request = {

@@ -137,6 +137,8 @@ export const createItineraryCopy = (
   const copy = { ...source, id: createId(), time, departureTime };
   delete copy.travelModeToNext;
   delete copy.travelToNext;
+  // A terminal rejection belongs to the original card's saved location identity.
+  delete copy.mapCodeStatus;
   // MAPCODE and its confirmed Place belong to the destination data, not the
   // outgoing route edge. Preserve manual, automatic, and legacy values as-is.
   return copy;

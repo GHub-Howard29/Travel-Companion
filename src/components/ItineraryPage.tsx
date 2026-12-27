@@ -125,6 +125,7 @@ import { disableWeatherForMatchingTargets } from "../services/itinerarySync";
 import {
   requestMapCodeForCard,
   updateCardMapCodeInLatestTrip,
+  markMapCodeRejectedInLatestTrip,
 } from "../utils/mapCodeConversion";
 import {
   createRouteDiagnosticTraceId,
@@ -583,6 +584,7 @@ export const ItineraryPage = ({
     values: {},
   }));
   const [isMapCodeSetupChecking, setIsMapCodeSetupChecking] = useState(false);
+  const [mapCodeSetupCheckMessage, setMapCodeSetupCheckMessage] = useState<string | null>(null);
   const [persistedMapCodeState, setPersistedMapCodeState] = useState<{
     scope: string;
     values: Record<string, { placeId: string; value: string }>;
@@ -675,6 +677,44 @@ export const ItineraryPage = ({
     });
   }, []);
 
+  const checkMapCodeInstallation = useCallback(async () => {
+    const extensionRuntime = (globalThis as typeof globalThis & {
+      chrome?: {
+        runtime?: {
+          sendMessage?: (
+            extensionId: string,
+            message: unknown,
+            callback: (response?: unknown) => void,
+          ) => void;
+          lastError?: { message?: string };
+        };
+      };
+    }).chrome?.runtime;
+    const extensionId = import.meta.env.VITE_MAPCODE_EXTENSION_ID;
+    if (!extensionId) {
+      throw new Error("此 PWA 尚未設定 MapCode Extension ID。");
+    }
+    if (!extensionRuntime?.sendMessage) {
+      throw new Error("Chrome Extension API 不可用，請確認使用 Chrome 並啟用擴充功能。");
+    }
+
+    const response = await new Promise<unknown>((resolve, reject) => {
+      extensionRuntime.sendMessage!(extensionId, { type: "mapcode:health-check" }, result => {
+        const runtimeError = extensionRuntime.lastError;
+        if (runtimeError) {
+          reject(new Error(runtimeError.message || "無法連線至 MapCode Extension。"));
+          return;
+        }
+        resolve(result);
+      });
+    });
+    if (!response || typeof response !== "object" ||
+        (response as Record<string, unknown>).type !== "health:ok") {
+      const result = response && typeof response === "object" ? response as Record<string, unknown> : {};
+      throw new Error(typeof result.message === "string" ? result.message : "Native Messaging Host 未回應健康檢查。");
+    }
+  }, []);
+
   const runMapCodeConversionForSavedCard = useCallback(async (card: ItineraryItem) => {
     const cardId = card.id;
     const placeId = card.place?.placeId;
@@ -683,7 +723,7 @@ export const ItineraryPage = ({
     const initialCard = Object.values(initialTrip.content.daysData)
       .flatMap(items => Array.isArray(items) ? items : [])
       .find(item => item.id === cardId);
-    if (!initialCard || initialCard.place?.placeId !== placeId || isManualMapCode(initialCard)) return;
+    if (!initialCard || initialCard.place?.placeId !== placeId || isManualMapCode(initialCard) || initialCard.mapCodeStatus === "rejected") return;
 
     const requestId = crypto.randomUUID();
     mapCodeRequestIdsRef.current.set(cardId, requestId);
@@ -742,11 +782,51 @@ export const ItineraryPage = ({
       const failureMessage = error instanceof Error ? error.message : String(error);
       const failureCode = error instanceof Error ? (error as Error & { code?: string }).code : undefined;
       if (failureCode === "MAPCODE_COORDINATE_MISMATCH") {
+        const latestTrip = tripRef.current;
+        let rejectedAppliedToLatestTrip = false;
+        let rejectedWriteSaved = false;
+        try {
+          const writeResult = await onSaveTripDetail(
+            latestTrip,
+            latestTrip.content.daysData,
+            {
+              mutateLatestTrip: currentTrip => {
+                const nextDaysData = markMapCodeRejectedInLatestTrip(currentTrip, {
+                  cardId,
+                  placeId,
+                  coordinates: {
+                    latitude: initialCard.place!.latitude!,
+                    longitude: initialCard.place!.longitude!,
+                  },
+                });
+                rejectedAppliedToLatestTrip = nextDaysData !== null;
+                return nextDaysData;
+              },
+            },
+          );
+          rejectedWriteSaved = writeResult.localSaved && rejectedAppliedToLatestTrip;
+        } catch (writeError) {
+          console.warn("MapCode rejection persistence failed; keeping the rejection as transient UI state.", writeError);
+        }
+        if (!rejectedWriteSaved) {
+          setMapCodeUiState(current => ({
+            scope: mapCodeUiScope,
+            values: { ...(current.scope === mapCodeUiScope ? current.values : {}), [cardId]: "rejected" },
+          }));
+          console.info("MapCode candidate rejected, but latest-card persistence was not applied; retry remains available after reload.");
+          return;
+        }
+        setPersistedMapCodeState(current => ({
+          scope: mapCodeUiScope,
+          values: current.scope === mapCodeUiScope
+            ? Object.fromEntries(Object.entries(current.values).filter(([id]) => id !== cardId))
+            : {},
+        }));
         setMapCodeUiState(current => ({
           scope: mapCodeUiScope,
           values: { ...(current.scope === mapCodeUiScope ? current.values : {}), [cardId]: "rejected" },
         }));
-        console.info("MapCode candidate rejected by Mapion coordinate verification.");
+        console.info("MapCode candidate rejected by Mapion coordinate verification and persisted for this saved place.");
       } else if (failureCode === "MAPCODE_ORIGINAL_COORDINATES_MISSING") {
         setMapCodeUiState(current => ({
           scope: mapCodeUiScope,
@@ -3480,6 +3560,9 @@ export const ItineraryPage = ({
       previousItem.place?.longitude !== nextEvent.place?.longitude ||
       (previousItem.mapCode && !nextEvent.mapCode)
     ));
+    if (mapCodeLocationChanged) {
+      delete nextEvent.mapCodeStatus;
+    }
     if (mapCodeLocationChanged && nextEvent.mapCodeSource === "automatic") {
       delete nextEvent.mapCode;
       delete nextEvent.mapCodeSource;
@@ -3897,6 +3980,7 @@ export const ItineraryPage = ({
                 place: undefined,
                 mapCode: isManualMapCode(draft) ? draft.mapCode : undefined,
                 mapCodeSource: isManualMapCode(draft) ? "manual" : undefined,
+                mapCodeStatus: undefined,
                 travelToNext: undefined,
               });
               setIsPlaceDecisionPending(Boolean(location.trim()));
@@ -3951,6 +4035,7 @@ export const ItineraryPage = ({
                 updateDraft({
                   mapCode: value || undefined,
                   mapCodeSource: value ? "manual" : undefined,
+                  mapCodeStatus: undefined,
                 });
               }}
               placeholder="可手動輸入 MapCode"
@@ -4052,6 +4137,7 @@ export const ItineraryPage = ({
                   place: undefined,
                   mapCode: isManualMapCode(draft) ? draft.mapCode : undefined,
                   mapCodeSource: isManualMapCode(draft) ? "manual" : undefined,
+                  mapCodeStatus: undefined,
                 });
                 setPlaceInputDraft(draft.location.trim());
                 setIsPlaceDecisionPending(false);
@@ -4931,7 +5017,9 @@ export const ItineraryPage = ({
                       {(() => {
                         const hasMapLocation = isConfirmedPlace(event.place);
                         const optimisticValue = persistedMapCodeByCardId[event.id ?? ""];
-                        const uiState = mapCodeUiStateByCardId[event.id ?? ""];
+                        const uiState = event.mapCodeStatus === "rejected"
+                          ? "rejected"
+                          : mapCodeUiStateByCardId[event.id ?? ""];
                         const hasSavedOriginalCoordinates = Number.isFinite(event.place?.latitude) &&
                           event.place!.latitude! >= -90 && event.place!.latitude! <= 90 &&
                           Number.isFinite(event.place?.longitude) &&
@@ -4942,7 +5030,9 @@ export const ItineraryPage = ({
                         const displayMapCodeValue = !isManualMapCode(event) && !hasSavedOriginalCoordinates
                           ? undefined
                           : mapCodeValue;
-                        if ((isManualMapCode(event) || uiState !== "rejected") &&
+                        const hasPreservedLegacyMapCode = typeof event.mapCode === "string" &&
+                          event.mapCode.length > 0 && event.mapCodeSource === undefined;
+                        if ((isManualMapCode(event) || hasPreservedLegacyMapCode || uiState !== "rejected") &&
                             (hasMapLocation || isManualMapCode(event)) && displayMapCodeValue) {
                           return (
                             <a
@@ -4983,7 +5073,7 @@ export const ItineraryPage = ({
                           return <span className="text-amber-700" role="status">請編輯卡片並重新確認地點，才能安全轉換 MapCode。</span>;
                         }
                         if (uiState === "setup-required") return null;
-                        if (hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && !isMobileEnvironment) {
+                        if (hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !event.mapCodeStatus && !uiState && !isMobileEnvironment) {
                           return (
                             <button type="button" data-mapcode-retry-row onClick={() => void runMapCodeConversionForSavedCard(event)}
                               className="text-slate-500 underline underline-offset-2 hover:text-emerald-700">
@@ -4991,7 +5081,7 @@ export const ItineraryPage = ({
                             </button>
                           );
                         }
-                        if (hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState && isMobileEnvironment) {
+                        if (hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !event.mapCodeStatus && !uiState && isMobileEnvironment) {
                           return (
                             <a href="#" data-mapcode-retry-row onClick={(clickEvent) => { clickEvent.preventDefault(); handleMapCodeRetry(event); }}
                               className="font-semibold text-emerald-700 underline underline-offset-2">
@@ -5061,16 +5151,33 @@ export const ItineraryPage = ({
                             disabled={isMapCodeSetupChecking}
                             onClick={async () => {
                               setIsMapCodeSetupChecking(true);
+                              setMapCodeSetupCheckMessage(null);
                               try {
-                                await runMapCodeConversionForSavedCard(event);
+                                await checkMapCodeInstallation();
+                                setMapCodeUiState(current => ({
+                                  scope: mapCodeUiScope,
+                                  values: Object.fromEntries(
+                                    Object.entries(current.scope === mapCodeUiScope ? current.values : {})
+                                      .filter(([id]) => id !== event.id),
+                                  ),
+                                }));
+                                setMapCodeSetupCheckMessage("MapCode 轉換元件與本機服務均正常。");
+                              } catch (error) {
+                                const message = error instanceof Error ? error.message : String(error);
+                                setMapCodeSetupCheckMessage(`檢查失敗：${message}`);
                               } finally {
                                 setIsMapCodeSetupChecking(false);
                               }
                             }}
                             className="mt-3 inline-flex min-h-9 items-center rounded-lg bg-amber-800 px-3 font-semibold text-white hover:bg-amber-900 disabled:opacity-60"
                           >
-                            {isMapCodeSetupChecking ? "正在重新檢查…" : "我已完成安裝，重新檢查"}
+                            {isMapCodeSetupChecking ? "正在檢查元件…" : "我已完成安裝，重新檢查"}
                           </button>
+                          {mapCodeSetupCheckMessage && (
+                            <p className="mt-2 text-sm font-semibold" role="status" aria-live="polite">
+                              {mapCodeSetupCheckMessage}
+                            </p>
+                          )}
                         </div>
                       );
                     }

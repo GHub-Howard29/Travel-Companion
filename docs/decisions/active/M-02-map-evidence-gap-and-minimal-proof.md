@@ -1,12 +1,12 @@
 # M-02 — Map 遺留問題、新發現缺陷與功能驗收
 
 - **主線：** M（Map）
-- **狀態：** ACCEPTED／COMPLETE（2026-12-06；M-01 已 PASS；方案 B 全部驗收完成）；旗下 BUG045 已於 2026-12-26 完成實機整合驗收並隨 V3.11.38 正式發布結案，不推翻既有 M-01／方案 B 完成狀態。
+- **狀態：** M-01／方案 B 主線維持 ACCEPTED／COMPLETE（2026-12-06）；旗下 BUG045 已於 2026-12-26 完成實機整合驗收並隨 V3.11.38 正式發布結案。2026-12-26 另核准「持久化 MAPCODE round-trip 終止拒絕結果」Accepted amendment；產品實作、同步與回歸測試、完整 V3.11.38 build 均已本機 PASS，尚待瀏覽器刷新／重新登入／跨裝置實機驗收；不推翻既有 M-01／方案 B 完成狀態。
 - **前置：** M-01 PASS。
 - **獨立性／等待：** 不等待 W／S／T；若涉及 Workspace trigger，引用 S 線資料，不重做 Workspace 調查。
 - **前階段：** [M-01](M-01-map-route-request-validity-persistence.md) 已完成 Route estimate 呼叫、有效性、觸發、cache/provider 分層及保存／Cloud hydration 驗證。M-02 不重開 M-01 已 PASS 案例。
 
-## 截至 2026-12-26 的現行定案與實作狀態（BUG045）
+## 截至 2026-12-26 的現行定案與實作狀態（BUG045及後續 MapCode 資料契約）
 
 > 本節是目前執行與驗收的狀態入口。後文較早的 PROPOSED、Not Ready、單次選單座標驗收及各次測試數字均為歷史決策／快照；若與本節或 2026-12-26 最新 Accepted amendment 衝突，以最新 amendment 及本節為準。歷史資料保留供追溯，不作現行實作指示。
 
@@ -16,17 +16,21 @@
 - **唯一最終核對：** 只以第二次解碼座標與原始輸入逐軸比較正負號、整數部分及小數點後兩位；小數直接截斷、不四捨五入。兩軸都一致才可釋放 MAPCODE；任一軸不符即拒絕、不顯示、不保存且不重試。第一次右鍵選單的 `#popup-item-coord` 只記錄為第一階段 `encodedCoordinates`，不得替代第二次解碼驗證。
 - **回傳與錯誤分類：** Mapion 非空 MAPCODE 原樣保留，不增加位數／長度／分組／字元格式限制。第二次解碼座標有效但不符時回報 `MAPCODE_COORDINATE_MISMATCH` 並終止本次候選碼；必要資料缺失、無效、頁面或通訊錯誤不得假報成功，依錯誤分類處理。
 - **原始座標權威來源：** 新確認地點將 Place ID 與原始 WGS84 緯經度一併保存於既有卡片 `place` JSON；Mapion 使用此保存值，不於轉換階段重新查詢 Google 座標。舊卡片缺少座標時不補造、不呼叫 Bridge、不顯示未驗證自動碼。
-- **資料契約：** `ItineraryItem` 使用可選 `mapCode?: string` 及 `mapCodeSource?: "manual" | "automatic"`。不新增 `mapCodeStatus`，不持久化 pending／failed 狀態，不新增 DB schema／migration；轉換中／失敗只作暫態 UI 狀態。手動碼優先，自動結果不得覆蓋手動碼；來源不明的舊碼保守保留。
+- **資料契約（2026-12-26 最新 Accepted amendment）：** `ItineraryItem` 使用可選 `mapCode?: string`、`mapCodeSource?: "manual" | "automatic"`，並新增唯一持久化轉換結果 `mapCodeStatus?: "rejected"`。只有第二階段解碼座標有效、但與卡片保存的原始 WGS84 不符合既定兩位小數截斷核對時，才保存 `rejected`；不保存 `pending`／`failed`／`setup-required`／`coordinates-missing`。拒絕狀態不代表地點屬於日本以外，也不產生 MAPCODE；只用來記住本次候選已被終止拒絕，避免刷新後重新出現轉換入口。地點／Place ID／原始座標變更時清除拒絕狀態；手動碼優先且不受拒絕狀態影響。沿用既有 `daysData` JSON 與同步機制，不新增 DB schema／migration。
 - **觸發與安全回寫：** 符合旅程資格且卡片成功保存後，桌面端非阻塞觸發轉換；手機端不呼叫桌面 Extension，顯示待桌面執行／重試提示。回寫前於最新行程資料重新定位 cardId，核對卡片仍存在、Place ID 與保存 WGS84 未改變，只更新目標卡片並沿用既有保存／同步協調流程；地點或原始座標變更不得讓舊結果覆蓋新資料。
 
 ### 已完成的程式與封裝
 - 已修改前端地點確認／卡片保存／背景 MapCode 流程、原始 WGS84 持久化、回寫防護、手動／自動來源保護及拒絕結果 UI。
+- **2026-12-26 終止拒絕持久化實作：** `ItineraryItem.mapCodeStatus?: "rejected"` 已加入；只在 `MAPCODE_COORDINATE_MISMATCH` 且最新卡片 cardId／Place ID／原始 WGS84 仍一致時，透過既有 `onSaveTripDetail` latest-trip mutation／Lease／Pending Sync／CAS 保存。同步 group `mapCode` 原子包含 `mapCode`、`mapCodeSource`、`mapCodeStatus`；地點／Place ID／原始座標改變、手動碼更新時清除 rejected；複製卡片不繼承 rejected；來源不明的舊碼保守保留。重載後 rejected 抑制自動再次轉換入口，不生成成功碼值。其他錯誤仍只保留暫態 UI 狀態。
 - 已修改 Mapion Bridge／Runner、prototype 與正式 Native Host、PWA local Worker，以及 Extension Service Worker 的訊息轉送；Bridge／Runner 提供 `encodedCoordinates` 與 `decodedCoordinates`，Host／Worker 只依第二次解碼座標核對。
 - 已修改 Google Places `placeCoordinates` 回應驗證：接受非空回應 Place ID（Google 可能更新 Place ID），但仍要求有效 location 與 WGS84；前端保留卡片原請求 Place ID 及原始座標作為回寫核對基準。
-- **桌面安裝器：** 舊正式下載資產為 1.1.2；本次已先將桌面專案、lock、Inno Setup AppVersion／FileVersion／ProductVersion、輸出名稱及測試契約升級為 1.1.3，再完成重建與發布。PWA 已於 2026-12-26 正式升級至 V3.11.38；1.1.3 是獨立桌面安裝器版本，兩者版本號各自管理。
-- **正式下載：** [MapCode 安裝器](https://ghub-howard29.github.io/Travel-Companion/downloads/Travel-Companion-MapCode-Setup.exe)；檔案 16,223,695 bytes，FileVersion 1.1.3.0，ProductVersion 1.1.3，SHA-256 `1A2CA5879BFB85A3174447FC4650EDF0505A55C4C28D09CC93BCA70654A4F7CC`。僅更新 `gh-pages` 的下載 EXE，發布 commit `ec0478e6fb1f8b9159957adbcf12409bca8bcf34`；正式 URL HTTP 200 實際下載後，大小、版本及 SHA-256 均與本機建置檔一致。
+- **桌面安裝器歷史：** 舊正式下載資產為 1.1.2；2026-12-26 已升級 1.1.3 並發布，版本與 PWA V3.11.38 分開管理。1.1.3 的歷史發布證據與 SHA-256 保留於本節下方既有紀錄。
+- **桌面安裝器 1.1.4（2026-12-27）：** 因先前封裝來源目錄仍含舊版 Extension，已重新建置 Windows x64 runtime package，確認封裝內 service-worker.js SHA-256 與目前原始碼相同（`E984C1889906F83BF7D974A9B53D68B2B1B5C1433C77331DB97AAAF7B14FD838`），並將桌面 package／lock、Inno Setup AppVersion／FileVersion／ProductVersion、輸出名稱及 installer contract tests 升級為 1.1.4。Inno Setup 7.1.1 成功封裝；安裝器 16,222,989 bytes，FileVersion 1.1.4.0、ProductVersion 1.1.4，SHA-256 `6D43E784C1BBE5846016F2739C6FEB9A0E203CF53703BC316116D0053E000CE2`。installer contract tests 10/10 PASS；實際執行 1.1.4 安裝後，Windows DisplayVersion 為 1.1.4，安裝目錄 Extension hash、Native Messaging manifest／HKCU 註冊與 Host／Runner／Bridge 均核對一致。
+- **正式下載 1.1.4：** [MapCode 安裝器](https://ghub-howard29.github.io/Travel-Companion/downloads/Travel-Companion-MapCode-Setup.exe)。僅替換 `gh-pages` 的下載 EXE，發布 commit `fe4ae690ad1306f8e2f9c8dce3d2f5f0000b8add`；正式 Pages URL HTTP 200 實際下載驗證為 16,222,989 bytes、FileVersion 1.1.4.0、ProductVersion 1.1.4，SHA-256 與本機建置檔一致（`6D43E784C1BBE5846016F2739C6FEB9A0E203CF53703BC316116D0053E000CE2`）。
 
 ### 驗證證據與尚未完成項
+- 2026-12-26 終止拒絕 amendment 本機驗證：`npm run test:mapcode-contracts` **59/59 PASS**；`npm run test:mapcode-prototypes` **37/37 PASS**；`npx tsc -p tsconfig.app.json --noEmit`、`npx tsc -p tsconfig.node.json --noEmit` 均 PASS；變更檔 ESLint **0 errors／1 React Hook dependency warning**；`git diff --check` PASS；完整 `npm run build` **exit 0**，包含 PWA `generateSW`（68 precache entries）及 postbuild browser-security／weather-bundle checks。
+- 上述僅為本機自動化與 production build 證據；尚未在瀏覽器實際驗證 rejected 經重新整理、重新登入及第二裝置同步後仍不顯示重新轉換入口，也未驗證地點變更後重新轉換的完整人工流程。尚未部署，未操作正式／本機資料庫，未 commit／push。
 - 最新兩階段 MAPCODE prototype／Native Host 專項測試 **37/37 PASS**；桌面 installer contract tests **10/10 PASS**；`npm run build:all` 成功，重建 Windows x64 Native Host、Headless Runner、Coordinate Bridge 及 1.1.3 安裝器。
 - Packaged runner 的東京站兩階段 round-trip 通過；台北 101 雖取得非空候選碼，但第二次解碼座標落在錯誤位置，已被拒絕。PWA prototype runner 也實測東京通過、台北 101 拒絕。不得把第一次選單座標 smoke test 當成最終碼值驗證。
 - **使用者實機整合驗收 PASS（2026-12-26）：** 使用者確認轉換程式與 PWA 測試均通過。台灣三個地點均正確判定為不提供 MAPCODE，畫面不顯示碼值且不出現錯誤提醒；日本沖繩三個地點、東京車站等地點均正常轉換並顯示 MAPCODE。此回報作為真實使用流程的人工端到端驗收證據。
@@ -2876,3 +2880,42 @@
 > - 當時依舊的一次查詢規則接受台灣樣本；該結果是促成新一輪驗證的歷史證據。最新 2026-12-26 Accepted amendment 已明確規定：第一次選單座標不作最終核對，必須第二次 `q=mapcode:` 解碼後才按兩位小數截斷規則接受或拒絕。現行兩階段測試結果及安裝器 1.1.3 發布證據見前述 BUG045 兩階段 amendment。
 - **原始卡片 WGS84 修正階段驗證（2026-12-26 當時快照）：** `npm run test:mapcode-contracts`、`npm run test:mapcode-prototypes`、App／Node TypeScript 與完整 `npm run build` 均 exit code 0。當時真實 Mapion Bridge 僅完成第一次右鍵選單 smoke test；這是歷史測試階段，不代表後續兩階段 Accepted round-trip 已完成，也不作為目前最終碼值驗收依據。該階段尚未重建 EXE／安裝器；其後已另依兩階段 amendment 重建並發布 1.1.3，詳見上方 2026-12-26 兩階段驗證紀錄。
 - **當時驗收界線（2026-12-26 使用者回報前的歷史快照）：** 原始座標保存、傳遞、回寫防護、兩階段 Bridge／Runner／Native Host／Worker 驗證及 1.1.3 下載資產發布均已完成本機與下載檔核對；當時 BUG045 尚待使用者實際安裝環境驗收。此快照已由文件開頭的實機驗收紀錄及 V3.11.38 正式發布結果更新，不再代表目前狀態。
+
+### 2026-12-26 — 持久化 MAPCODE round-trip 終止拒絕結果（Accepted amendment；本機實作與自動化驗證 PASS，實機驗收待完成）
+
+**核准與修訂理由**
+- 使用者於 2026-12-26 明確核准：在原本只持久化成功 `mapCode` 的契約上，增加唯一的持久化拒絕結果，避免已完成第二階段座標核對且遭終止拒絕的卡片，在瀏覽器刷新／重新載入後再次出現「重新轉換」入口。
+- 2026-12-21 Accepted amendment 原先全面禁止持久化 `mapCodeStatus`；本 amendment 明確取代該禁止條款，但只開放下列 `rejected` 終止結果，不恢復早期候選的完整狀態機。
+
+**最新資料契約（Accepted，2026-12-26）**
+- `ItineraryItem` 新增可選欄位 `mapCodeStatus?: "rejected"`。唯一允許持久化的狀態值為 `rejected`；不增加 `pending`、`failed`、`setup-required`、`coordinates-missing`、`not-applicable` 或 `ready`。
+- **唯一寫入條件：** 本次 Mapion 第二階段 `q=mapcode:` 解碼已取得有效 `decodedCoordinates`，但與本卡片保存的原始 WGS84 依既定逐軸正負號、整數部分及小數點後兩位直接截斷規則核對不一致，且流程以 `MAPCODE_COORDINATE_MISMATCH` 終止。只有這種「候選碼已完成核對但被拒絕」結果可保存 `rejected`。
+- `rejected` 不代表已判定地點位於日本以外；不得加入國別／日本地理判斷。它只記錄本次候選 MAPCODE 已被 round-trip 核對拒絕，不產生、不顯示、不保存候選碼值，也不得將它當作轉換成功。
+- 網路、Extension／Native Host 安裝或連線、Mapion 頁面、必要資料缺失／無效、座標取得失敗等非終止核對結果，仍只顯示目前頁面的暫態錯誤／重試提示，不得寫入 `rejected`。舊卡片缺少原始 WGS84 時仍依既有規則顯示需重新確認地點，不得標記 `rejected`。
+- `mapCodeStatus` 與 `mapCode`、`mapCodeSource` 必須作為同一個 MapCode 原子同步欄位群組處理。現有 `CARD_FIELD_GROUPS` 的 `mapCode` group 已包含 `mapCode`、`mapCodeSource`；實作時將 `mapCodeStatus` 納入同一 group，保留既有衝突識別名稱 `mapCode`。不得讓拒絕狀態與手動／自動碼值在跨裝置 merge 後分裂。
+- 拒絕結果只適用於當時保存的卡片地點。卡片 `location`、Place ID、原始 latitude 或 longitude 任一改變時，必須在同次卡片保存中清除 `mapCodeStatus`；若舊碼為 automatic，依既有規則清除舊自動碼並重新轉換。複製卡片不得繼承來源卡片的 `rejected`。
+- 手動 MAPCODE 優先。卡片具有有效手動碼時，`rejected` 不得隱藏／覆蓋手動碼或 Mapion 連結；保存手動碼時清除不再適用的 `rejected`。使用者清除手動碼後，沿用既有自動轉換規則，不得被舊拒絕狀態阻擋。
+- 刷新、重新登入或跨裝置同步後，`mapCodeStatus === "rejected"` 的卡片不得再次顯示自動「重新轉換」入口，也不得自動重送同一筆轉換；不顯示 MAPCODE 數值或錯誤提示。僅 `super_admin` 技術 UI 的既有角色界線維持不變；一般讀者及 `trip_editor` 不得因此看到轉換技術狀態。
+- 沿用既有 `daysData` 卡片 JSON、Lease／Pending Sync／CAS 與三方 merge，不新增資料表、SQL 欄位或 DB migration；不改變 BUG045 兩階段 round-trip、原始 WGS84 權威來源、Mapion 兩位小數截斷規則或桌面 Bridge／Host 生命週期。
+
+**修正計畫與執行紀錄（2026-12-26）**
+
+原核准的六步驟計畫已完成本機程式、同步及自動化驗證階段。實際執行的檔案為 `src/types/trip.ts`、`src/services/itinerarySync.ts`、`src/utils/mapCodeConversion.ts`、`src/components/ItineraryPage.tsx`、`src/utils/itineraryOrder.ts`，以及四份 MapCode card／sync／writeback contract tests。測試先以 RED 證明 rejected 尚未參與 merge，再完成 GREEN。
+
+- 同步契約測試涵蓋 rejected 與 MapCode／source 原子 merge、地點變更清除、衝突、legacy optional field 及 ID normalization。
+- 寫回測試涵蓋唯一 cardId、Place ID／原始 WGS84 精確一致、刪除／重複 ID／手動碼保護、來源不明舊碼保留、既有自動碼清除與重複拒絕冪等。
+- UI／版面測試涵蓋 persisted rejected 載入後的重試抑制、角色顯示界線、手動碼及來源不明舊碼仍可顯示、地點變更清除狀態，以及複製卡片不繼承 rejected。
+- 驗證結果：`npm run test:mapcode-contracts` **59/59 PASS**；`npm run test:mapcode-prototypes` **37/37 PASS**；App／Node TypeScript 均 PASS；ESLint 0 errors／1 React Hook dependency warning；`git diff --check` PASS；完整 `npm run build` **exit 0**，包括 V3.11.38 production build、PWA generateSW 68 entries 及 postbuild security／weather bundle checks。
+
+**原核准修正計畫（執行步驟）**
+1. **先補同步契約測試（RED）：** 在 `scripts/test-mapcode-sync-contract.test.mjs` 增加 rejected 狀態跨雲端／本機 merge、與 `mapCode`／`mapCodeSource` 原子保留、狀態清除同步、舊卡片無欄位相容、ID normalization，以及地點變更與舊 rejected 結果併發時不得把舊拒絕套到新地點等案例。確認測試能捕捉缺少欄位或不正確 merge 的現況。
+2. **擴充型別與同步群組：** 修改 `src/types/trip.ts`，將 `mapCodeStatus?: "rejected"` 加入 `ItineraryItem`；修改 `src/services/itinerarySync.ts`，將狀態加入既有 `mapCode` 原子 group，沿用既有 conflict／resolution 流程，不建立第二套同步路徑。若併發測試顯示單純同組仍可能讓舊 rejected 附著於新 Place／WGS84，必須在同一既有 merge 邊界增加最小防護，不能以只測單裝置為完成。
+3. **持久化終止拒絕結果：** 修改 `src/components/ItineraryPage.tsx` 的 Mapion 轉換錯誤處理；只在 `MAPCODE_COORDINATE_MISMATCH` 且 requestId、cardId、Place ID、原始 WGS84 仍與最新卡片相符時，透過既有 latest-trip mutation／保存協調流程寫入 `mapCodeStatus: "rejected"`。不得使用轉換開始時的舊 daysData 覆蓋較新編輯；其他錯誤維持暫態狀態。
+4. **清除與 UI 規則：** 同檔調整卡片保存生命週期：地點文字、Place ID、原始座標改變或保存手動碼時清除 rejected；複製新卡片時不繼承 rejected。卡片重新載入後依持久化 rejected 隱藏自動重新轉換入口，但不顯示成功碼值；維持 `super_admin` 技術 UI 權限及一般使用者隱藏規則。必要時更新 `scripts/test-mapcode-card-ui-contract.test.mjs` 與 `scripts/test-mapcode-card-layout.test.mjs`。
+5. **針對性驗證：** 執行 `npm run test:mapcode-contracts`，並確認其涵蓋新增同步與 UI 案例；執行 App／Node TypeScript 檢查、變更檔 ESLint、`git diff --check`，再執行完整 `npm run build`。若測試入口或聚合腳本名稱已變更，以當前 `package.json` 為準，不另造重複測試入口。
+6. **實機驗收：** 使用現有測試旅程驗證：台灣／其他 round-trip mismatch 卡片首次轉換後保存 rejected；刷新、重新登入及另一裝置同步後仍不出現重新轉換入口；修改地點或原始座標後舊 rejected 清除並允許重新轉換；日本有效地點成功碼值正常顯示；暫時性錯誤仍可重試；手動碼與非管理角色顯示規則不變。
+
+**範圍與授權界線**
+- 使用者已於 2026-12-26 另行明確核准依此 amendment 進行本機產品程式與測試修正；本輪已在該範圍內修改 `src/`、相關測試及權威文件，完成本機完整 build。
+- 本輪不包含版本號升級、桌面安裝器重建、部署、正式／本機資料庫操作或 Git commit／push；目前工作樹保留未提交狀態。不得將本次實作核准擴張解讀為部署或發布授權。
+- **驗收完成條件：** 持久化拒絕結果能跨刷新／重新登入／跨裝置保留；只在原始地點身份未變時生效；地點變更、手動碼優先、暫態錯誤重試、既有成功碼值及角色可見性全部通過；完整驗證通過後才可將本 amendment 標示為實作完成。

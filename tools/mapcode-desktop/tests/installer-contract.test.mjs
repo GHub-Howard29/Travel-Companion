@@ -109,17 +109,17 @@ test("desktop build prepares the installer source directory without creating a Z
 test("single-file EXE installer consumes the prepared directory directly", async () => {
   const setup = await readFile(path.join(root, "installer/Travel-Companion-MapCode.iss"), "utf8");
   assert.match(setup, /Source: "\.\.\\dist\\Travel-Companion-MapCode-Windows-x64\\\*"; DestDir: "\{app\}"/);
-  assert.match(setup, /OutputBaseFilename=Travel-Companion-MapCode-Setup-1\.1\.3/);
+  assert.match(setup, /OutputBaseFilename=Travel-Companion-MapCode-Setup-1\.1\.4/);
   assert.doesNotMatch(setup, /{%USERPROFILE}\\\\Downloads/);
 });
 test("single-file installer package is configured to install all components and generate a Windows uninstaller", async () => {
   const setup = await readFile(path.join(root, "installer/Travel-Companion-MapCode.iss"), "utf8");
   assert.match(setup, /UseSetupLdr=yes/i);
   assert.match(setup, /ArchitecturesInstallIn64BitMode=x64compatible/);
-  assert.match(setup, /OutputBaseFilename=Travel-Companion-MapCode-Setup-1\.1\.3/);
-  assert.match(setup, /AppVersion=1\.1\.3/);
-  assert.match(setup, /VersionInfoVersion=1\.1\.3\.0/);
-  assert.match(setup, /VersionInfoProductVersion=1\.1\.3/);
+  assert.match(setup, /OutputBaseFilename=Travel-Companion-MapCode-Setup-1\.1\.4/);
+  assert.match(setup, /AppVersion=1\.1\.4/);
+  assert.match(setup, /VersionInfoVersion=1\.1\.4\.0/);
+  assert.match(setup, /VersionInfoProductVersion=1\.1\.4/);
   assert.match(setup, /UninstallDisplayName=Travel-Companion MapCode/);
   assert.match(setup, /Source: "\.\.\\dist\\Travel-Companion-MapCode-Windows-x64\\\*"; DestDir: "\{app\}"/);
   assert.ok(setup.includes('{app}\\installer\\install.ps1'));
@@ -133,7 +133,7 @@ test("single-file installer package is configured to install all components and 
   const builder = await readFile(path.join(root, "build-installer.mjs"), "utf8");
   assert.match(builder, /ISCC\.exe/);
   assert.match(builder, /Travel-Companion-MapCode\.iss/);
-  assert.match(builder, /Travel-Companion-MapCode-Setup-1\.1\.3\.exe/);
+  assert.match(builder, /Travel-Companion-MapCode-Setup-1\.1\.4\.exe/);
 });
 test("uninstaller removes only the dedicated Travel-Companion host registration", () => {
   assert.match(uninstaller, /com\.travel_companion\.mapcode/);

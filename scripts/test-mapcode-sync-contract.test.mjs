@@ -14,6 +14,87 @@ const baseCard = {
   place: { placeId: 'google-place-id-01' },
 };
 
+test('terminal rejected result and MapCode source merge atomically from cloud with unrelated local edits', () => {
+  const base = { '1': [{ ...baseCard, mapCode: undefined, mapCodeSource: undefined }] };
+  const local = { '1': [{ ...baseCard, title: '本機修改標題' }] };
+  const cloud = { '1': [{
+    ...baseCard,
+    mapCodeStatus: 'rejected',
+  }] };
+
+  const result = mergeItineraryDaysData(base, local, cloud);
+  assert.equal(result.status, 'merged');
+  assert.equal(result.daysData['1'][0].title, '本機修改標題');
+  assert.equal(result.daysData['1'][0].mapCodeStatus, 'rejected');
+  assert.equal(result.daysData['1'][0].mapCode, undefined);
+  assert.equal(result.daysData['1'][0].mapCodeSource, undefined);
+  assert.deepEqual(result.conflicts, []);
+});
+
+test('rejected is cleared atomically with MapCode when location identity changes locally', () => {
+  const base = { '1': [{
+    ...baseCard,
+    mapCode: 'Obsolete automatic code',
+    mapCodeSource: 'automatic',
+    mapCodeStatus: 'rejected',
+  }] };
+  const local = { '1': [{
+    ...baseCard,
+    location: '新地點',
+    place: { placeId: 'google-place-id-02', latitude: 25.1, longitude: 121.5 },
+  }] };
+  const cloud = { '1': [{
+    ...baseCard,
+    mapCode: 'Obsolete automatic code',
+    mapCodeSource: 'automatic',
+    mapCodeStatus: 'rejected',
+  }] };
+
+  const result = mergeItineraryDaysData(base, local, cloud);
+  assert.equal(result.status, 'merged');
+  assert.equal(result.daysData['1'][0].location, '新地點');
+  assert.equal(result.daysData['1'][0].place.placeId, 'google-place-id-02');
+  assert.equal(Object.hasOwn(result.daysData['1'][0], 'mapCode'), false);
+  assert.equal(Object.hasOwn(result.daysData['1'][0], 'mapCodeSource'), false);
+  assert.equal(Object.hasOwn(result.daysData['1'][0], 'mapCodeStatus'), false);
+});
+
+test('conflicting rejected and cleared outcomes resolve as one MapCode field group', () => {
+  const base = { '1': [{ ...baseCard, mapCode: 'base', mapCodeSource: 'automatic', mapCodeStatus: undefined }] };
+  const local = { '1': [{ ...baseCard, mapCode: 'base', mapCodeSource: 'automatic', mapCodeStatus: 'rejected', title: '本機不同編輯' }] };
+  const cloud = { '1': [{ ...baseCard, mapCode: 'base', mapCodeSource: 'automatic', mapCodeStatus: undefined, title: '雲端不同編輯' }] };
+
+  const result = mergeItineraryDaysData(base, local, cloud);
+  assert.equal(result.status, 'conflict');
+  const fieldConflict = result.conflicts.find(conflict => conflict.cardId === baseCard.id);
+  assert.ok(fieldConflict, 'divergent card edits must require conflict resolution');
+  assert.equal(result.daysData['1'][0].mapCodeStatus, 'rejected', 'local rejected state remains atomic with the chosen local card snapshot');
+});
+
+test('legacy cards remain compatible when mapCodeStatus is absent', () => {
+  const base = { '1': [baseCard] };
+  const local = { '1': [{ ...baseCard, title: '舊卡片編輯' }] };
+  const cloud = { '1': [baseCard] };
+  const merged = mergeItineraryDaysData(base, local, cloud);
+  assert.equal(merged.status, 'merged');
+  assert.equal(Object.hasOwn(merged.daysData['1'][0], 'mapCodeStatus'), false);
+
+  const normalized = ensureItineraryDaysDataIds(
+    { '1': [{ ...baseCard, id: undefined }] },
+    () => 'legacy-mapcode-status-card',
+  );
+  assert.equal(Object.hasOwn(normalized['1'][0], 'mapCodeStatus'), false);
+});
+
+test('legacy ID normalization preserves rejected when present', () => {
+  const normalized = ensureItineraryDaysDataIds(
+    { '1': [{ ...baseCard, id: undefined, mapCodeStatus: 'rejected' }] },
+    () => 'normalized-rejected-card',
+  );
+  assert.equal(normalized['1'][0].id, 'normalized-rejected-card');
+  assert.equal(normalized['1'][0].mapCodeStatus, 'rejected');
+});
+
 test('cloud MapCode result survives a concurrent unrelated local card edit', () => {
   const base = { '1': [baseCard] };
   const local = { '1': [{ ...baseCard, title: '金刀比羅宮（已調整）' }] };

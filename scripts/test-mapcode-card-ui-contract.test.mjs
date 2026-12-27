@@ -32,8 +32,16 @@ test('MapCode technical UI is restricted to super_admin while trip_editor retain
     'pending conversion status must be hidden from every non-super-admin role');
   assert.match(source, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && uiState === "failed"/,
     'conversion failure and retry controls must be hidden from every non-super-admin role');
-  assert.match(source, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !uiState/,
-    'manual re-conversion entry points must be hidden from every non-super-admin role');
+  assert.match(source, /hasMapLocation && isSuperAdmin && !isManageMode && !isOrderMode && isMapCodeEligible && !event\.mapCodeStatus && !uiState/,
+    'automatic re-conversion entry points must be hidden for persisted rejected cards as well as every non-super-admin role');
+  assert.match(source, /event\.mapCodeStatus === "rejected"[\s\S]{0,90}\? "rejected"/,
+    'persisted rejected status must survive UI-state initialization after reload');
+  assert.match(source, /event\.mapCodeStatus === "rejected"/,
+    'persisted rejected status must suppress automatic MAPCODE display');
+  assert.match(source, /hasPreservedLegacyMapCode[\s\S]{0,180}uiState !== "rejected"/,
+    'unknown-source legacy MapCodes must remain visible when a new automatic candidate is rejected');
+  assert.match(source, /mapCodeStatus: undefined/,
+    'saving a manual MAPCODE or confirming a changed location clears stale rejected state');
   assert.match(source, /\(isManageMode \|\| isOrderMode \|\| \(isSuperAdmin && mapCodeUiStateByCardId\[event\.id \?\? ""\] === "setup-required"\)\)/,
     'installation guide must only cause the footer to render for super_admin');
   assert.match(source, /isMapCodeEligible && \(\s*<label className="block space-y-1">\s*<input\s*id="itinerary-manual-mapcode-input"/,
@@ -107,6 +115,27 @@ test('first-install guidance explains the desktop components and offers an expli
   assert.match(cardRegion, /Windows 10／11 x64/, 'guide must state its supported Windows platform');
   assert.match(cardRegion, /Chrome 擴充元件仍須依上方步驟手動載入/, 'guide must clarify that Chrome extension loading is manual');
   assert.match(cardRegion, /我已完成安裝，重新檢查/, 'guide must let the user explicitly recheck after installation');
+  const healthStart = source.indexOf('const checkMapCodeInstallation =');
+  const healthEnd = source.indexOf('const runMapCodeConversionForSavedCard =', healthStart);
+  assert.ok(healthStart >= 0 && healthEnd > healthStart, 'installation check must be independent from itinerary conversion');
+  assert.match(source.slice(healthStart, healthEnd), /mapcode:health-check/);
+  assert.match(cardRegion, /checkMapCodeInstallation\(\)/, 'recheck button must call standalone installation check');
+  assert.match(cardRegion, /mapCodeSetupCheckMessage/, 'recheck must display success or failure details');
+  const installCheckStart = source.indexOf('const checkMapCodeInstallation =');
+  const installCheckEnd = source.indexOf('const runMapCodeConversionForSavedCard =', installCheckStart);
+  assert.ok(installCheckStart >= 0 && installCheckEnd > installCheckStart,
+    'installation health check must be a standalone operation independent of itinerary cards');
+  assert.match(source.slice(installCheckStart, installCheckEnd), /mapcode:health-check/,
+    'installation health check must use the dedicated extension health protocol');
+  const recheckStart = cardRegion.indexOf('onClick={async () => {', cardRegion.indexOf('我已完成安裝，重新檢查') - 1800);
+  const recheckEnd = cardRegion.indexOf('</button>', recheckStart);
+  assert.ok(recheckStart >= 0 && recheckEnd > recheckStart, 'installation recheck button handler must exist');
+  assert.doesNotMatch(cardRegion.slice(recheckStart, recheckEnd), /runMapCodeConversionForSavedCard/,
+    'installation recheck must not depend on a saved card Place ID or conversion request');
+  assert.match(cardRegion, /checkMapCodeInstallation\(\)/,
+    'the recheck button must invoke the standalone installation health check');
+  assert.match(cardRegion, /mapCodeSetupCheckMessage/,
+    'the recheck result must be reported visibly to the user');
   assert.match(source, /VITE_MAPCODE_EXTENSION_ID/);
   assert.match(source, /尚未設定專用 Extension ID/, 'missing build configuration must be distinguished from a per-device install gap');
 });
@@ -280,7 +309,9 @@ test('coordinate mismatch and missing original coordinates are terminal states w
   const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
   const conversion = source.slice(conversionStart, conversionEnd);
   assert.match(source, /"pending" \| "failed" \| "setup-required" \| "rejected" \| "coordinates-missing"/);
-  assert.match(conversion, /failureCode === "MAPCODE_COORDINATE_MISMATCH"[\s\S]*?\[cardId\]: "rejected"/);
+  assert.match(conversion, /failureCode === "MAPCODE_COORDINATE_MISMATCH"[\s\S]*?markMapCodeRejectedInLatestTrip/);
+  assert.match(conversion, /rejectedWriteSaved = writeResult\.localSaved && rejectedAppliedToLatestTrip/);
+  assert.match(conversion, /initialCard\.place!\.latitude![\s\S]*?initialCard\.place!\.longitude!/);
   assert.match(conversion, /failureCode === "MAPCODE_ORIGINAL_COORDINATES_MISSING"[\s\S]*?\[cardId\]: "coordinates-missing"/);
   assert.match(conversion, /\[cardId\]: setupRequired \? "setup-required" : "failed"/);
   const actionRegion = source.slice(descriptionStart, cardStart);

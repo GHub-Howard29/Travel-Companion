@@ -55,10 +55,59 @@ export const updateCardMapCodeInLatestTrip = (
   return {
     ...latestTrip.content.daysData,
     [targetDayKey]: currentDayItems.map(item => item.id === result.cardId
-      ? { ...item, mapCode: result.mapCode, mapCodeSource: "automatic" as const }
+      ? { ...item, mapCode: result.mapCode, mapCodeSource: "automatic" as const, mapCodeStatus: undefined }
       : item),
   };
 };
+
+export const markMapCodeRejectedInLatestTrip = (
+  latestTrip: TripDetail,
+  target: {
+    cardId: string;
+    placeId: string;
+    coordinates: { latitude: number; longitude: number };
+  },
+): Record<string, ItineraryItem[]> | null => {
+  let targetDayKey: string | null = null;
+  let targetCard: ItineraryItem | null = null;
+
+  for (const [dayKey, items] of Object.entries(latestTrip.content.daysData)) {
+    if (!Array.isArray(items)) continue;
+    const found = items.find(item => item.id === target.cardId);
+    if (found) {
+      if (targetCard) return null;
+      targetDayKey = dayKey;
+      targetCard = found;
+    }
+  }
+
+  if (!targetDayKey || !targetCard ||
+      targetCard.place?.placeId !== target.placeId ||
+      targetCard.place.latitude !== target.coordinates.latitude ||
+      targetCard.place.longitude !== target.coordinates.longitude ||
+      (typeof targetCard.mapCode === "string" && targetCard.mapCode.length > 0 &&
+        targetCard.mapCodeSource === "manual") ||
+      (typeof targetCard.mapCode === "string" && targetCard.mapCode.length > 0 &&
+        targetCard.mapCodeSource !== "automatic" && targetCard.mapCodeStatus !== "rejected" &&
+        targetCard.mapCodeSource !== undefined)) return null;
+
+  const currentDayItems = latestTrip.content.daysData[targetDayKey];
+  if (!Array.isArray(currentDayItems)) return null;
+
+  return {
+    ...latestTrip.content.daysData,
+    [targetDayKey]: currentDayItems.map(item => item.id === target.cardId
+      ? {
+          ...item,
+          ...(item.mapCodeSource === "automatic" || !item.mapCode || item.mapCodeStatus === "rejected"
+            ? { mapCode: undefined, mapCodeSource: undefined }
+            : {}),
+          mapCodeStatus: "rejected" as const,
+        }
+      : item),
+  };
+};
+
 
 export const requestMapCodeForCard = async (
   card: Pick<ItineraryItem, "id" | "place">,

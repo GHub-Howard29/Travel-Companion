@@ -131,6 +131,8 @@ export interface ItineraryItem {
   mapCode?: string;
   /** Missing on legacy cards; manual values must never be overwritten by background conversion. */
   mapCodeSource?: "manual" | "automatic";
+  /** Only a terminal Mapion round-trip coordinate mismatch is persisted; transient failures remain UI-only. */
+  mapCodeStatus?: "rejected";
   /** V3.10.1：僅在卡片成功儲存後生效；舊資料缺值視為未啟用。 */
   showWeather?: boolean;
   /** 明確標記航班卡片；不依標題是否包含「機場」推測。 */
