@@ -2,7 +2,7 @@
 
 > 本文件只保留未完成、待補驗或待評估工作；不累積 `[x]` 歷史。
 >
-> 目前狀態以《[14_專案現況總覽](14_專案現況總覽.md)》為準；未完成工作不代表已通過驗收，須依各專項文件列出的證據確認。V3.11.4 批次時間調整依《[115_V3.11.4_批次調整時間修正規格與實作驗收基準](115_V3.11.4_批次調整時間修正規格與實作驗收基準.md)》；每日詳細行程統一編輯／保存架構（ADR-001）依《[116_卡片編輯故障根因與旅程級編輯契約調查紀錄](116_卡片編輯故障根因與旅程級編輯契約調查紀錄.md)》及決策索引。V3.11.11 DEBUG 路段資訊閃跳診斷依 ADR-002 階段紀錄；診斷追蹤完成後必須移除暫時性埋點。最後核對：2026-12-26。
+> 目前狀態以《[14_專案現況總覽](14_專案現況總覽.md)》為準；未完成工作不代表已通過驗收，須依各專項文件列出的證據確認。V3.11.4 批次時間調整依《[115_V3.11.4_批次調整時間修正規格與實作驗收基準](115_V3.11.4_批次調整時間修正規格與實作驗收基準.md)》；每日詳細行程統一編輯／保存架構（ADR-001）依《[116_卡片編輯故障根因與旅程級編輯契約調查紀錄](116_卡片編輯故障根因與旅程級編輯契約調查紀錄.md)》及決策索引。V3.11.11 DEBUG 路段資訊閃跳診斷依 ADR-002 階段紀錄；診斷追蹤完成後必須移除暫時性埋點。最後核對：2026-12-27。
 
 ## 工程驗證治理待辦
 
@@ -21,6 +21,8 @@
 - [ ] **BUG039 部署後正式請求層觀察**：前端最小修正、持續性 regression 與本機 APP → Edge → DB correlation integration acceptance 已完成；成功且目標相符的 LocalStorage 天氣快取在 6 小時窗口內重用，避免 remount 再次呼叫 Edge。V3.11.14 已部署 `weather-forecast` Edge Function ACTIVE v17。正式環境目前沒有新的成功快取重複 invoke 樣本，因此不宣稱正式 Trips read／provider request／費用已量化下降；若 Android PWA 再出現該現象，保存同一操作的前端 correlation events 與 Edge logs，核對 Edge invoke、Trips read、後端 cache／Lease 及 Open-Meteo dispatch，沒有新樣本不擴大調查。沿用既有 LocalStorage、Daily／Interval cache、Lease／Cron，不新增 schema／RPC／索引表或 DB Cron。完整證據見《[117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄](117_Weather_Fresh_Cache_Remount_重複請求BUG調查紀錄.md)》。
 - [ ] **BUG040：手機版切換旅程時側邊欄延遲收合。** 已確認 App 將側邊欄收合排在 `refreshTripOptionsAndSelect` 完成之後；該流程先查單筆 Trip，再刷新完整 Trip 清單，登入情境亦會執行 participant email map hydration。手機實際分段耗時尚未量測，暫不將手機差異全數歸因於網路／hydration。唯讀程式證據及下一步量測項目見《[03_Bug修正紀錄](03_Bug修正紀錄.md)》BUG040。
 - [x] **BUG045：境外座標 MAPCODE 結果被誤判為有效轉換。** 2026-12-26 已完成兩階段 round-trip：第一階段以原始 WGS84 座標在 Mapion 取得候選 MAPCODE；第二階段將候選碼送入 Mapion `q=mapcode:` 獨立解碼，只以第二次解碼座標與原始輸入逐軸核對正負號、整數部分及小數點後兩位（截斷、不四捨五入）。兩軸均相符才釋放 MAPCODE；不符即拒絕、不顯示／保存且不重試。第一次選單座標僅為取碼證據，不作最終核對；不設日本地理 gate、不讀 `.address`、不採 10 m 距離門檻。Windows packaged Bridge／Native Host 與 PWA Bridge／Worker 均已套用兩階段契約；prototype／Native Host 測試 37/37、桌面 installer contract tests 10/10 PASS。桌面安裝器 1.1.3 已更新正式下載資產。使用者於 2026-12-26 回報實機整合驗收通過：台灣三個地點正確不顯示 MAPCODE 且無錯誤提醒；沖繩三個地點、東京車站等日本地點正常轉換。BUG045 結案；詳細證據限制見《[M-02 Map 主線](decisions/active/M-02-map-evidence-gap-and-minimal-proof.md)》及《[03_Bug修正紀錄](03_Bug修正紀錄.md)》BUG045。
+- [x] **BUG046：無編輯權限使用者仍看見「管理」入口。** V3.11.40 DEBUG 已修正為僅在既有 `canManageItinerary` 成立時渲染；保留既有 Lease 與權限檢查，不改權限模型。`verify-ui-02-itinerary-controls.mjs`、完整 Build、TypeScript、ESLint 均 PASS。角色實機回歸尚未由使用者另行回報，不宣稱實機 PASS。詳細證據見《[03_Bug修正紀錄](03_Bug修正紀錄.md)》BUG046。
+- [x] **BUG047：ItineraryPage render exception 導致白屏。** V3.11.40 DEBUG 已修正天氣 render guard：缺少 `storedWeather.place_id` 或當前卡片 Place ID 時不會進行身份相等比較後讀取 `forecast_date`，避免兩者皆 undefined 時觸發 TypeError。原「保留原文字」與 `showWeather=true` 狀態不需清除或改寫，缺失 weather state 安全回退。`verify-v3101-weather-forecast.mjs`、MapCode contracts 59/59、prototype／Native Host 37/37、完整 Build、TypeScript、ESLint 均 PASS。未另取得 Android PWA 實機重啟／使用者資料情境的新回報，不宣稱實機 PASS。未更動 Service Worker 更新政策或 DB。詳細證據見《[03_Bug修正紀錄](03_Bug修正紀錄.md)》BUG047。
 
 
 

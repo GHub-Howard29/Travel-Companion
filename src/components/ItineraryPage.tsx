@@ -852,7 +852,7 @@ export const ItineraryPage = ({
         });
       }
     }
-  }, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);
+  }, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest]);
 
   const handleMapCodeRetry = (card: ItineraryItem) => {
     if (!mapCodeEligibleRef.current || !card.id) return;
@@ -4281,10 +4281,11 @@ export const ItineraryPage = ({
               )}
             </h2>
           </div>
-          <button
+          {canManageItinerary && (
+            <button
               type="button"
               onClick={toggleManageMode}
-              disabled={!canManageItinerary || isClaimingManagedLease || (!isManageMode && editLeaseStatus !== "ready")}
+              disabled={isClaimingManagedLease || (!isManageMode && editLeaseStatus !== "ready")}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
                 isManageMode
                   ? "bg-slate-900 text-white hover:bg-slate-800"
@@ -4294,6 +4295,7 @@ export const ItineraryPage = ({
               {isManageMode ? <X size={14} /> : <Settings2 size={14} />}
               {isManageMode ? "退出" : "管理"}
             </button>
+          )}
         </div>
       </div>
 
@@ -4815,8 +4817,10 @@ export const ItineraryPage = ({
                 >
                   {(() => {
                     const storedWeather = weatherByCardId[event.id ?? ""];
-                    const weather = storedWeather?.place_id === event.place?.placeId &&
-                      storedWeather.forecast_date === activeDayDate ? storedWeather : undefined;
+                    const weather = storedWeather?.place_id && event.place?.placeId &&
+                      storedWeather.place_id === event.place.placeId && storedWeather.forecast_date === activeDayDate
+                      ? storedWeather
+                      : undefined;
                     const forecast = weather?.weather;
                     const description = getWeatherDescription(forecast?.weather_code);
                     const isLongRangeForecastWithWeather = Boolean(

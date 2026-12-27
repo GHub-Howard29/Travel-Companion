@@ -1,7 +1,7 @@
 # M-02 — Map 遺留問題、新發現缺陷與功能驗收
 
 - **主線：** M（Map）
-- **狀態：** M-01／方案 B 主線維持 ACCEPTED／COMPLETE（2026-12-06）；旗下 BUG045 已於 2026-12-26 完成實機整合驗收並隨 V3.11.38 正式發布結案。2026-12-26 另核准「持久化 MAPCODE round-trip 終止拒絕結果」Accepted amendment；產品實作、同步與回歸測試、完整 V3.11.38 build 均已本機 PASS，尚待瀏覽器刷新／重新登入／跨裝置實機驗收；不推翻既有 M-01／方案 B 完成狀態。
+- **狀態（2026-12-27）：** M-01／方案 B（Transit）主線維持 ACCEPTED／COMPLETE（2026-12-06）；其 Android standalone PWA reload／重開及第二裝置 readback 驗收已於 2026-12-06 回報 PASS，不列為本次 MAPCODE 阻塞。MAPCODE 的 BUG045 兩階段 round-trip 篩選已於 2026-12-26 完成實機整合驗收，並隨 V3.11.38 正式發布結案。2026-12-26 核准的 `mapCodeStatus: "rejected"` 持久化 amendment，已完成本機實作、自動化驗證及 V3.11.39 五項使用者實機驗收回報 PASS（詳見下方 amendment 紀錄）。2026-12-27 使用者另回報「修改地點身份後清除 rejected」獨立實機測試：登出狀態、其他一般使用者及管理者帳號三種情境下，非日本座標均未顯示 MAPCODE，全部 PASS；此為使用者實機回報，未附卡片 ID／座標／裝置資料。此項補足地點身份變更後的獨立實機驗收紀錄，不擴大其他驗收項目。Transit、Google Maps、一般 CRUD 或 BUG045 已通過基礎案例均不列為本次待驗。
 - **前置：** M-01 PASS。
 - **獨立性／等待：** 不等待 W／S／T；若涉及 Workspace trigger，引用 S 線資料，不重做 Workspace 調查。
 - **前階段：** [M-01](M-01-map-route-request-validity-persistence.md) 已完成 Route estimate 呼叫、有效性、觸發、cache/provider 分層及保存／Cloud hydration 驗證。M-02 不重開 M-01 已 PASS 案例。
@@ -2881,7 +2881,7 @@
 - **原始卡片 WGS84 修正階段驗證（2026-12-26 當時快照）：** `npm run test:mapcode-contracts`、`npm run test:mapcode-prototypes`、App／Node TypeScript 與完整 `npm run build` 均 exit code 0。當時真實 Mapion Bridge 僅完成第一次右鍵選單 smoke test；這是歷史測試階段，不代表後續兩階段 Accepted round-trip 已完成，也不作為目前最終碼值驗收依據。該階段尚未重建 EXE／安裝器；其後已另依兩階段 amendment 重建並發布 1.1.3，詳見上方 2026-12-26 兩階段驗證紀錄。
 - **當時驗收界線（2026-12-26 使用者回報前的歷史快照）：** 原始座標保存、傳遞、回寫防護、兩階段 Bridge／Runner／Native Host／Worker 驗證及 1.1.3 下載資產發布均已完成本機與下載檔核對；當時 BUG045 尚待使用者實際安裝環境驗收。此快照已由文件開頭的實機驗收紀錄及 V3.11.38 正式發布結果更新，不再代表目前狀態。
 
-### 2026-12-26 — 持久化 MAPCODE round-trip 終止拒絕結果（Accepted amendment；本機實作與自動化驗證 PASS，實機驗收待完成）
+### 2026-12-26 — 持久化 MAPCODE round-trip 終止拒絕結果（Accepted amendment；V3.11.39 實機驗收 PASS，2026-12-27）
 
 **核准與修訂理由**
 - 使用者於 2026-12-26 明確核准：在原本只持久化成功 `mapCode` 的契約上，增加唯一的持久化拒絕結果，避免已完成第二階段座標核對且遭終止拒絕的卡片，在瀏覽器刷新／重新載入後再次出現「重新轉換」入口。
@@ -2890,6 +2890,7 @@
 **最新資料契約（Accepted，2026-12-26）**
 - `ItineraryItem` 新增可選欄位 `mapCodeStatus?: "rejected"`。唯一允許持久化的狀態值為 `rejected`；不增加 `pending`、`failed`、`setup-required`、`coordinates-missing`、`not-applicable` 或 `ready`。
 - **唯一寫入條件：** 本次 Mapion 第二階段 `q=mapcode:` 解碼已取得有效 `decodedCoordinates`，但與本卡片保存的原始 WGS84 依既定逐軸正負號、整數部分及小數點後兩位直接截斷規則核對不一致，且流程以 `MAPCODE_COORDINATE_MISMATCH` 終止。只有這種「候選碼已完成核對但被拒絕」結果可保存 `rejected`。
+- **實機驗收結果（V3.11.39，2026-12-27；使用者回報）：** 本次五項驗收均 PASS：① 台灣等非日本地點不顯示 MAPCODE 候選結果；② 不顯示 MAPCODE 時不產生錯誤或虛假轉換結果；③ 重新整理後上述篩選／不顯示狀態仍正確；④ 同步至另一裝置後狀態仍正確；⑤ 日本地點仍正常取得並顯示 MAPCODE。使用者未逐項提供測試卡片 ID、原始座標、裝置／瀏覽器版本或截圖；因此記錄為使用者實機驗收回報 PASS，不宣稱有獨立可重跑的測試封包。
 - `rejected` 不代表已判定地點位於日本以外；不得加入國別／日本地理判斷。它只記錄本次候選 MAPCODE 已被 round-trip 核對拒絕，不產生、不顯示、不保存候選碼值，也不得將它當作轉換成功。
 - 網路、Extension／Native Host 安裝或連線、Mapion 頁面、必要資料缺失／無效、座標取得失敗等非終止核對結果，仍只顯示目前頁面的暫態錯誤／重試提示，不得寫入 `rejected`。舊卡片缺少原始 WGS84 時仍依既有規則顯示需重新確認地點，不得標記 `rejected`。
 - `mapCodeStatus` 與 `mapCode`、`mapCodeSource` 必須作為同一個 MapCode 原子同步欄位群組處理。現有 `CARD_FIELD_GROUPS` 的 `mapCode` group 已包含 `mapCode`、`mapCodeSource`；實作時將 `mapCodeStatus` 納入同一 group，保留既有衝突識別名稱 `mapCode`。不得讓拒絕狀態與手動／自動碼值在跨裝置 merge 後分裂。
@@ -2913,7 +2914,8 @@
 3. **持久化終止拒絕結果：** 修改 `src/components/ItineraryPage.tsx` 的 Mapion 轉換錯誤處理；只在 `MAPCODE_COORDINATE_MISMATCH` 且 requestId、cardId、Place ID、原始 WGS84 仍與最新卡片相符時，透過既有 latest-trip mutation／保存協調流程寫入 `mapCodeStatus: "rejected"`。不得使用轉換開始時的舊 daysData 覆蓋較新編輯；其他錯誤維持暫態狀態。
 4. **清除與 UI 規則：** 同檔調整卡片保存生命週期：地點文字、Place ID、原始座標改變或保存手動碼時清除 rejected；複製新卡片時不繼承 rejected。卡片重新載入後依持久化 rejected 隱藏自動重新轉換入口，但不顯示成功碼值；維持 `super_admin` 技術 UI 權限及一般使用者隱藏規則。必要時更新 `scripts/test-mapcode-card-ui-contract.test.mjs` 與 `scripts/test-mapcode-card-layout.test.mjs`。
 5. **針對性驗證：** 執行 `npm run test:mapcode-contracts`，並確認其涵蓋新增同步與 UI 案例；執行 App／Node TypeScript 檢查、變更檔 ESLint、`git diff --check`，再執行完整 `npm run build`。若測試入口或聚合腳本名稱已變更，以當前 `package.json` 為準，不另造重複測試入口。
-6. **實機驗收：** 使用現有測試旅程驗證：台灣／其他 round-trip mismatch 卡片首次轉換後保存 rejected；刷新、重新登入及另一裝置同步後仍不出現重新轉換入口；修改地點或原始座標後舊 rejected 清除並允許重新轉換；日本有效地點成功碼值正常顯示；暫時性錯誤仍可重試；手動碼與非管理角色顯示規則不變。
+6. **本 amendment 專屬實機驗收（V3.11.39，2026-12-27）：** 使用者回報本次五項驗收均 PASS：非日本地點不顯示 MAPCODE 候選結果；不顯示時不產生錯誤或虛假轉換結果；重新整理後狀態正確；另一裝置同步後狀態正確；日本地點正常取得並顯示 MAPCODE。以上為使用者實機回報，未附逐點測試資料或裝置資訊，故不宣稱有獨立可重跑封包。
+7. **修改地點身份後清除 rejected 獨立實機測試（2026-12-27，使用者回報）：** 使用者另行回報在修改地點身份後，分別以登出狀態、其他一般使用者帳號及管理者帳號進行實機檢查，三種情境的非日本座標均未顯示 MAPCODE，全部 PASS。此項獨立回報補足先前未有實機紀錄的地點身份變更情境；未提供卡片 ID、原始／更新後 Place ID 與 WGS84、裝置／瀏覽器資訊或截圖，因此僅記錄使用者實機回報，不宣稱有獨立可重跑封包，也不推論未明確回報的其他細節。BUG045 原有台灣／日本基礎行為沿用 2026-12-26 已結案紀錄，不重開。
 
 **範圍與授權界線**
 - 使用者已於 2026-12-26 另行明確核准依此 amendment 進行本機產品程式與測試修正；本輪已在該範圍內修改 `src/`、相關測試及權威文件，完成本機完整 build。

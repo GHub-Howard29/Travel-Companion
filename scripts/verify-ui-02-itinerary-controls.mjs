@@ -9,6 +9,15 @@ const tripRepository = read("src/services/tripRepository.ts");
 const dateUtils = read("src/utils/itineraryDate.ts");
 const weekdayUtils = read("src/utils/itineraryWeekday.ts");
 
+const manageButtonStart = itinerary.indexOf("{canManageItinerary && (", itinerary.indexOf("activeDayLunarDate &&"));
+const manageButtonEnd = itinerary.indexOf("</button>", manageButtonStart);
+assert.ok(manageButtonStart >= 0 && manageButtonEnd > manageButtonStart, "daily itinerary management entry should exist");
+const manageButton = itinerary.slice(manageButtonStart, manageButtonEnd + "</button>".length);
+assert.match(manageButton, /<button/);
+assert.match(manageButton, /onClick=\{toggleManageMode\}/);
+assert.match(manageButton, /\{isManageMode \? "退出" : "管理"\}/);
+assert.doesNotMatch(manageButton, /disabled=\{!canManageItinerary/);
+
 const toolbarStart = itinerary.indexOf('{(isManageMode || isTimeAdjustmentMode) && (');
 const toolbarEnd = itinerary.indexOf('{!isSignedIn ?', toolbarStart);
 assert.ok(toolbarStart >= 0 && toolbarEnd > toolbarStart, "daily itinerary management toolbar should exist");

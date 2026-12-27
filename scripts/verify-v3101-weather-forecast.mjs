@@ -20,6 +20,13 @@ const config = read("../supabase/config.toml");
 
 assert.match(tripTypes, /showWeather\?: boolean/);
 assert.match(itinerary, /checked=\{draft\.showWeather === true\}/);
+const weatherCardStart = itinerary.indexOf("{(() => {", itinerary.indexOf('{event.showWeather === true && ('));
+const weatherCardEnd = itinerary.indexOf("const forecast = weather?.weather;", weatherCardStart);
+assert.ok(weatherCardStart >= 0 && weatherCardEnd > weatherCardStart, "weather card render block should exist");
+const weatherCard = itinerary.slice(weatherCardStart, weatherCardEnd);
+assert.match(weatherCard, /const weather = storedWeather\?\.place_id && event\.place\?\.placeId &&/);
+assert.match(weatherCard, /storedWeather\.place_id === event\.place\.placeId && storedWeather\.forecast_date === activeDayDate/);
+assert.doesNotMatch(weatherCard, /storedWeather\?\.place_id === event\.place\?\.placeId/);
 assert.match(itinerary, /儲存卡片後才生效/);
 assert.match(itinerary, /requestTripWeather/);
 assert.match(itinerary, /weatherDaysDataRef = useRef\(trip\.content\.daysData\)/);

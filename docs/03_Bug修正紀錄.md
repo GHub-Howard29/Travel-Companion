@@ -4,7 +4,7 @@
 >
 > 重整前的完整 BUG001～BUG031 內容原檔保留於《[archive/bug-history/03_Bug修正紀錄_完整歷史](archive/bug-history/03_Bug修正紀錄_完整歷史.md)》，沒有刪除。
 >
-> 最後整理：2026-12-26
+> 最後整理：2026-12-27
 
 ## 已修正並發布（V3.11.38）
 
@@ -33,6 +33,33 @@
 - **歷史 Next Move（已完成，2026-12-26）：** 原定在實際安裝的 Native Host／Chrome Extension／Travel-Companion PWA 環境進行使用者操作端到端驗收；已由使用者回報完成，現行結果見本節最後的實機驗收紀錄。
 - **範圍與發布（2026-12-26）：** 依後續授權完成正式／prototype Extension Service Worker、PWA 自動轉換與回寫防護、兩階段 MAPCODE round-trip、桌面安裝器 1.1.3；PWA V3.11.38 與 `travel-route` v32 已正式部署。未新增正式 DB migration／schema／資料或 Secrets 變更。
 - **狀態：實機整合驗收 PASS（2026-12-26）。** 使用者回報已完成轉換程式與 PWA 實機測試：台灣三個地點均正確拒絕／不顯示 MAPCODE，且不出現錯誤提醒；日本沖繩三個地點及東京車站等地點均正常轉換並顯示 MAPCODE。此回報確認轉換程式、Extension／PWA 操作鏈及前端顯示結果符合預期。原始個別地點名稱、輸入座標、轉換碼值、截圖及裝置／瀏覽器版本未隨本次回報提供，因此紀錄為使用者實機驗收回報，不宣稱已有逐點可重現的獨立測試封包。BUG045 功能驗收可結案；Map 主線 M-02 仍依其餘項目狀態管理，不因 BUG045 通過而擴大宣稱整條主線完成。
+
+## V3.11.40 DEBUG 已修正並完成自動化發布
+
+### BUG046：無編輯權限使用者仍看見「管理」入口
+
+- 發現日期：2026-12-27。
+- 使用者回報：未登入及其他一般使用者進入每日行程時，仍看見「管理」按鈕；按鈕呈無效／停用狀態，不應向無編輯權限者顯示。
+- 程式直接證據：`src/components/ItineraryPage.tsx` 的 `canManageItinerary` 定義為 `hasEditPermission && isOnline && !isHistoricalTripReadOnly`；但約第 4284–4296 行的管理按鈕無條件渲染，只透過 `disabled={!canManageItinerary ...}` 停用。這是入口顯示條件遺漏，不是權限條件本身失效。
+- 防護核對：`toggleManageMode` 會呼叫 `claimManagedTripLease()`；該函式在約第 1978–1982 行再次檢查 `canManageItinerary`，不符合即拒絕取得 Trip Lease。因此目前證據顯示是 UI 暴露問題，尚無證據顯示一般使用者能藉此進入管理模式或取得編輯鎖。
+- 最小修正方向：只有 `canManageItinerary` 為 true 時才渲染管理入口；保留既有 Lease、handler 及編輯權限邏輯，不改變權限模型。
+- 修正（V3.11.40，2026-12-27）：管理按鈕僅在既有 `canManageItinerary` 條件成立時渲染；保留 `toggleManageMode`、Trip-level Lease 與既有權限判斷，不更動權限模型。
+- 自動化驗證：`verify-ui-02-itinerary-controls.mjs` PASS，涵蓋管理入口受 `canManageItinerary` 控制、點擊 handler 與「管理／退出」顯示仍在；完整 `npm run build` 的 UI／Trip／Lease 相關既有 regression 亦 PASS。具編輯權限者仍沿原 `canManageItinerary` 條件取得入口；未取得此次未登入／一般使用者／管理者角色的新增實機回報。
+- 狀態：**程式修正、自動化測試與 V3.11.40 DEBUG 發布完成；角色實機驗收未另行回報，不宣稱實機 PASS。**
+
+### BUG047：V3.11.39 重新載入後 ItineraryPage render exception 導致全畫面白屏
+
+- 發現日期：2026-12-27。
+- 使用者回報：V3.11.39 更新後，手機重新啟動 PWA 與桌面瀏覽器 Ctrl+F5，均短暫顯示旅程封面後變成空白白畫面，無法自行恢復。
+- 正式站直接重現：在既有 Chrome 正式站分頁（V3.11.39）唯讀檢查後，以頁面層級錯誤捕捉器監看並重新載入，取得實際例外：`TypeError: Cannot read properties of undefined (reading 'forecast_date')`；stack 指向正式 bundle `assets/ItineraryPage-BI0Uj0_M.js:2:430715`，呼叫鏈包含 `SortableCard` 的 render-prop children。重載後 `#root` 為空，與使用者所見白屏一致。
+- 對應原始碼根因：`src/components/ItineraryPage.tsx` 約第 4817–4819 行，`storedWeather?.place_id === event.place?.placeId && storedWeather.forecast_date === activeDayDate`。當 `storedWeather` 與 `event.place?.placeId` 同時為 `undefined` 時，第一個比較式會因 `undefined === undefined` 成立，接著直接讀取 `storedWeather.forecast_date` 而拋出 TypeError。
+- 可達資料狀態：同檔約第 4132–4141 行「找不到正確地點，保留原文字」操作會將 `place` 設為 `undefined`，但沒有同步關閉 `showWeather`；卡片仍可能滿足外層 `event.showWeather === true` 而進入上述渲染分支。`ItineraryItem` 型別亦允許 `place` 選填。錯誤堆疊與這段程式路徑吻合；未讀取或記錄使用者旅程內容／卡片識別，故不指定實際觸發卡片。
+- 白屏形成機制：`src/main.tsx` 直接以 `React.StrictMode` render `App`；`src/App.tsx` 的 `AppLaunchReady` 在 session ready 且載入完成後移除啟動畫面。`src` 未找到 React ErrorBoundary／`componentDidCatch`。ItineraryPage render 發生未捕捉例外時，整個 React root 被清空，已移除的啟動畫面不會代替應用程式恢復。
+- Service Worker 排除證據：V3.11.39 診斷紀錄含 `handoff-controlled` 及 `reload-bundle-confirmed`，目標版本與目前 bundle 均為 3.11.39；本次重新載入後亦觀察到 active Service Worker 與頁面 controller 均為 activated。沒有證據支持 SW handoff 失敗為本次白屏根因。
+- 修正（V3.11.40 DEBUG，2026-12-27）：天氣資料只有在 `storedWeather.place_id` 與當前卡片 `event.place.placeId` 均存在且相符，並且 `forecast_date` 相符時才會讀取／顯示；缺少有效地點或 Weather state 時將視為無匹配快取，不再進入不存在物件的欄位讀取。未修改行程資料、Weather service、Service Worker 或 DB。
+- 可達狀態與回歸：保留卡片 `showWeather` 並無 Place ID 的合法舊資料／「保留原文字」情境，由 guard 安全回退；一般有效地點、已匹配 Weather cache、未匹配／缺失 cache 仍走既有顯示狀態。`verify-v3101-weather-forecast.mjs` PASS；MapCode card UI regression 20/20；MapCode contracts 59/59；prototype／Native Host 37/37；完整 `npm run build` PASS（含兩個 TypeScript checks、PWA generateSW 與 postbuild browser-security／weather bundle）。
+- 正式站根因證據：V3.11.39 原 bundle 的 render exception stack 與原始碼不安全讀取吻合；PWA controller／handoff 已確認正常。V3.11.40 production bundle 使用 `ItineraryPage-B5lG22zj.js`；部署後公開 smoke 及實際 reload 驗證結果另記於 V3.11.40 發布紀錄。
+- 狀態：**程式修正、自動化測試與 V3.11.40 DEBUG 發布完成。** 此次沒有取得 Android PWA 實機重啟或使用者資料情境的新增回報，不能將這些實機項目標記 PASS。
 
 ## 尚未結案／待正式驗證
 

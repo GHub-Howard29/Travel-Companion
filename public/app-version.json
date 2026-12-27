@@ -1,9 +1,10 @@
 {
-  "version": "3.11.39",
+  "version": "3.11.40",
   "minimumSupportedVersion": "3.9.27",
   "releaseDate": "2026-12-27",
   "releaseNotes": [
-    "明確一般 Git commit／push 僅同步 develop；只有明確進行發布流程時才同步 main。"
+    "修正無編輯權限使用者仍顯示每日行程「管理」入口的問題。",
+    "修正沒有有效地點身分的天氣卡片讀取錯誤，避免 ItineraryPage render exception 導致白畫面。"
   ],
   "forceUpdate": false
 }

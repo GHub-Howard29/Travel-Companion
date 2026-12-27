@@ -14,6 +14,14 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.39",
+    date: "2026-12-27",
+    isMandatoryRelease: false,
+    notes: [
+      "明確一般 Git commit／push 僅同步 develop 與 origin/develop；只有明確進行發布流程時才同步 main。",
+    ],
+  },
+  {
     version: "3.11.38",
     date: "2026-12-26",
     isMandatoryRelease: false,

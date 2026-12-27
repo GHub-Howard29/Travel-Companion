@@ -185,7 +185,7 @@ test('mobile save remains successful when the desktop Extension is unavailable',
     'MapCode failure must not turn a successful card save into a save failure');
 
   const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
-  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
+  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest]);', conversionStart);
   const conversion = source.slice(conversionStart, conversionEnd);
   assert.match(conversion, /尚未安裝或啟用 Travel-Companion MapCode Extension/,
     'missing mobile Extension must become a handled conversion failure');
@@ -207,7 +207,7 @@ test('confirmed place coordinates are captured once and persisted with the saved
 
 test('desktop conversion uses saved original card coordinates and never re-fetches Google Places coordinates', () => {
   const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
-  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
+  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest]);', conversionStart);
   const conversion = source.slice(conversionStart, conversionEnd);
   assert.match(conversion, /requestMapCodeForCard\(\s*initialCard,\s*requestId/);
   assert.doesNotMatch(conversion, /getConfirmedPlaceCoordinates/,
@@ -219,7 +219,7 @@ test('desktop conversion uses saved original card coordinates and never re-fetch
 
 test('the actual saved MapCode is promoted to immediate card UI only after the latest-card write succeeded', () => {
   const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
-  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
+  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest]);', conversionStart);
   assert.ok(conversionStart >= 0 && conversionEnd > conversionStart, 'background conversion callback must exist');
   const conversion = source.slice(conversionStart, conversionEnd);
 
@@ -237,7 +237,7 @@ test('the actual saved MapCode is promoted to immediate card UI only after the l
 
 test('failed conversion state survives the final pending-state cleanup', () => {
   const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
-  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
+  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest]);', conversionStart);
   const conversion = source.slice(conversionStart, conversionEnd);
   const catchStart = conversion.indexOf('} catch (error) {');
   const finallyStart = conversion.indexOf('} finally {', catchStart);
@@ -267,7 +267,7 @@ test('an unrelated trip object update does not invalidate an in-flight MapCode r
 
 test('background writeback rechecks trip identity and reads the latest saved card after conversion', () => {
   const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
-  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
+  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest]);', conversionStart);
   const conversion = source.slice(conversionStart, conversionEnd);
   const conversionAwait = conversion.indexOf('const converted = await requestMapCodeForCard(');
   const tripGuardAfterConversion = conversion.indexOf('tripRef.current.id !== initialTrip.id', conversionAwait);
@@ -306,7 +306,7 @@ test('coordinate mismatch and missing original coordinates are terminal states w
   assert.match(conversionSource, /coordinatesMatchAtTwoDecimalTruncation/);
   assert.doesNotMatch(source, /coordinatesMatchAtTwoDecimalTruncation\(converted\.coordinates, currentCoordinates\)/);
   const conversionStart = source.indexOf('const runMapCodeConversionForSavedCard =');
-  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest, supabase]);', conversionStart);
+  const conversionEnd = source.indexOf('}, [mapCodeUiScope, onSaveTripDetail, sendMapCodeConversionRequest]);', conversionStart);
   const conversion = source.slice(conversionStart, conversionEnd);
   assert.match(source, /"pending" \| "failed" \| "setup-required" \| "rejected" \| "coordinates-missing"/);
   assert.match(conversion, /failureCode === "MAPCODE_COORDINATE_MISMATCH"[\s\S]*?markMapCodeRejectedInLatestTrip/);
