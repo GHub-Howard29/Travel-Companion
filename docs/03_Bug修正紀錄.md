@@ -44,8 +44,9 @@
 - 防護核對：`toggleManageMode` 會呼叫 `claimManagedTripLease()`；該函式在約第 1978–1982 行再次檢查 `canManageItinerary`，不符合即拒絕取得 Trip Lease。因此目前證據顯示是 UI 暴露問題，尚無證據顯示一般使用者能藉此進入管理模式或取得編輯鎖。
 - 最小修正方向：只有 `canManageItinerary` 為 true 時才渲染管理入口；保留既有 Lease、handler 及編輯權限邏輯，不改變權限模型。
 - 修正（V3.11.40，2026-12-27）：管理按鈕僅在既有 `canManageItinerary` 條件成立時渲染；保留 `toggleManageMode`、Trip-level Lease 與既有權限判斷，不更動權限模型。
-- 自動化驗證：`verify-ui-02-itinerary-controls.mjs` PASS，涵蓋管理入口受 `canManageItinerary` 控制、點擊 handler 與「管理／退出」顯示仍在；完整 `npm run build` 的 UI／Trip／Lease 相關既有 regression 亦 PASS。具編輯權限者仍沿原 `canManageItinerary` 條件取得入口；未取得此次未登入／一般使用者／管理者角色的新增實機回報。
-- 狀態：**程式修正、自動化測試與 V3.11.40 DEBUG 發布完成；角色實機驗收未另行回報，不宣稱實機 PASS。**
+- 自動化驗證：`verify-ui-02-itinerary-controls.mjs` PASS，涵蓋管理入口受 `canManageItinerary` 控制、點擊 handler 與「管理／退出」顯示仍在；完整 `npm run build` 的 UI／Trip／Lease 相關既有 regression 亦 PASS。具編輯權限者仍沿原 `canManageItinerary` 條件取得入口。
+- Android 實機回歸（2026-12-27，使用者回報）：新版 V3.11.40 已完成三種身分完整回歸；未登入使用者及一般使用者均已看不到「管理」入口，管理者角色一併完成測試，整體 PASS。此處依使用者實機回報記錄，不補造未提供的裝置型號、OS 版本或截圖。
+- 狀態：**V3.11.40 程式修正、自動化測試及 Android 三種身分實機回歸均 PASS。**
 
 ### BUG047：V3.11.39 重新載入後 ItineraryPage render exception 導致全畫面白屏
 
@@ -59,7 +60,8 @@
 - 修正（V3.11.40 DEBUG，2026-12-27）：天氣資料只有在 `storedWeather.place_id` 與當前卡片 `event.place.placeId` 均存在且相符，並且 `forecast_date` 相符時才會讀取／顯示；缺少有效地點或 Weather state 時將視為無匹配快取，不再進入不存在物件的欄位讀取。未修改行程資料、Weather service、Service Worker 或 DB。
 - 可達狀態與回歸：保留卡片 `showWeather` 並無 Place ID 的合法舊資料／「保留原文字」情境，由 guard 安全回退；一般有效地點、已匹配 Weather cache、未匹配／缺失 cache 仍走既有顯示狀態。`verify-v3101-weather-forecast.mjs` PASS；MapCode card UI regression 20/20；MapCode contracts 59/59；prototype／Native Host 37/37；完整 `npm run build` PASS（含兩個 TypeScript checks、PWA generateSW 與 postbuild browser-security／weather bundle）。
 - 正式站根因證據：V3.11.39 原 bundle 的 render exception stack 與原始碼不安全讀取吻合；PWA controller／handoff 已確認正常。V3.11.40 production bundle 使用 `ItineraryPage-B5lG22zj.js`；部署後公開 smoke 及實際 reload 驗證結果另記於 V3.11.40 發布紀錄。
-- 狀態：**程式修正、自動化測試與 V3.11.40 DEBUG 發布完成。** 此次沒有取得 Android PWA 實機重啟或使用者資料情境的新增回報，不能將這些實機項目標記 PASS。
+- Android Standalone PWA 實機驗收（2026-12-27，使用者回報）：重新啟動後仍遇到白畫面時，刪除舊分頁，再由瀏覽器重新開啟新分頁；新版完成自動安裝更新後，白畫面已排除，PWA 可正常載入。Android Standalone PWA 重新啟動／更新後白畫面驗收 PASS。此為使用者實際操作結果，不補造未提供的裝置型號、OS 版本或截圖。
+- 狀態：**V3.11.40 程式修正、自動化測試、Android Standalone PWA 重新啟動及自動更新實機驗收均 PASS；白畫面問題結案。**
 
 ## 尚未結案／待正式驗證
 
