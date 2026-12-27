@@ -49,6 +49,10 @@ Travel Companion 是以 Trip 為核心的 Offline First 旅行管理 PWA，使�
 
 已結案版本摘要集中於 [版本更新紀錄](archive/07_版本更新紀錄.md)；版本專屬規格／驗證附件依 [版本文件歸檔索引](archive/README.md) 查找。仍需追蹤或待驗文件保留在 docs 根目錄，不以 archive 代替現行工作入口。
 
+## 3D 場景轉換與隔離測試
+
+- [120 座標驅動 3D 場景轉換隔離測試報告](120_座標驅動3D場景轉換隔離測試報告.md)：搜尋關鍵詞包含「轉換3D場景」、「3D場景轉換」、「座標驅動3D場景」、「WGS84 經緯度轉 3D」、「Pocket City」、「OpenStreetMap／OSM」；記錄座標輸入、OSM 擷取、固定中心選景、3D scene 轉換、HTML／Chrome 渲染、場景品質限制與授權注意事項。
+
 ## Supabase 同步流程
 
 - [Supabase 資料庫同步文件索引](81_Supabase_雙電腦_Migration_同步流程.md)：正式資料庫與本機測試資料庫的獨立流程入口。
