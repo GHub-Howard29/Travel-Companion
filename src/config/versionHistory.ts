@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.38",
+    date: "2026-12-26",
+    isMandatoryRelease: false,
+    notes: [
+      "新增 MAPCODE 兩階段往返驗證，避免錯誤碼值被顯示或保存。",
+      "完成台灣地點錯碼拒絕及日本地點轉換的實機整合驗收。",
+    ],
+  },
+  {
     version: "3.11.37",
     date: "2026-12-24",
     isMandatoryRelease: false,
