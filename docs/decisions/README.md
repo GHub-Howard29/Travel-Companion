@@ -31,6 +31,11 @@
 | [M-02](active/M-02-map-evidence-gap-and-minimal-proof.md) | Map 遺留問題、新發現缺陷與功能驗收 | M-01／方案 B（Transit）已於 2026-12-06 完成其 Android standalone PWA reload／重開及第二裝置 readback 驗收 PASS，不屬目前 MAPCODE 阻塞。BUG045 兩階段 MAPCODE round-trip 篩選已於 2026-12-26 完成實機整合驗收並結案（台灣地點正確不顯示、日本地點正常顯示）。2026-12-26 Accepted amendment「只持久化 round-trip 終止拒絕」本機實作及自動化通過：MapCode contracts 59/59、prototype 37/37、App／Node TypeScript、diff check、完整 build PASS；V3.11.39 使用者回報五項實機驗收均 PASS：非日本地點不顯示候選碼、不產生錯誤／虛假結果、重新整理後狀態正確、另一裝置同步後狀態正確、日本地點正常顯示 MAPCODE。未提供逐點測試封包，依使用者實機回報記錄。2026-12-27 另完成「修改地點身份後清除 rejected」獨立實機回報：登出、其他一般使用者、管理者三種情境下非日本座標均未顯示 MAPCODE，全部 PASS；詳細限制見 M-02 amendment 紀錄。不得把 Transit 方案 B 案例或 BUG045 已通過案例重列為本次阻塞。V3.11.39 僅為協作文件／版本 metadata 發布，不代表此項實機驗收已完成。 | [M-02](active/M-02-map-evidence-gap-and-minimal-proof.md) |
 | [DIAG-01](active/DIAG-01-shared-diagnostics-architecture.md) | 共用診斷架構 | 部分 Accepted | 依主檔核對仍待完成的 Edge log 可用性、正式查閱及實機驗證；不重做已 PASS 的本機整合項。 | [DIAG-01](active/DIAG-01-shared-diagnostics-architecture.md) |
 
+## 資安評估與風險追蹤
+
+| 工作 | 狀態 | 下一步 | 權威文件 |
+|---|---|---|---|
+| SEC-AUDIT-01：跨輪次資安評估總帳 | In Progress；2026-12-29 已重新檢驗 SEC-001～SEC-008 並改用證據分類 | SEC-002 三張天氣表的直接 API-role 存取已 NOT AFFECTED；SEC-003 靜態審查 NO FINDING（未做 23 RPC 全部動態負面測試）；SEC-006 目前 browser path NO FINDING（npm audit 訊號仍在）；SEC-001 MITIGATED；SEC-004／SEC-007 UNVERIFIED。下一步僅核實正式 REST exposed schemas 與完整 Git history secrets scan；不自動擴大範圍。未核准修復或正式設定變更。 | [資安評估與風險追蹤紀錄](../資安評估與風險追蹤紀錄.md) |
 ## 工程驗證治理待辦
 
 | 工作 | 狀態 | 下一步 | 權威文件 |
