@@ -214,7 +214,51 @@
 - **已刪除旅程交叉核對：** 4 個已完成刪除任務對應的 trip IDs 均已不存在於 `public.trips`；其 `itinerary-covers` 與 `expense-attachments` prefix 下有效 Storage objects 均為 0。即本次未發現已刪除旅程仍殘留的 Storage objects；目前 10 筆未引用物件均屬於仍存在的旅程 ID。
 - **處置：** 本次只讀盤點，未刪除任何 DB row 或 Storage object、未修改旅程 JSON／cleanup intent、未執行 migration、未部署、未 commit／push。10 筆物件列為待處置，須另取得明確刪除授權後才能清理。
 
-### 12.1 2026-12-18 發布後 Storage API 複查
+### 12.2 2026-12-31 ADR-007 清理狀態查詢服務層封裝審查（唯讀審查）
+
+### 作業清單與逐項狀態
+
+本次授權僅包含程式審查及更新本審查紀錄；不包含任何程式／測試／Migration／資料庫實作、Build 修正、Git commit／push 或正式環境操作。每項完成後才進入下一項。
+
+| # | 審查作業 | 狀態 | 結果摘要 |
+|---:|---|---|---|
+| 1 | 確認工作樹、分支與審查範圍 | **DONE** | `develop...origin/develop`；工作樹有多筆既存修改及 untracked 檔案，已保留不動。目標聚焦 `TripEditorModal.tsx` 初始化／重試後狀態查詢改由服務層封裝。 |
+| 2 | 核對 ADR-007 決策、工程規範及授權界線 | **DONE** | ADR-007 已接受的安全／資料一致性契約沒有要求 UI 直接呼叫 RPC；本次屬層次封裝，不改變資料庫授權或產品行為。使用者明確禁止程式實作。 |
+| 3 | 追查 UI 直接 RPC 呼叫與服務層現有能力 | **DONE** | `TripEditorModal.tsx:409` 與 `:987` 直接呼叫 `tc_list_pending_itinerary_image_cleanup_intents`；`itineraryCoverPhotoService.ts:300-306` 已有相同 RPC 查詢，但目前只供 retry 流程內部使用，公開 retry API 回傳 `Promise<void>`，未提供狀態摘要。搜尋 `src` 後共有 3 處該 RPC 呼叫，其中 1 處位於服務層、2 處位於元件。 |
+| 4 | 核對 RPC 回傳契約及伺服器端權限 | **DONE** | RPC 回傳 `intent_id`、`object_name`、`status`、`requested_at`、`last_error_code`，僅列出 `pending`／`blocked`／`unknown`。函式為 `SECURITY DEFINER`，檢查 `auth.uid()` 與 `private.tc_can_write_shared_trip(target_trip_id)`，並僅授權 `authenticated` 執行。服務層封裝不替代也不得削弱此 DB 權限邊界。 |
+| 5 | 核對 UI 狀態呈現、錯誤處理及非同步生命週期 | **DONE** | 初始化 Effect 以 `active` 避免卸載／依賴變更後寫入狀態；RPC 失敗時顯示錯誤，成功時計算三種狀態數量。重試先執行服務層 retry，再查詢並更新計數，`blocked`／`unknown` 會顯示異常提示；需在服務化後保留這些行為。未見本次封裝方向必然改變刪除流程或權限。 |
+| 6 | 核對測試覆蓋及可驗證性 | **DONE** | `scripts/test-trip-cover-lifecycle.mjs` 覆蓋圖片生命週期、雲端保存後清理、Storage 刪除結果及部分元件入口；未檢查到狀態查詢 RPC／typed status summary／UI 不直接呼叫 RPC 的專項斷言。`supabase/tests` 亦未搜尋到該 list RPC 的直接 SQL regression。這是測試覆蓋缺口，不代表目前執行路徑已被證實錯誤。依本次授權未執行測試或修改測試。 |
+| 7 | 完整審查結論與發現分級 | **DONE** | 詳見下方「審查結論」。現有證據支持服務層封裝方向；未發現已證實的功能／權限缺陷。尚需注意狀態 API 的型別與錯誤契約、元件 race 保護，以及補上針對性測試。 |
+| 8 | 更新權威審查紀錄並回讀驗證 | **DONE** | 已局部插入本審查節並回讀確認位置、清單及結論存在；未覆蓋原有 ADR 內容。 |
+
+### 審查結論
+
+**結果：PASS WITH FINDINGS（方向與現況審查通過，附測試覆蓋及介面契約注意事項）。**
+
+未發現必須先修正才能採用服務層封裝的程式錯誤，也未發現此分層調整需要變更 RPC 權限。此結論僅涵蓋本次指定的狀態查詢封裝審查，不代表 ADR-007 全部功能或權限端到端重新驗收。
+
+**已確認事實**
+
+- UI 兩處直接 RPC 呼叫與服務層內部 RPC 呼叫使用同一 RPC 名稱及 `target_trip_id` 參數。
+- RPC 只回傳仍待處理的三種狀態；計數可由服務層統一產生，不需 UI 接觸原始 RPC row shape。
+- DB 已執行旅程寫入權限檢查；服務層只是程式分層邊界，不是安全授權邊界。
+- UI 初始化已有卸載／切換保護；重試有 `try/catch/finally` 並保留現有提示語意。
+- 現有 lifecycle 腳本沒有直接驗證 status query／summary API 或 UI 的 RPC 隔離。
+
+**審查注意事項（非已確認缺陷）**
+
+1. 新服務層 API 應回傳明確型別的狀態摘要（至少 pending、blocked、unknown 計數），並統一處理 RPC error；不能以空陣列吞掉 RPC 失敗，否則 UI 可能把查詢失敗誤顯示成「沒有待處理項目」。
+2. 初始化與重試後刷新都應使用同一狀態查詢入口，並保留 Effect 的 `active` 生命週期保護；避免改成服務層管理 React state 或把 UI 狀態帶入 service。
+3. 重試仍需先執行既有清理 retry，再刷新狀態摘要；不得只回傳 retry 前的查詢結果，也不得忽略 `blocked`／`unknown`。
+4. 建議專項測試至少驗證 RPC error 向上傳遞、三種 status 分類計數、空結果、未知 status 不被誤分類，以及元件不再直接呼叫該 RPC。這是測試建議，並非本次實作授權。
+
+**範圍限制／未執行項目**
+
+- 未執行程式、測試、lint、Build 或本機／正式 Supabase 查詢；此次以靜態原始碼、Migration SQL、既有測試腳本及 ADR 文件審查。
+- 未修改任何程式、測試、Migration 或資料庫；未執行 Git commit／push、部署或 Storage 操作。
+- Git 工作樹原有變更均保留；本次僅更新 ADR-007 審查紀錄。
+
+## 12.1 2026-12-18 發布後 Storage API 複查
 
 - **觸發與授權：** V3.11.36 DEBUG 發布後，依使用者先前明確授權，重新確認 §12 原列 10 個待處置目標是否仍存在。
 - **查核方式：** Home PC 連結正式 project `omnnmpcbcicpltkkobae`，執行 `npx supabase storage ls --experimental --linked --recursive`，取得目前 Storage API 全 bucket 路徑清單，再以 §12 原列 10 個 object filename 逐一比對。
