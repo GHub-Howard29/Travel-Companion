@@ -400,3 +400,70 @@ MCP 不是另一個免費額度，也不是套在既有 Google Maps API key 上�
 - **安全界線：** 本次僅讀取 Billing Console 與報表；未下載／讀取 API key 或 Secret、未變更帳單／Cloud 設定、未停用 API／憑證、未發出 Maps API 請求、未建立 MCP／PoC、未修改程式或部署。
 
 Cloud Billing 一般 alerts-only budget 不是費用硬上限；API 的每日 quota hard cap 才可把該 API 的請求限制在指定數量，但可能造成當日服務停止。Budget alerts 應搭配 API quota hard caps、API key restrictions 及應用層工具呼叫上限，不應單獨作為停損保證。
+
+## 13. 2026-12-29 Gemini × Google Maps Demo Key 測試提案與整合評估
+
+**狀態：Proposed（技術方向待驗證；未核准執行 PoC／設定變更）**
+
+### 13.1 使用者提供的整合提案
+
+使用者提供 Gemini 對話中的建議：先以 Google Maps Demo Key 連接官方 Maps Experience agent tools MCP，驗證旅遊功能，再以正式環境專用 Key 取代測試憑證。核心設計為單一 Maps Adapter，讓 Gemini Prompt、工具輸出 Schema 與 PWA 呈現不因憑證環境切換而改寫。
+
+預定驗證能力：
+1. 地點檢索：以 `search_places` 查詢景點／餐飲。
+2. 車程估算：以 `compute_routes` 計算 DRIVE 路線距離與預估時間。
+3. 來源標示：每筆地圖結果緊接顯示原始 `Google Maps` attribution 與對應地點／路線連結。
+4. 沿途補點可列為後續測項；`search_along_route` 使用 Pro SKU，非第一輪必要條件。
+5. 單次任務工具請求上限建議不超過 5 次；遇 429、配額耗盡或認證錯誤立即停止，不自動重試。
+6. Demo Key 階段不測使用者提交的照片及評論原文／評論洞察。
+
+### 13.2 本輪已核實的官方事實（2026-12-29）
+
+- Google 官方 Maps Experience agent tools MCP endpoint 為 `https://mapstools.googleapis.com/mcp`，使用 Streamable HTTP transport。
+- 官方支援以 Maps Demo Key 或一般 API Key 認證；API Key 透過 HTTP Header `X-Goog-Api-Key` 傳入。Google 官方文件亦提供 Gemini CLI 設定範例，以及 Google ADK Python／TypeScript `MCPToolset` 範例。
+- 官方 MCP 工具清單為六項：`search_places`、`compute_routes`、`search_along_route`、`lookup_weather`、`resolve_names`、`resolve_maps_urls`。
+- Maps Demo Key 支援 Maps Experience agent tools、Places API (New)、Geocoding API v4、Compute Routes 及 Weather API；每個受支援 API 每日 100 次免費請求，達上限後暫停至隔日。Demo Key 不提供使用者提交的照片及評論，且不得用於 Production。
+- 一般 API Key 必須確認 Maps Experience agent tools 服務在目標 Cloud project 已啟用，並確認 Key 的 API restrictions 允許該服務；不能因現有 Key 可呼叫 Places／Routes 就推定可呼叫 Maps Experience agent tools。
+- 本輪只查閱官方文件，未向 MCP endpoint 發送 initialize、tools/list 或任何地圖工具請求；未讀取、複製或設定任何 Demo／正式 Key。
+
+### 13.3 Gemini 與 OpenChatX 的連線路徑必須分開
+
+- **Gemini App 路徑：** OpenChatX v1.6.0+ 的 Gemini Custom Apps 整合使用 OpenTunnel 與配對／OAuth 流程，讓 Gemini 網頁版在對話中呼叫 OpenChatX。本能力不等同於自有 PWA 可直接呼叫 Gemini，也不能推定 Gemini API 自動沿用 Gemini App 的 OAuth 配對狀態。
+- **PWA／自有 Agent 路徑：** Google 官方 ADK 提供 `MCPToolset`，可由伺服器端 Agent 連接 Maps MCP，並以環境變數／伺服器端 Secret 注入 `X-Goog-Api-Key`。這是目前有官方範例支持的 PWA 後端候選路線。
+- **尚未證實事項：** 本輪未確認 Gemini Interactions API 本身是否原生接受任意遠端 MCP endpoint；不得把 ADK 的 MCPToolset 支援擴大解讀為所有 Gemini API endpoint 都原生支援 MCP。若選用 Interactions API，需另核實其工具呼叫介面，或由 ADK／後端 MCP client 負責 MCP 連線。
+- OpenChatX 可作另一個獨立 MCP 工具來源，供 Agent 呼叫 Browser／Computer／本機能力；OpenChatX Gemini Custom Apps 的現有連線方式與 Maps MCP 的 API Key 認證是兩個不同連線及授權機制。兩者是否能在同一 PWA Agent Runtime 中穩定並存，仍需隔離驗證。
+
+### 13.4 Adapter 與 Demo／Production 憑證抽換原則（提案）
+
+- PWA 只呼叫自有後端提供的固定業務工具介面；不直接連 Google Maps MCP、不持有 Google Key，也不把 Key 放入 Prompt、前端 bundle、瀏覽器儲存或模型可見工具參數。
+- 後端 Maps Adapter 統一 MCP endpoint、固定輸入／輸出 Schema、來源 attribution、錯誤分類、工具呼叫計數及停止條件。
+- Demo／Production 使用不同 Secret 與環境設定；切換時不改 Prompt 或 PWA 顯示邏輯。Adapter 可降低切換成本，但 Production 上線不只是替換 Secret：仍須確認正式 Cloud project 已啟用服務、正式專用 Key 的 API／Application restrictions、Billing、SKU quota、預算與請求攔截策略。
+- 不直接擴大既有 `Travel Companion Maps Prod Server Key` 權限。2026-12-28 Console 唯讀觀察顯示該 Key 的 API restrictions 尚不含 `mapstools.googleapis.com`，且 Application restriction 為無；如正式導入，應另行評估專用憑證及最小權限。
+- 工具結果使用固定 Schema，至少區分 Place ID、名稱、地址、距離／預估時間、Google Maps URI、來源 attribution、缺漏欄位與查詢時間。來源標示須使用工具實際回傳的 attribution／URL，不得自行拼造或只在整份回答末尾放一個泛用來源標籤。
+- 429、每日配額耗盡、未授權及未知計量狀態均採停止／安全降級；不得以背景重試或模型多輪循環突破單次任務上限。
+
+### 13.5 與既有 L0–L4 閘門的關係
+
+本提案延續第 6.3 節既有 L0–L4，不取代原有進入條件：
+- L0：確認 Demo Key 條款、MCP endpoint／transport／工具 Schema、認證與計量未知項。
+- L1：只檢查隔離 MCP client／ADK 設定、Header 注入位置與 Secret 來源，不連線。
+- L2：以 Mock 驗證固定 Schema、來源欄位、工具次數上限、429／timeout／未授權及停止行為。
+- L3：在 L0–L2 通過且使用者明確同意 Demo Key 條款、憑證取得與測試範圍後，才進行最小 MCP 認證連線；initialize／tools/list 是否計量仍不得預設免費。
+- L4：另經明確核准後，最多 5 次真實工具請求，先測一次地點搜尋及一次 DRIVE 車程估算，驗證 attribution／Google Maps URL；不測評論原文／使用者照片，不自動重試。每次請求與實際計量需留存非敏感證據。
+
+### 13.6 本輪狀態與唯一下一步
+
+- 使用者提供的規劃提案已納入本評估；官方 endpoint、Streamable HTTP、API Key Header、六項工具及 Demo Key 限制已查核。
+- 使用者提及已有 Google Maps Demo Key；本輪未讀取或驗證該 Key 是否已取得、是否有效、是否完成條款接受或目前歸屬。不得要求使用者在 Prompt／聊天中貼出 Key。
+- **尚未執行：** 未建立／修改 Adapter、MCP client、Gemini Agent 或 PWA；未設定 Secret；未建立 OpenChatX／Google Maps MCP 連線；未呼叫 Google API；未修改 Cloud／Supabase；未部署、commit 或 push。
+- **唯一下一步：** 先完成 L0/L1 的文件與隔離設定檢核，並釐清自有 PWA 採 Google ADK MCPToolset 或其他 Gemini API 工具路徑；確認 Demo Key 的取得／條款狀態及測試授權後，才可進入 L2/L3。不得因本提案記錄而視為 PoC 已獲授權。
+
+### 13.7 本輪新增官方參考來源
+
+- Maps Experience agent tools：https://developers.google.com/maps/ai/maps-experience-agent-tools
+- Maps Experience MCP Reference：https://developers.google.com/maps/ai/maps-experience-agent-tools/reference/mcp
+- Maps Demo Key：https://developers.google.com/maps/demo-key
+- Maps Demo Project Terms：https://cloud.google.com/terms/maps-platform/demo-project-terms
+- OpenChatX Gemini／ChatGPT MCP 整合說明：https://github.com/WealthyV/openchatx-mcp/blob/main/README.zh-TW.md
+
+查閱日期：2026-12-29。
