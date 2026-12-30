@@ -3,7 +3,7 @@
 - **ID：** ADR-002
 - **狀態：** Accepted（決策持續有效）／Implementation Completed（2026-11-25；歸檔整理 2026-11-26）。S1 的 Preview／Journal 衍生機制拆除、卡片穩定性修正與 ADR-001 管理權新增範圍均已完成並隨 V3.11.5 發布；S2 登入身份切換與登出生命週期 Step 1–4 已實作，S2-01～14 全部 PASS，整體 Exit PASS。S1／S2 執行紀錄已移至 `../history/`，本 ADR 保留 Accepted 決策，不代表決策退休。Participant RPC N+1／Weather APP 重複請求原列為未來性能候選；2026-11-27 正式 log 已確認 V3.11.8 `loadChecklistCopySources` N×N fan-out（詳見事件調查文件）；使用者於 2026-11-28 核准僅修正此 effect 的 N×N full-list hydration；最小修正、本機回歸、全專案 ESLint、完整 production build 均 PASS，已隨 V3.11.10 正式部署。正式流量效益仍待觀察。
 - **建立日期：** 2026-11-22
-- **修訂日期：** 2026-11-30
+- **修訂日期：** 2026-12-30
 - **BUG039 Weather 快取架構邊界（2026-11-30，納入本 ADR 的適用限制）：** 沿用現有前端 LocalStorage 天氣顯示快取、`weatherForecastService` 請求協調，以及後端 `weather_place_coordinates`、`weather_daily_forecasts`、`weather_interval_forecasts` 與既有 Lease／Cron。不得為 BUG039 新增另一張快取索引表、另一套快取管理系統或新的 DB Cron；不得藉 BUG039 改動既有後端 schema／RPC、Edge Function 資料驗證、provider 刷新資格及約 6 小時 Interval refresh policy。BUG039 的修正責任限於釐清並修復前端「已讀取並顯示仍適用的既有快取，卻仍重複 invoke Edge Function」的判斷斷層；前端顯示快取期限不得直接取代後端刷新政策。詳細根因、測試與進度僅由文件 117 維護，本 ADR 不複製其進度。**
 - **新增 Accepted 決策（2026-11-30，BUG039 請求層可觀測性）：** BUG039 正式請求層驗收採前端 Debug 記錄與既有 Supabase `weather-forecast` Edge Function 結構化日誌雙層追蹤，使用安全 opaque correlation ID 關聯同一次請求。前端記錄 LocalStorage cache hit／miss／reuse／skip reason、觸發原因、Edge invoke start／success／failure、批次／重試及耗時；Edge 記錄請求收到、Daily／Interval DB cache hit／miss、既有 Lease 結果，以及 Open-Meteo HTTP 是否實際發出、回應結果與耗時，以明確區分「前端快取直接重用、未呼叫 Edge」「已呼叫 Edge、後端命中 DB cache」及「Edge 實際呼叫 Provider」。沿用既有前端診斷匯出與 Supabase Edge Function logs；不新增資料表、RPC、Trigger、Cron、獨立日誌儲存系統，不改既有 schema、快取判斷、provider 刷新資格或約 6 小時 refresh policy。診斷資料不得包含 Trip／Card 內容、Place ID、座標、token、Authorization 或 provider 原始 body；只保留驗證所需的最小安全 metadata。此決策核准記錄架構與觀測需求，本身不等於已授權程式修改、部署或正式環境設定變更；使用者於 2026-11-30 後續明確同意依此定案進行最小診斷增補實作，但不包含正式環境設定變更或部署。具體缺口、實作與驗收進度由文件 117 維護。**
 - **新增 Accepted 決策（2026-11-27）：** BUG 3 後端相同 route cache key 的併發 cache miss，採用資料庫持久化、具期限的 keyed reservation。每個 cache key 僅允許一個有效處理者進入 provider 查詢；其他同 key 請求等待並重讀快取，不消耗額外額度；處理者成功／失敗均以持有者識別安全釋放，逾時 reservation 可由後續請求接手；快取寫入亦由 DB 在單一 RPC 內核對 owner 與期限後條件式 upsert，避免舊處理者覆蓋新結果。快取命中不經 reservation。保留既有 route cache key、30 天快取、每日 100 次 provider 查詢額度及 Google 路線參數／結果格式；不改路線計算、Trip 編輯鎖、天氣契約或前端 UI。初始授權僅限本地程式、migration、隔離測試及 ADR 文件；不含正式 Supabase migration 或 Edge Function 部署。2026-11-27 其後已完成本機 PostgreSQL 雙 backend concurrency／SQL regression，使用者再明確授權整理文件及 commit/push；仍不包含正式部署。
@@ -113,6 +113,42 @@
 - 本案新增／刪除卡片上下閃動調查已轉為程式事件因果追蹤：操作handler／state與資料更新／React render-commit／DOM identity／layout-scroll-focus／Paint及network時序整合成trace，再經原始碼核對與受控重複對照確認根因。
 - 完整測試鏈及實作方案的細節、trace欄位與完成門檻以 [ADR-002-S1階段日誌](../history/ADR-002-S1-root-cause-investigation.md) 最新2026-11-23修訂為準。舊測試計劃與證據保持歷史記錄。
 - **狀態（2026-11-23 更新）：** S1 Preview／通知衍生機制拆除 slice 已完成並通過專責 verifier；Lease effect dependency 最小修正已實作，Build PASS，專用 loopback Trip 兩次保存／復原成功。新增／刪除操作的直接事件 trace、Lease effect setup／cleanup、status transition、React commit及 DOM identity 仍待量測，故尚未完成整體閃動根因驗證與 UI 驗收。下一步及測試門檻以 S1 階段日誌最新紀錄為準。Browser Use claim_tab socket timeout 不再作為唯一測試路徑；可評估已授權 Computer Use／替代 DOM instrumentation。commit／push／deploy 本輪以外的後續操作仍須另行授權。
+
+## 2026-12-30：日期切換時固定上方欄位視覺跳動（本機唯讀根因調查；追加手機版本驗證）
+
+### 使用者回報與驗收環境
+
+- 使用者回報：在每日行程頁點選 D1～D7 切換日期時，卡片內容因各日資料筆數及卡片高度不同而改變，整個 PWA 畫面會上下晃動；預期只有日期分隔線下方的卡片區域變動，分隔線上方的日期選擇鍵、倒數標籤、日期標題與管理按鈕應保持固定。
+- 環境：HOWARD-NEWPC 本機 Vite 預覽，`http://127.0.0.1:5173/Travel-Companion/`，版本顯示 V3.11.40；透過 Chrome DevTools Protocol 進行唯讀 DOM／版面量測。另有使用者於 Android 手機 V3.11.40 的人工回報：D1 正常、D2～D6 日期選擇欄位變高、D7 恢復正常。
+- 本階段僅做本機驗收紀錄及唯讀根因調查；未修改應用程式、CSS、測試或正式環境，未執行 Git commit／push／部署。調查中曾於本機測試編輯器暫時調整測試旅程的天數與「顯示日本星期表示」選項並儲存，以檢查這項顯示設定是否參與按鈕高度；未修改四國旅程。
+
+### 已確認程式與版面證據
+
+1. 日期按鈕 handler（`ItineraryPage.tsx` 的 `handleDayChange`）只有在日別變更時關閉管理模式，再呼叫 `onActiveDayChange(day)`；日期狀態由父層 `useTripWorkspace` 管理。
+2. `App.tsx` 傳給 `ItineraryPage` 的 React key 為 `${selectedTripId}-${userEmail ?? "guest"}`，不含 `activeDay`；單純切換日期不會因 key 改變而要求 React 重掛整個 `ItineraryPage`。日期標題與上方日期選擇區本身亦沒有根據卡片內容切換的條件式掛載。
+3. 日期切換前後的本機量測：固定欄位容器上緣為 viewport y=98；日期／倒數分隔區上緣 y=182；日期切換前後這兩個固定容器位置不變。D2、D3、D7 切換時，`scrollY` 均為 0，`main` 上緣均為 y=82。
+4. 卡片區高度確實隨日期改變：D2 有 9 張卡片、文件記錄的 document scrollHeight 為 1460；D3 有 5 張卡片、scrollHeight 為 1035；D1 有 4 張卡片、scrollHeight 為 893；D7 有 5 張卡片、scrollHeight 為 1012。這些高度差異只發生在分隔線下方的日卡片內容區域。
+5. 關鍵根因已由樣式與實際量測交叉確認：`src/index.css` 的 `html` base rule 設定 `scrollbar-gutter: stable`，但沒有固定垂直捲軸軌道；`html`／`body`／`#root` 同時設定 `overflow-x: hidden`。本機 Chrome 計算樣式顯示 `html`／`body` 的垂直 overflow 為 auto。D2（內容超過 viewport）時 `documentElement.clientWidth=1665`，D1（內容未超過 viewport）時擴大為 1680，切回 D2 時又回到 1665。也就是視窗寬度在 1665／1680 px 之間改變 15 px，這會重新計算整個頁面的置中寬度及卡片文字換行，造成使用者感受到整頁上下晃動；不是上方欄位的 React 狀態或 DOM 被日期卡片資料直接改寫。
+6. 日期選擇按鈕本身會依 D1～D7 換行為兩列，這是日期按鈕 Grid 的既有內容排列；上方日期欄位容器量測固定，不應與日卡片列表高度變化混為一談。
+7. **追加手機回報後的程式化核對：** 在本機測試旅程開啟「顯示日本星期表示」並把天數暫時調至 7 天後儲存，確實可重現相同的 7 顆按鈕兩列 Grid。上排 D1～D5 高 36px，下排 D6、D7 高 34px，Grid 總高 76px；各按鈕字型 12px、line-height 16px、上下 padding 8px。分隔線仍固定於 y=182，Grid 上緣 y=98。這顯示目前日期選擇區高度由兩列 Grid row size 組合而成，但本機桌面量測不能直接證明 Android 手機實際變高原因。
+8. 本機以暫時注入 CSS 將按鈕強制設定 36px，沒有改變 Grid 第二列高度或總高度；因此只設定按鈕高度不足以作為完整修正證據。程式碼目前是 `grid grid-cols-5` 配合 `px-1 py-2 text-xs`，按鈕採內容決定高度，未明確統一列高或按鈕列配置。
+
+### 根因判定
+
+- **桌面本機已確認根因：** 日期切換造成日卡片列表高度改變，進而使頁面由「無垂直捲軸」切換為「有垂直捲軸」。目前 `scrollbar-gutter: stable` 在本機環境未維持 clientWidth 不變；15 px 的 viewport 可用寬度變化觸發整頁水平 reflow，形成肉眼看到的整頁上下晃動。
+- **已排除的直接原因：** 日期狀態更新本身不會改變 `ItineraryPage` React key；本機量測亦未發現固定日期區／分隔線容器 top 座標改變。沒有證據支持上方固定欄位因條件式卸載／重掛而移動。
+- **手機日期欄位高度異常：根因尚未確認。** 使用者回報 D1 正常、D2～D6 變高、D7 恢復正常；本機程式化核對確認七天行程會形成兩列 Grid，但目前資料不足以把手機的異常高度歸因於特定 CSS 規則。暫時注入單顆按鈕高度沒有改變第二列 Grid 高度，不能以單純固定按鈕高度宣稱已找到修正。
+- **瀏覽器手機尺寸模擬（HOWARD-NEWPC，2026-12-31，Chrome CDP）：** 在本機 Vite 測試頁及正式部署 V3.11.40 頁面分別設定 viewport 393 × 873 CSS px、DPR 2.75、mobile emulation。正式部署頁使用既有登入狀態與四國沿海秘境滑雪初體驗七日行程（只讀切換日期）。兩頁初始日期 selector 均為兩列 Grid；本機 Vite 測試頁切換前後可見 selector 上緣 y=98、Grid 高 76px、row 36px／34px、下方 divider y=182 保持不變；正式部署頁 selector 上緣 y=118、Grid 高 76px、D1～D5 所在列 36px、D6～D7 所在列 34px。正式部署頁切換 D2 時，Grid rows 仍是 36px 34px、總高 76px、divider y=218；切換 D6 時，Grid rows 變成 34px 36px、總高仍 76px、divider y=218；切換 D7 時仍是 34px 36px、總高 76px、divider y=218。此現象說明目前 5 欄 Grid 的列高受該列按鈕尺寸影響；選中按鈕套用 `!border-2`（2px 邊框），非選中按鈕為 1px 邊框，因此選取不同列時兩列高度對調。模擬結果沒有重現使用者所述「D2～D6 變高、D7 恢復」的整個日期選擇欄位變高：Grid／divider 總高均固定 76px，切換日期只使 36px／34px 的兩列對調。瀏覽器裝置模擬的 UA 仍為 Windows Chrome，不能等同 Redmi Android／HyperOS 的原生瀏覽器與 Standalone PWA。測試結束已清除兩分頁的裝置尺寸覆寫，恢復原桌面 viewport；未修改程式、正式資料或測試旅程。
+- **尚未驗證：** 未取得 Redmi Note 17 Android Standalone PWA 的實際螢幕錄影、viewport／Chrome 版本或各日期按鈕 computed layout；本機與正式網站瀏覽器模擬結果不能取代手機實測。因此目前不能把桌面捲軸 reflow 或手機尺寸模擬的 Grid 列高對調，當作手機 D2～D6 日期欄位變高的唯一根因。
+- **後續修正建議（本次未授權執行）：** 先取得 Android D1～D7 日期欄位各列的實際高度與按鈕尺寸，再評估固定 Grid 列高或明確定義按鈕列配置。桌面捲軸問題則另以固定垂直捲軸槽位的最小方案驗證；兩個現象分開處理，不應混成同一修正。
+
+### 本階段結果
+
+- 桌面本機捲軸 reflow 根因調查：**PASS（本機 Chrome／桌面預覽範圍）**。
+- Android 手機日期欄位高度異常：**現象已由使用者回報；根因尚未確認**。
+- 程式修改／修復：**未執行**。
+- Android Standalone PWA 真機 DOM／尺寸量測：**尚未取得**。
+- Git／正式資料庫／正式服務：**未操作**。
 
 ## 2026-11-23：新增時間排列跳動與已解決提示位移項目
 
