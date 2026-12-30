@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import {
   BarChart3,
+  BookOpen,
   Calendar,
   CircleDollarSign,
   CarFront,
@@ -30,6 +31,7 @@ import type {
 import {
   expandSidebarItemsWithPrivateChecklist,
   isSelfGuidedSpecialInfoIcon,
+  TRAVEL_KNOWLEDGE_SIDEBAR_ITEM,
   shouldUseSpecialInfoIcon,
 } from "../../utils/travelToolRegistry";
 import AppShareModal from "../AppShareModal";
@@ -90,6 +92,8 @@ const renderSidebarIcon = (item: SidebarItemConfig, tripMode?: TripMode) => {
       return <Wallet size={18} />;
     case "exchangeRate":
       return <CircleDollarSign size={18} />;
+    case "travelKnowledge":
+      return <BookOpen size={18} />;
     default:
       return <Home size={18} />;
   }
@@ -134,7 +138,7 @@ export default function AppSidebar({
   const sidebarItems = expandSidebarItemsWithPrivateChecklist(
     currentTrip?.sidebarConfig,
     userEmail,
-  );
+  ) ?? [TRAVEL_KNOWLEDGE_SIDEBAR_ITEM];
 
   return (
     <>

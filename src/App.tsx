@@ -88,6 +88,7 @@ import {
   isAuthRequiredTravelTool,
   isSpecialInfoSidebarItem,
   resolveTravelToolType,
+  TRAVEL_KNOWLEDGE_SCREEN_ID,
 } from "./utils/travelToolRegistry";
 import { mergeSharedChecklistItems } from "./utils/checklistMerge";
 import { isOtherInfoItemVisibleToRole } from "./utils/otherInfoUtils";
@@ -140,6 +141,7 @@ const OtherInfoPage = lazy(() =>
 const ExchangeRatePage = lazy(() =>
   import("./components/ExchangeRatePage").then((module) => ({ default: module.ExchangeRatePage })),
 );
+const TravelKnowledgePage = lazy(() => import("./components/TravelKnowledgePage"));
 const TripEditorModal = lazy(() =>
   import("./components/TripEditorModal").then((module) => ({ default: module.TripEditorModal })),
 );
@@ -1485,6 +1487,7 @@ function ConfiguredApp({
         import("./components/PrivateChecklistPage"),
         import("./components/OtherInfoPage"),
         import("./components/ExchangeRatePage"),
+        import("./components/TravelKnowledgePage"),
       ]);
     };
     const timer = window.setTimeout(preload, 1500);
@@ -1553,6 +1556,7 @@ function ConfiguredApp({
     const validScreenIds = [
       ...currentTrip.sidebarConfig.map((item) => item.id),
       "privateChecklist",
+      TRAVEL_KNOWLEDGE_SCREEN_ID,
     ];
     if (validScreenIds.includes(defaultHomeScreen)) {
       appliedDefaultHomeKeyRef.current = defaultHomeKey;
@@ -1599,6 +1603,7 @@ function ConfiguredApp({
   }, [currentTrip, isOnline, selectedTripId, supabase, tripOptions]);
 
   useEffect(() => {
+    if (currentScreenType === "travelKnowledge") return;
     if (userEmail || !isAuthRequiredTravelTool(currentScreenType)) {
       return;
     }
@@ -2091,6 +2096,14 @@ function ConfiguredApp({
                   permission.canSyncCloudExchangeHistory && !isSharedTripReadOnly
                 }
                 isReadOnly={isSharedTripReadOnly}
+              />
+            )}
+
+            {currentScreenType === "travelKnowledge" && (
+              <TravelKnowledgePage
+                supabase={supabase}
+                canManage={adminProfile?.role === ROLE.SUPER_ADMIN}
+                isOnline={isOnline}
               />
             )}
           </>

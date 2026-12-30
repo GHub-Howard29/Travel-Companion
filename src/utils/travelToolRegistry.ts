@@ -1,6 +1,13 @@
 import type { SidebarItemConfig, SidebarItemType, TripMode } from "../types";
 
 export const PRIVATE_CHECKLIST_SCREEN_ID = "privateChecklist";
+export const TRAVEL_KNOWLEDGE_SCREEN_ID = "travel_knowledge";
+
+export const TRAVEL_KNOWLEDGE_SIDEBAR_ITEM: SidebarItemConfig = {
+  id: TRAVEL_KNOWLEDGE_SCREEN_ID,
+  title: "旅行小知識",
+  type: "travelKnowledge",
+};
 
 export const PRIVATE_CHECKLIST_SIDEBAR_ITEM: SidebarItemConfig = {
   id: PRIVATE_CHECKLIST_SCREEN_ID,
@@ -26,15 +33,23 @@ export const expandSidebarItemsWithPrivateChecklist = (
 ): SidebarItemConfig[] | undefined => {
   if (!items) return undefined;
 
-  return items
+  const tripItems = items
     .filter((item) => item.id !== PRIVATE_CHECKLIST_SCREEN_ID)
     .flatMap((item) => {
-    if (item.type !== "checklist" || !userEmail) {
-      return [item];
-    }
+      if (item.type !== "checklist" || !userEmail) {
+        return [item];
+      }
 
-    return [item, PRIVATE_CHECKLIST_SIDEBAR_ITEM];
+      return [item, PRIVATE_CHECKLIST_SIDEBAR_ITEM];
     });
+
+  const exchangeRateIndex = tripItems.findIndex((item) => item.type === "exchangeRate");
+  if (exchangeRateIndex < 0) return [...tripItems, TRAVEL_KNOWLEDGE_SIDEBAR_ITEM];
+  return [
+    ...tripItems.slice(0, exchangeRateIndex + 1),
+    TRAVEL_KNOWLEDGE_SIDEBAR_ITEM,
+    ...tripItems.slice(exchangeRateIndex + 1),
+  ];
 };
 
 export const isAuthRequiredTravelTool = (
@@ -70,6 +85,7 @@ export const resolveTravelToolType = (
   sidebarItem: SidebarItemConfig | undefined,
 ): SidebarItemType | undefined => {
   if (screenId === PRIVATE_CHECKLIST_SCREEN_ID) return "privateChecklist";
+  if (screenId === TRAVEL_KNOWLEDGE_SCREEN_ID) return "travelKnowledge";
 
   return isSpecialInfoSidebarItem(sidebarItem)
     ? "otherInfo"
@@ -95,6 +111,8 @@ export const getTravelToolHeaderBgClassName = (
       return "bg-amber-600";
     case "exchangeRate":
       return "bg-sky-700";
+    case "travelKnowledge":
+      return "bg-teal-700";
     case "text":
     case "otherInfo":
       return "bg-stone-700";

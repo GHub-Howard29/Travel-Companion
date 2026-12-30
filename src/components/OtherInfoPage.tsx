@@ -52,6 +52,7 @@ import { openExternalUrl } from "../utils/browserSecurity";
 import { getRichTextRuns, trimRichText } from "../utils/richText";
 import { RichTextColorEditor } from "./RichTextColorEditor";
 import { OtherInfoCategoryManager } from "./OtherInfoCategoryManager";
+import { CollapsibleContent } from "./CollapsibleContent";
 
 interface OtherInfoPageProps {
   tripId: string;
@@ -943,9 +944,9 @@ export const OtherInfoPage = ({
                 </div>
               </div>
               {!standaloneUrl && (
-                <div className="text-sm leading-relaxed text-slate-600">
+                <CollapsibleContent className="text-sm text-slate-600">
                   {renderContentWithLinks(item.content)}
-                </div>
+                </CollapsibleContent>
               )}
 
                 </>;

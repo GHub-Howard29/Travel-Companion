@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
+  getDaysUntilTripDeparture,
   getTripCoverDateLabel,
   getTripCoverDateRange,
   getTripCoverState,
@@ -22,6 +23,10 @@ assert.deepEqual(getTripCoverState(upcoming, false, middayTaipei), {
   daysUntilDeparture: 2,
 });
 assert.equal(getTripCoverDateLabel(upcoming, false, middayTaipei), "距離出發還有 2 天");
+assert.equal(getDaysUntilTripDeparture("2026-12-13", middayTaipei), 2);
+assert.equal(getDaysUntilTripDeparture("2026-12-11", middayTaipei), 0);
+assert.equal(getDaysUntilTripDeparture("2026-12-10", middayTaipei), -1);
+assert.ok(Number.isNaN(getDaysUntilTripDeparture("invalid", middayTaipei)));
 
 const departureDay = trip("2026-12-11", 2);
 assert.deepEqual(getTripCoverState(departureDay, false, middayTaipei), {

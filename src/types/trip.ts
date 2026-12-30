@@ -173,6 +173,7 @@ export type SidebarItemType =
   | "privateChecklist"
   | "expense"
   | "exchangeRate"
+  | "travelKnowledge"
   | "text"
   | "otherInfo";
 

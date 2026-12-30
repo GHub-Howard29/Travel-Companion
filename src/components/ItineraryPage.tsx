@@ -86,6 +86,8 @@ import {
   type TimeAdjustmentResult,
 } from "../utils/itineraryTimeAdjustment";
 import { getItineraryDayDate, getJapaneseWeekdayLabel, getLunarDateLabel } from "../utils/itineraryDate";
+import { getMillisecondsUntilNextTaipeiDay } from "../utils/tripHelpers";
+import { getDaysUntilTripDeparture } from "../utils/tripCoverLifecycle";
 import { getGregorianWeekdayLabel } from "../utils/itineraryWeekday";
 import { refreshItineraryRoutes } from "../utils/itineraryRouteRefresh";
 import { getItineraryDayButtonClasses } from "../utils/itineraryDayStyle";
@@ -143,6 +145,7 @@ import { getItineraryCoverPaths } from "../utils/itineraryCoverPhoto";
 import { getTransitEstimateFailureMessage } from "../utils/routeEstimateFailure";
 import { RichTextColorEditor } from "./RichTextColorEditor";
 import { RichTextDisplay } from "./RichTextDisplay";
+import { CollapsibleContent } from "./CollapsibleContent";
 import { MaterialTravelModeIcon } from "./MaterialTravelModeIcon";
 import { SortableCard } from "./SortableCard";
 import { ItineraryCardPhotoCropEditor } from "./ItineraryCardPhotoCropEditor";
@@ -423,67 +426,20 @@ const CollapsibleItineraryDescription = ({
 }: {
   value?: string;
   actions?: ReactNode;
-}) => {
-  const [isExpanded, setIsExpanded] = useState(false);
-  const [isOverflowing, setIsOverflowing] = useState(false);
-  const contentRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const content = contentRef.current;
-    if (!content || !value || isExpanded) return;
-
-    let disposed = false;
-    const measure = () => {
-      if (disposed) return;
-      setIsOverflowing(content.scrollHeight > content.clientHeight + 1);
-    };
-    const frame = window.requestAnimationFrame(() => {
-      measure();
-      window.requestAnimationFrame(measure);
-    });
-    const timer = window.setTimeout(measure, 150);
-    const observer = new ResizeObserver(measure);
-    observer.observe(content);
-    void document.fonts?.ready.then(measure);
-
-    return () => {
-      disposed = true;
-      window.cancelAnimationFrame(frame);
-      window.clearTimeout(timer);
-      observer.disconnect();
-    };
-  }, [isExpanded, value]);
-
-  return (
-    <>
-      {value && (
-        <div
-          ref={contentRef}
-          className={`whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-600 ${isExpanded ? "" : "line-clamp-3"}`}
-        >
-          <RichTextDisplay value={value} />
-        </div>
-      )}
-      {isOverflowing && (
-        <div className="mt-1 flex min-h-8 items-center">
-          <button
-            type="button"
-            onClick={() => setIsExpanded((expanded) => !expanded)}
-            aria-expanded={isExpanded}
-            className="inline-flex min-h-8 items-center rounded-lg px-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          >
-            {isExpanded ? "收合" : "展開"}
-          </button>
-        </div>
-      )}
-      {actions && (
-        <div className="mt-2 flex min-h-8 flex-wrap items-center border-t border-slate-100 pt-2">
-          <div className="w-full flex min-h-8 flex-wrap items-center justify-between gap-2">{actions}</div>
-        </div>
-      )}
-    </>
-  );
-};
+}) => (
+  <>
+    {value && (
+      <CollapsibleContent className="whitespace-pre-wrap text-sm text-slate-600">
+        <RichTextDisplay value={value} />
+      </CollapsibleContent>
+    )}
+    {actions && (
+      <div className="mt-2 flex min-h-8 flex-wrap items-center border-t border-slate-100 pt-2">
+        <div className="w-full flex min-h-8 flex-wrap items-center justify-between gap-2">{actions}</div>
+      </div>
+    )}
+  </>
+);
 
 export const ItineraryPage = ({
   recoveryError,
@@ -557,6 +513,23 @@ export const ItineraryPage = ({
   }, []);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [taipeiToday, setTaipeiToday] = useState(() => new Date());
+  useEffect(() => {
+    let timeoutId = 0;
+    const updateAtTaipeiMidnight = () => {
+      const now = new Date();
+      setTaipeiToday(now);
+      timeoutId = window.setTimeout(
+        updateAtTaipeiMidnight,
+        getMillisecondsUntilNextTaipeiDay(now) + 100,
+      );
+    };
+    timeoutId = window.setTimeout(
+      updateAtTaipeiMidnight,
+      getMillisecondsUntilNextTaipeiDay(new Date()) + 100,
+    );
+    return () => window.clearTimeout(timeoutId);
+  }, []);
   const [editLeases, setEditLeases] = useState<Record<string, { ownerUserId: string; ownerClientId: string; expiresAt: string }>>({});
   const [editLeaseScope, setEditLeaseScope] = useState<string | null>(null);
   const [editLeaseStatus, setEditLeaseStatus] = useState<"disabled" | "loading" | "ready" | "error">("loading");
@@ -4238,7 +4211,7 @@ export const ItineraryPage = ({
           )}
         </>
       )}
-      <div className="grid grid-cols-5 gap-1.5 mb-6">
+      <div className="grid grid-cols-5 gap-1.5 mb-2">
         {trip.content.days.map((day, index) => {
           const isActive = activeDay === day;
           const dayDate = getItineraryDayDate(trip.departureDate, day);
@@ -4268,10 +4241,15 @@ export const ItineraryPage = ({
           );
         })}
       </div>
-      <div className="mb-4 border-b border-slate-200 pb-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="truncate text-lg font-bold text-slate-900">
+      <div className="mb-4 border-b border-slate-200 pb-1.5">
+        <div className="flex flex-col gap-1.5">
+          {getDaysUntilTripDeparture(trip.departureDate, taipeiToday) > 0 && (
+            <span className="inline-flex shrink-0 self-start rounded-md bg-pink-100 px-2 py-0.5 text-lg font-bold text-cyan-700">
+              距離出發還有 {getDaysUntilTripDeparture(trip.departureDate, taipeiToday)} 天
+            </span>
+          )}
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="min-w-0 text-lg font-bold text-slate-900">
               {activeDayDate && (
                 <>
                   {activeDayDate.slice(5).replace("-", "/")}
@@ -4280,22 +4258,22 @@ export const ItineraryPage = ({
                 </>
               )}
             </h2>
+            {canManageItinerary && (
+              <button
+                type="button"
+                onClick={toggleManageMode}
+                disabled={isClaimingManagedLease || (!isManageMode && editLeaseStatus !== "ready")}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  isManageMode
+                    ? "bg-slate-900 text-white hover:bg-slate-800"
+                    : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                {isManageMode ? <X size={14} /> : <Settings2 size={14} />}
+                {isManageMode ? "退出" : "管理"}
+              </button>
+            )}
           </div>
-          {canManageItinerary && (
-            <button
-              type="button"
-              onClick={toggleManageMode}
-              disabled={isClaimingManagedLease || (!isManageMode && editLeaseStatus !== "ready")}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                isManageMode
-                  ? "bg-slate-900 text-white hover:bg-slate-800"
-                  : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
-              }`}
-            >
-              {isManageMode ? <X size={14} /> : <Settings2 size={14} />}
-              {isManageMode ? "退出" : "管理"}
-            </button>
-          )}
         </div>
       </div>
 

@@ -5,4 +5,5 @@ export * from './admin';
 export * from "./checklist";
 export * from "./folder";
 export * from './otherInfo';
+export * from './travelKnowledge';
 export * from "./exchangeRate";

@@ -28,6 +28,10 @@ const calendarDaysBetween = (from: string, to: string): number => {
   return Math.round((parse(to) - parse(from)) / 86_400_000);
 };
 
+/** 依台灣曆日計算距離出發日；出發日為 0，已出發為負數。 */
+export const getDaysUntilTripDeparture = (departureDate: string, now = new Date()): number =>
+  calendarDaysBetween(taipeiDateString(now), departureDate);
+
 export const getTripCoverState = (
   trip: TripMeta,
   showMemorialCover: boolean,
