@@ -31,6 +31,7 @@ import { isProtectedSeedTripId } from "../constants/appConstants";
 import { CoverPhotoCropEditor, type CoverPhotoCropSource } from "./CoverPhotoCropEditor";
 import { DEFAULT_TRIP_COVER_CROP, type TripCoverCropTransform } from "../utils/tripCoverCrop";
 import {
+  getItineraryImageCleanupStatusSummary,
   retryPendingItineraryCoverDeletion,
   scheduleItineraryCoverDeletion,
   uploadUserItineraryCoverPhoto,
@@ -406,17 +407,17 @@ export const TripEditorModal = ({
           setHasLoadedTripDeletionState(false);
         }
       });
-    void supabase.rpc("tc_list_pending_itinerary_image_cleanup_intents", { target_trip_id: trip.id })
-      .then(({ data, error }) => {
+    void getItineraryImageCleanupStatusSummary(supabase, trip.id)
+      .then((summary) => {
         if (!active) return;
-        if (error) {
-          setPhotoCleanupLoadError(error.message);
-          return;
-        }
-        setPendingPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "pending").length : 0);
-        setBlockedPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "blocked").length : 0);
-        setUnknownPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "unknown").length : 0);
+        setPendingPhotoCleanupCount(summary.pending);
+        setBlockedPhotoCleanupCount(summary.blocked);
+        setUnknownPhotoCleanupCount(summary.unknown);
         setPhotoCleanupLoadError("");
+      })
+      .catch((error) => {
+        if (!active) return;
+        setPhotoCleanupLoadError(error instanceof Error ? error.message : "無法讀取照片清理狀態。");
       });
     return () => { active = false; };
   }, [canManageEditors, isOpen, mode, supabase, trip]);
@@ -984,12 +985,11 @@ export const TripEditorModal = ({
     setPhotoCleanupLoadError("");
     try {
       await retryPendingItineraryCoverDeletion(supabase, trip.id);
-      const { data, error } = await supabase.rpc("tc_list_pending_itinerary_image_cleanup_intents", { target_trip_id: trip.id });
-      if (error) throw error;
-      setPendingPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "pending").length : 0);
-      setBlockedPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "blocked").length : 0);
-      setUnknownPhotoCleanupCount(Array.isArray(data) ? data.filter((item: { status?: string }) => item.status === "unknown").length : 0);
-      if (Array.isArray(data) && data.some((item: { status?: string }) => item.status === "blocked" || item.status === "unknown")) {
+      const summary = await getItineraryImageCleanupStatusSummary(supabase, trip.id);
+      setPendingPhotoCleanupCount(summary.pending);
+      setBlockedPhotoCleanupCount(summary.blocked);
+      setUnknownPhotoCleanupCount(summary.unknown);
+      if (summary.blocked > 0 || summary.unknown > 0) {
         setPhotoCleanupLoadError("仍有照片因其他旅程引用而無法刪除，請先處理資料異常。");
       }
     } catch (error) {

@@ -14,6 +14,17 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.41",
+    date: "2026-12-31",
+    isMandatoryRelease: false,
+    notes: [
+      "更新版本提示文案，清楚呈現本次版本內容。",
+      "新增全球旅行小知識與每日行程出發倒數（出發當天隱藏）。",
+      "資訊卡片支援展開／收合，並改善共用元件穩定性。",
+      "修正日期切換選取樣式，避免桌面版短暫位移與手機星期文字換行。",
+    ],
+  },
+  {
     version: "3.11.40",
     date: "2026-12-27",
     isMandatoryRelease: false,

@@ -24,6 +24,36 @@ interface ImageCleanupIntent {
   status: "pending" | "blocked";
 }
 
+export interface ItineraryImageCleanupStatusSummary {
+  pending: number;
+  blocked: number;
+  unknown: number;
+}
+
+interface ItineraryImageCleanupIntentRow {
+  intent_id: string;
+  object_name: string;
+  status: "pending" | "blocked" | "unknown";
+}
+
+export const getItineraryImageCleanupStatusSummary = async (
+  supabase: SupabaseClient,
+  tripId: string,
+): Promise<ItineraryImageCleanupStatusSummary> => {
+  const { data, error } = await supabase.rpc("tc_list_pending_itinerary_image_cleanup_intents", {
+    target_trip_id: tripId,
+  });
+  if (error) throw error;
+
+  const summary: ItineraryImageCleanupStatusSummary = { pending: 0, blocked: 0, unknown: 0 };
+  const intents = Array.isArray(data) ? data as ItineraryImageCleanupIntentRow[] : [];
+  for (const intent of intents) {
+    if (intent.status === "pending") summary.pending += 1;
+    else if (intent.status === "blocked") summary.blocked += 1;
+    else if (intent.status === "unknown") summary.unknown += 1;
+  }
+  return summary;
+};
 
 const MAX_SOURCE_PHOTO_BYTES = 2 * 1024 * 1024;
 export const MAX_USER_COVER_SOURCE_BYTES = 20 * 1024 * 1024;
@@ -306,11 +336,7 @@ export const retryPendingItineraryCoverDeletion = async (
     target_trip_id: tripId,
   });
   if (error) throw error;
-  const intents = Array.isArray(data) ? data as Array<{
-    intent_id: string;
-    object_name: string;
-    status: "pending" | "blocked" | "unknown";
-  }> : [];
+  const intents = Array.isArray(data) ? data as ItineraryImageCleanupIntentRow[] : [];
   if (intentId) {
     const target = intents.find((intent) => intent.intent_id === intentId);
     if (!target) {

@@ -156,6 +156,21 @@ assert.match(modalSource, /scheduleItineraryCoverDeletion\(supabase, trip\.id, \
 assert.match(modalSource, /無法回讀雲端旅程，未清理新封面以避免誤刪/);
 assert.match(coverServiceSource, /tc_create_itinerary_image_cleanup_intent/);
 assert.match(coverServiceSource, /if \(intent\.status === "blocked"\)/);
+
+// ADR-007 §12.2: pending cleanup status is queried and summarized by the service,
+// while UI callers consume the typed summary instead of invoking the RPC directly.
+assert.match(coverServiceSource, /export interface ItineraryImageCleanupStatusSummary/);
+assert.match(coverServiceSource, /export const getItineraryImageCleanupStatusSummary/);
+assert.match(coverServiceSource, /tc_list_pending_itinerary_image_cleanup_intents/);
+assert.match(coverServiceSource, /throw error/);
+assert.match(coverServiceSource, /pending:[\s\S]*blocked:[\s\S]*unknown:/);
+assert.doesNotMatch(modalSource, /tc_list_pending_itinerary_image_cleanup_intents/);
+assert.match(modalSource, /getItineraryImageCleanupStatusSummary\(supabase, trip\.id\)/);
+assert.match(modalSource, /summary\.pending/);
+assert.match(modalSource, /summary\.blocked/);
+assert.match(modalSource, /summary\.unknown/);
+assert.match(modalSource, /if \(!active\) return/);
+
 const createCoverFlow = workspaceSource.indexOf("let coverUploadError: string | null = null;");
 const uploadAfterCreate = workspaceSource.indexOf("uploadUserItineraryCoverPhoto(", createCoverFlow);
 const persistCoverMetadata = workspaceSource.indexOf("saveTripRecordWithCloudSync(", uploadAfterCreate);
