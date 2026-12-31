@@ -238,10 +238,11 @@
 - **授權：** 使用者明確授權依最小修正方向修改日期按鈕樣式，並進行桌面及手機回歸；後續使用者另明確指示第 4 項桌面瀏覽器已通過，手機驗證安排於實際發布部署完成後測試與回報。
 - **程式修正：** `src/utils/itineraryDayStyle.ts` 選取狀態由 `!border-2 !border-rose-700` 改為 `border-rose-700 ring-2 ring-rose-700`，保留按鈕基礎 1px border，以不參與盒模型尺寸的 ring 表示選取；`src/components/ItineraryPage.tsx` 日期按鈕 transition 由 `transition-all` 改為 `transition-colors`，不再對尺寸等版面屬性做 transition。沒有重構 `closeManageMode()`／Lease 清理流程，也沒有因本修正變更資料庫或旅程資料。
 - **自動化契約：** `scripts/verify-itinerary-day-style.mjs` 已更新，確認不使用 2px border、選取狀態具 `ring-2 ring-rose-700`，且日期按鈕不得再使用 `transition-all`。
-- **驗證：** 日期樣式專項 verifier、V3.9.19 copy-card layout verifier、旅行知識測試、旅程封面生命週期測試、指定檔案 ESLint、App TypeScript 與 Node TypeScript 均 PASS；完整 release build 與全專案 lint 以本次 V3.11.41 發布流程實際結果為準，於此處補記。
+- **驗證：** 日期樣式專項 verifier、V3.9.19 copy-card layout verifier、V3.9.29 日期按鈕配色 verifier、旅行知識測試、旅程封面生命週期測試、App／Node TypeScript、全專案 ESLint、完整 V3.11.41 production build／PWA precache／postbuild browser-security 與 weather-bundle 均 PASS；MapCode contracts 59/59、prototype／Native Host 37/37 亦 PASS；文件連結驗證 204 份 Markdown／551 個本地目標 PASS。正式公開首頁、metadata、Service Worker、manifest、主 JS／CSS、ItineraryPage 與 TravelKnowledgePage chunks 全部 HTTP 200，metadata 實讀版本 3.11.41。
 - **桌面瀏覽器：** 使用者於 2026-12-31 明確回報第 4 項瀏覽器驗證通過（PASS）。本紀錄不補造未提供的操作次數、瀏覽器版本或影格量測；原始錄影逐影格根因分析仍作為修正前證據。
+- **部署與公開驗證：** V3.11.41 已正式部署至 GitHub Pages。Source commit `2df2116c7b785cf963673aa3c718532672b65872`，annotated tag `v3.11.41` object `a9053605121a1f65fd0ada995bb8f1e04de03210`，Pages artifact `f373986185265899d6c5da767d63306a9270c7e9`。公開 `/Travel-Companion/` 首頁、`app-version.json`、`sw.js`、manifest、主 JS／CSS、ItineraryPage／TravelKnowledgePage chunks 均 HTTP 200；metadata 實讀 3.11.41／2026-12-31。
 - **手機真機：** 修正後 Android／Standalone PWA D1～D8 日期選擇器視覺回歸尚未執行；依使用者指示，於 V3.11.41 實際正式部署後再測試並回報。不得將早期修正前手機截圖、本機尺寸模擬或桌面驗收寫成修正後手機 PASS。
-- **現行判定：** 桌面日期切換驗收已由使用者回報 PASS，原桌面發布阻塞解除；手機真機項目改列 V3.11.41 部署後待驗，未結案前不得宣稱手機驗收完成。`src/index.css` 原有 `overflow-y: scroll` 修改維持不變，未將它宣稱為本次日期按鈕根因或修正。
+- **現行判定：** V3.11.41 已完成正式部署，桌面日期切換驗收已由使用者回報 PASS；原桌面發布阻塞解除。手機真機項目維持部署後待驗，未結案前不得宣稱手機驗收完成。`src/index.css` 原有 `overflow-y: scroll` 修改維持不變，未將它宣稱為本次日期按鈕根因或修正。
 
 
 ## 2026-11-23：新增時間排列跳動與已解決提示位移項目
