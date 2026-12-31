@@ -98,8 +98,8 @@ const autoRouteEstimate = {
   ...estimate,
   originKey: "place:origin-123456789",
   destinationKey: "place:destination-123456789",
-  queriedAt: "2026-11-30T00:31:58.000Z",
-  expiresAt: "2026-12-30T00:31:58.000Z",
+  queriedAt: new Date().toISOString(),
+  expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
 };
 
 // ADR-006：先以最終三方 merge 確認卡片順序／端點，再找出受影響的前後相鄰路段。
