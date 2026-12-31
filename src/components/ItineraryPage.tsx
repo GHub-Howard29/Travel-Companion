@@ -4230,7 +4230,7 @@ export const ItineraryPage = ({
             key={day}
             onClick={() => handleDayChange(day)}
             aria-current={isActive ? "page" : undefined}
-            className={`rounded-lg border px-1 py-2 text-xs font-semibold shadow-sm transition-all ${colorClass}`}
+            className={`rounded-lg border px-1 py-2 text-xs font-semibold shadow-sm transition-colors ${colorClass}`}
           >
             D{day}{trip.content.showJapaneseWeekday === true && dayDate && (
               <span className="ml-0.5">

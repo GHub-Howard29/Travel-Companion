@@ -150,6 +150,100 @@
 - Android Standalone PWA 真機 DOM／尺寸量測：**尚未取得**。
 - Git／正式資料庫／正式服務：**未操作**。
 
+## 2026-12-31：V3.11.41 日期切換整頁視覺晃動—本機瀏覽器重驗與 CSS 根因分析
+
+### 使用者回報與發布阻塞
+
+- 使用者於本機測試瀏覽器建立新旅程「測試畫面用」，共 D1～D8，D2 有多張卡片；僅手動切換日期即觀察到畫面晃動。
+- **使用者驗收標準：** 日期按鈕、倒數、日期標題及管理按鈕所在的上方資訊區，切換日期時必須固定不晃動；下方卡片區可依每日卡片數量及文字內容自然延伸／縮短，但不得因而造成整頁視覺晃動。
+- **本次驗收結果：電腦瀏覽器 FAIL。** 手機 D1～D8 按鈕高度是否自行縮放仍待真機驗證，不將桌面模擬當作手機 PASS／FAIL。
+- **V3.11.41 發布停止條件：** 上述桌面日期切換晃動修正及使用者重新驗收通過前，不得解除本項發布阻塞。
+
+### 本機工作樹與 CSS 套用證據
+
+- 主機：`TPEPC-TM7503-01`；專案 Node `C:\nvm\v22.23.2\node.exe` v22.23.2，npm 10.9.8。
+- 本機 Vite 頁面 `http://127.0.0.1:5173/Travel-Companion/` 回 HTTP 200；Chrome 使用者分頁可讀取同一頁。
+- 工作樹原有 `src/index.css` 未提交修改仍保留，內容在 `html` base rule 加入 `overflow-y: scroll`；其 `git diff` 為單行新增，非本輪新改動。本輪沒有覆寫或撤銷該既有修改。
+- Chrome DevTools Protocol 讀取本機頁面 computed style 與 Vite 注入樣式，確認修改**確實已生效**：`html` computed `overflow-y=scroll`、`overflow-x=hidden`、`scrollbar-gutter=stable`；Vite `data-vite-dev-id=".../src/index.css"` 樣式規則實際包含 `overflow: hidden scroll`（CSS 兩值 shorthand 對應 X hidden／Y scroll）。因此這不是 CSS 未載入或 Vite HMR 未套用。
+- 本機瀏覽器切換測量（同一個「測試畫面用」旅程，2027-01-01 起始、8 天；Chrome viewport 1680×901）：D1 有效時 `innerWidth=1680`、`clientWidth=1665`、`scrollY=0`、document scrollHeight=901；D2（含多張卡片）時 `clientWidth` 仍 1665、`scrollY` 仍 0、document scrollHeight 增至 1040。D1／D2 的日期 Grid 都在 y=98、高 76px；上方倒數 y=182、高 32px；日期標題 y=221、高 28px；管理按鈕 y=220、高 30px；分隔區 y=182～250。D2 切換前後上方各容器 rect 均沒有變化，未在這次 DOM 座標量測中重現上方區塊移動；使用者的肉眼畫面晃動仍是驗收 FAIL，座標取樣未必捕捉切換瞬間或 paint／視覺合成造成的變化。
+- D1～D8 按鈕 Grid 量測為兩列 `36px 34px`、列間距 6px、總高 76px；D1 選取時其按鈕 36px 並使用 2px border，D2～D5 為 36px／1px border，D6～D8 為 34px／1px border。日期選中狀態只交換／改變同一列按鈕的 border，不使 Grid 總高從 76px 改變。D8 選取後重測仍是兩列 36／34px、Grid 高 76px、clientWidth 1665、scrollY 0、document scrollHeight 901；上方固定區沒有觀察到位移。
+- 本次在頁面上嘗試以 CDP 連續自動點選 D1→D2→D8→D1 時，瀏覽器工具在跨多個 `requestAnimationFrame` 等待期間曾出現 Unix socket I/O timeout；後續單步 D2、D8、D1 操作及 DOM 讀取仍可用，但有些 CDP click 呼叫回傳時，selected day 尚未完成 React state 更新，需在後續呼叫再次讀取確認。故目前的量測屬操作後讀取的狀態快照，不是每個 paint frame 的連續視覺 trace。
+- `innerWidth-clientWidth=15px` 在 D1、D2、D8 觀察期間均不變，與 scrollbar 欄位未固定導致 clientWidth 在 1680／1665 之間切換的假設不符。root `html overflow-y:scroll` 已有效固定捲軸軌道；桌面視覺晃動尚無足夠直接動態證據可歸因於 CSS overflow、scroll anchoring 或 Grid。
+- **證據界線與修正後判讀：** CSS 規則已實際套用；在本次可以讀取到的 D1／D2／D8 靜態狀態快照中，`clientWidth`、`scrollY`、Grid 總高及日期上方容器 rect 均維持不變，且未量得 15px 捲軸寬度差在切換時反覆變化。因此不能把使用者回報的畫面晃動直接歸因於 CSS 未載入，也不能宣稱已由這些快照找出完整視覺根因。更準確的結論是：**CSS 已生效，但目前證據尚不能判定是 overflow 修改方向不足，或晃動發生在取樣之間的 transient layout／paint／scroll anchoring。** 既有 `overflow-y: scroll` 單獨不足以解除發布阻塞；需補足逐 frame／錄影或可重現的 browser trace 後再定根因。
+
+### 相關版面程式檢查
+
+- `ItineraryPage.tsx` 日期按鈕容器採 `grid grid-cols-5`；按鈕採 `px-1 py-2 text-xs` 並以條件式 `colorClass` 套用日期樣式。選中／未選中按鈕框線可能造成兩列 Grid 高度組合不同，需量測其對整體資訊區高度的影響。
+- 日期選擇器、倒數、日期標題與管理按鈕在卡片清單之前；React `key` 不包含 activeDay。既有證據未顯示日期切換會直接重掛整個 `ItineraryPage`，但這仍不排除上層 layout／viewport／scroll position 變化。
+- 目前程式尚未將固定資訊區與可變卡片清單的視覺位置隔離成可驗收的穩定界線。不能只用 `html overflow-y: scroll` 的靜態 computed style 作為整頁不晃動的證據。
+
+### 本輪自動化驗證與建置
+
+- `node scripts/test-travel-knowledge.mjs`：PASS（包含倒數、共用收合、旅行小知識及 RLS 靜態契約）。
+- `node scripts/test-trip-cover-lifecycle.mjs`：PASS。
+- `node scripts/verify-v3919-copy-card-layout.mjs`：PASS。
+- `node --experimental-strip-types --no-warnings scripts/verify-itinerary-day-style.mjs`：PASS。
+- 完整 `npm run build`：PASS，durable job `job-1798690980050-p42g4k`，exitCode 0；包含完整既有 regression chain、MapCode contracts 59/59、MapCode prototypes 37/37、App／Node TypeScript、Vite production build（1962 modules）、PWA precache 76 entries（7048.36 KiB）及 postbuild browser-security／weather-bundle checks。
+- 上述測試及完整 build 證明既有自動化鏈未因工作樹修改而失敗；它們沒有模擬並驗證使用者在「測試畫面用」旅程 D1～D8 切換時的整頁視覺穩定，因此不能作為本項 UI 驗收 PASS。
+
+### 本階段判定與下一步
+
+- CSS 套用：**PASS（已證明載入及 computed style 生效）**。
+- overflow／scrollbar 是否為桌面晃動根因：**尚未證實**。CDP 可讀取狀態快照內 clientWidth／scrollY／Grid／上方 rect 都穩定，無法解釋使用者觀察到的肉眼晃動。
+- 現有 CSS 調整是否足以滿足驗收：**尚未通過**；不得把 CSS 生效等同視覺問題已解決，也不能在缺乏逐 frame 證據時武斷歸因為 overflow 修改方向不對。
+- 桌面日期切換視覺驗收：**FAIL，V3.11.41 發布阻塞**。
+- 手機日期按鈕高度自動縮放：**待真機驗證**，不從桌面證據推定。
+- 下一輪應在同一個本機 Chrome 頁面以 D1、D2、D8 及切回 D1 的重複操作逐步量測：`documentElement.clientWidth`、`innerWidth`、`scrollY`、`visualViewport`、日期 selector／倒數／標題／管理按鈕／分隔線的 `getBoundingClientRect()`，以及日期按鈕各 Grid row／button 高度。同步記錄切換前後 document／body／root scrollHeight、computed overflow 和 scrollbar gutter，區分 scrollbar／水平 reflow、scroll anchoring／scrollY、Grid row 高度、上方容器自身高度等可能來源。
+- 只有定位造成實際可見位移的直接因素後，才採最小修正並建立可重現的自動化版面回歸；不能為了通過靜態檢查而再次只加入重複 overflow 宣告。
+- 本輪未修改產品程式、CSS 或測試；未操作 Supabase／正式資料、未執行 Git commit／push／部署。保留工作樹原有 `src/index.css` 修改。
+
+### 2026-12-31：逐影格補證與根因定位
+
+#### 桌面錄影的逐影格結果
+
+- 重新檢視原始錄影 `我的旅行小幫手 - Google Chrome 2026-12-31 13-39-44(1).mp4`，規格為 1920×1040、30.3217 fps、330 frames、10.8833 秒。錄影確實有 D3／D4 交替選取；先前只用固定時間點抽樣而漏判，該次「沒有實際切換」的結論撤回。
+- 以原始影格的固定畫面模板比對定位：穩定基準（約 3.00～3.07 秒）D1 按鈕參考點 y=202、D6 第二列 y=238、倒數區 y=278、日期標題 y=310、分隔線 y=360、卡片上緣 y=390。切換期間約 3.10～3.20 秒，D1 參考點保持 y=202，但 D6 第二列變 y=237、倒數 y=276、日期標題 y=308、分隔線 y=358、卡片上緣 y=388；約 3.23 秒後回復基準。約 4.45～4.55 秒再次出現同樣的 2px 下方位移，約 4.58 秒後回復。
+- 因此錄影呈現的不是整個瀏覽器／綠色旅程標頭一起捲動，而是**日期 Grid 第一列以下的第二列與下方內容在切換瞬間短暫上移約 2px，隨後復位**。這也解釋了為何先前只在操作後讀取 DOM 靜態快照會漏掉現象。
+- 原先對錄影「沒有實際切換」的判讀是錯誤的；原因是固定間隔抽樣漏掉狀態變更，且把抽樣結果誤當作全片結論。此次已改用 0.1 秒區間放大及逐影格模板定位，確認切換與瞬間位移。
+
+#### 對應的程式與樣式機制
+
+- `src/components/ItineraryPage.tsx` 日期容器是 `grid grid-cols-5 gap-1.5 mb-2`；按鈕 class 含 `border px-1 py-2 text-xs font-semibold shadow-sm transition-all`（約 4214～4243 行）。
+- `src/utils/itineraryDayStyle.ts` 第 37～41 行：選取日套用 `!border-2 !border-rose-700`，未選取日沿用基礎 1px border；今天未選取時另用 ring。
+- 本機 DOM 靜態量測確認：按鈕 `box-sizing:border-box`、`transition-property=all`、`transition-duration=0.15s`；日期 Grid 使用自動列高，穩定時 `grid-template-rows: 36px 34px`。選取日與未選取日的框線寬度差會改變按鈕可用內容寬度及 Grid track 的內在尺寸；切換時兩個按鈕的 border-width 又會在 150ms transition 期間變化。
+- **桌面版根因定位（高信度）：** 選取狀態改變 border-width，加上 `transition-all` 與 Grid 自動列高，使第一列 track 在新舊選取框線交接時短暫改變尺寸，第二列及其後方的倒數／日期標題／卡片上緣因此出現錄影所示的短暫位移。錄影像素量測與 0.15s 的 computed transition 時間相符。固定 scrollbar 的 CSS 不是這次 2px 位移的直接原因。
+- 本次以 390px 寬度做桌面 Chrome 裝置尺寸模擬；目前本機測試旅程未啟用星期文字，因此只能量到靜態兩列總高 76px，不能以此取代使用者提供的真實手機截圖，也不能據此判定手機問題不存在。
+- Browser MCP 分頁當時為 hidden，`document.visibilityState="hidden"`、`requestAnimationFrame` 不執行；連續 CDP 非同步取樣多次遇 Unix socket I/O timeout。因此沒有宣稱取得本機動態 DOM trace；桌面瞬間位移證據來自使用者原始錄影的逐影格像素定位，CSS 機制則由實際載入的程式與 computed style 對照。
+
+#### 手機截圖的獨立驗證
+
+- 重新檢視使用者提供的四張手機畫面（`3028.jpg`～`3031.jpg`）：D1 選取時 D1 星期文字仍在同一行；D2、D3 選取時，各自按鈕內的星期文字換到第二行，第一列明顯變高；D7 選取時第二列按鈕換成兩行並使第二列增高。非選取按鈕的相同格式文字仍維持單行。
+- 這與「選取日 border 從 1px 變 2px，內文可用寬度減少，剛好跨過手機按鈕文字換行門檻」一致。手機呈現的是**選取狀態下持續的按鈕換行／列高增加**；桌面錄影呈現的是**切換 transition 期間短暫約 2px 位移**。兩者是同一個尺寸變動機制在不同寬度及文字條件下的不同表現，不應再視為毫無關聯的兩項問題。
+- 手機判斷依據是使用者提供的實機截圖，不是本機 390px 模擬；仍未執行修正後的真機回歸。
+
+#### 非同步管理清理流程判斷
+
+- `handleDayChange()` 在 active day 改變時一律呼叫 `closeManageMode()`，未先判斷管理模式是否已開啟，而且沒有 await；`closeManageMode()` 會進入 `cleanupManagementSession()`，等待待保存 Promise、釋放卡片／行程 Lease、重設表單、時間調整及排序狀態。快速切換時清理工作可能重疊，這是獨立的多餘清理／競態風險。
+- 目前錄影量測到的 2px 位移與日期按鈕的 `transition-all`／1px→2px border 寬度變化及 0.15s 時間直接吻合；沒有證據顯示 Lease 清理是這個位移的來源。**本項視覺問題的最小修正不應擴大成管理清理流程重構**；清理流程如需改善，應另立範圍審查。
+
+#### 根因結論、影響與最小修正方向
+
+- **根因：** 日期選取狀態改變 border-width（未選取 1px／選取 2px），又套用 `transition-all`，讓按鈕內文寬度及 Grid 自動列高在切換期間改變；手機狹窄按鈕則因內文寬度減少而把星期文字換行。
+- **影響範圍：** 行程頁 D1～D8 日期按鈕列、其第二列及其下方倒數／日期標題／管理按鈕／卡片起始位置；桌面呈短暫小幅位移，手機會有選取按鈕換行造成的較大列高差。沒有證據指向 scrollbar、資料庫資料或卡片資料是這次位移的直接原因。
+- **最小修正方向：** 保留所有日期按鈕固定相同的 1px border；選取紅色強調改用不佔版面空間的 `ring-2 ring-rose-700` 或 outline，不再切換 border-width。可將按鈕的 `transition-all` 收斂為只轉換顏色的 transition，避免未來其他會改版面尺寸的屬性被動畫化。**不建議將所有按鈕一律改成 2px border**，因為這會縮窄每個按鈕內文寬度，可能讓所有手機星期文字都換行。
+- **原階段結論的狀態變更（2026-12-31）：** 以下新增的修正與驗收紀錄取代「修正尚未執行」及「桌面 FAIL／發布阻塞」的現行狀態；原始根因證據與先前 FAIL 記錄保留作歷史，不回溯抹除。
+
+### 2026-12-31：日期按鈕最小修正與 V3.11.41 桌面驗收
+
+- **授權：** 使用者明確授權依最小修正方向修改日期按鈕樣式，並進行桌面及手機回歸；後續使用者另明確指示第 4 項桌面瀏覽器已通過，手機驗證安排於實際發布部署完成後測試與回報。
+- **程式修正：** `src/utils/itineraryDayStyle.ts` 選取狀態由 `!border-2 !border-rose-700` 改為 `border-rose-700 ring-2 ring-rose-700`，保留按鈕基礎 1px border，以不參與盒模型尺寸的 ring 表示選取；`src/components/ItineraryPage.tsx` 日期按鈕 transition 由 `transition-all` 改為 `transition-colors`，不再對尺寸等版面屬性做 transition。沒有重構 `closeManageMode()`／Lease 清理流程，也沒有因本修正變更資料庫或旅程資料。
+- **自動化契約：** `scripts/verify-itinerary-day-style.mjs` 已更新，確認不使用 2px border、選取狀態具 `ring-2 ring-rose-700`，且日期按鈕不得再使用 `transition-all`。
+- **驗證：** 日期樣式專項 verifier、V3.9.19 copy-card layout verifier、旅行知識測試、旅程封面生命週期測試、指定檔案 ESLint、App TypeScript 與 Node TypeScript 均 PASS；完整 release build 與全專案 lint 以本次 V3.11.41 發布流程實際結果為準，於此處補記。
+- **桌面瀏覽器：** 使用者於 2026-12-31 明確回報第 4 項瀏覽器驗證通過（PASS）。本紀錄不補造未提供的操作次數、瀏覽器版本或影格量測；原始錄影逐影格根因分析仍作為修正前證據。
+- **手機真機：** 修正後 Android／Standalone PWA D1～D8 日期選擇器視覺回歸尚未執行；依使用者指示，於 V3.11.41 實際正式部署後再測試並回報。不得將早期修正前手機截圖、本機尺寸模擬或桌面驗收寫成修正後手機 PASS。
+- **現行判定：** 桌面日期切換驗收已由使用者回報 PASS，原桌面發布阻塞解除；手機真機項目改列 V3.11.41 部署後待驗，未結案前不得宣稱手機驗收完成。`src/index.css` 原有 `overflow-y: scroll` 修改維持不變，未將它宣稱為本次日期按鈕根因或修正。
+
+
 ## 2026-11-23：新增時間排列跳動與已解決提示位移項目
 
 - **已解決（使用者回報）**：儲存／刪除期間管理欄位提示文案反覆出現所造成卡片上下移動已消失；卡片不再因該提示位移上下閃動。

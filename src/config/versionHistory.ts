@@ -14,6 +14,15 @@ export type VersionHistoryItem = {
 
 export const VERSION_HISTORY: VersionHistoryItem[] = [
   {
+    version: "3.11.40",
+    date: "2026-12-27",
+    isMandatoryRelease: false,
+    notes: [
+      "修正無編輯權限使用者仍顯示每日行程「管理」入口的問題。",
+      "修正缺少有效地點身分的天氣卡片讀取錯誤，避免 ItineraryPage render exception 導致白畫面。",
+    ],
+  },
+  {
     version: "3.11.39",
     date: "2026-12-27",
     isMandatoryRelease: false,

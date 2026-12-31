@@ -15,9 +15,10 @@ const activeTodayClasses = getItineraryDayButtonClasses([1, 2, 3], 0, {
   isActive: true,
   isToday: true,
 });
-assert.match(activeTodayClasses, /!border-2/);
-assert.match(activeTodayClasses, /!border-rose-700/);
-assert.doesNotMatch(activeTodayClasses, /border-\[3px\]|ring-1/);
+assert.doesNotMatch(activeTodayClasses, /!border-2|border-\[2px\]/);
+assert.match(activeTodayClasses, /border-rose-700/);
+assert.match(activeTodayClasses, /ring-2/);
+assert.doesNotMatch(activeTodayClasses, /transition-all/);
 
 const todayButNotSelectedClasses = getItineraryDayButtonClasses([1, 2, 3], 0, {
   isActive: false,
@@ -30,7 +31,8 @@ const selectedButNotTodayClasses = getItineraryDayButtonClasses([1, 2, 3], 1, {
   isActive: true,
   isToday: false,
 });
-assert.match(selectedButNotTodayClasses, /!border-rose-700/);
+assert.match(selectedButNotTodayClasses, /border-rose-700/);
+assert.match(selectedButNotTodayClasses, /ring-2 ring-rose-700/);
 assert.doesNotMatch(selectedButNotTodayClasses, /ring-1/);
 
 console.log("Day 切換按鈕配色與選取狀態驗證通過。");

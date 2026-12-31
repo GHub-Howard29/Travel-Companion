@@ -35,7 +35,7 @@ export const getItineraryDayButtonClasses = (
         last: "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
       }[tone];
   const emphasisClass = isActive
-    ? "!border-2 !border-rose-700"
+    ? "border-rose-700 ring-2 ring-rose-700"
     : isToday
       ? "ring-1 ring-slate-300"
       : "";

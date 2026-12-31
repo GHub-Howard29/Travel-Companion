@@ -14,6 +14,14 @@
 - MAPCODE 封裝來源目錄仍保留至測試完成；`.worktrees` 及其他大型產物尚未檢討。
 - `tmp/` 部分歷史資料依使用者 2026-12-22 核准清理：已刪除已結案的 seed candidate JSON、V3.11.32 部署 SQL 備份、local PostgreSQL dump、connection-storm 歷史觀測、updateTrip race 歷史輸出、BUG2 歷史 evidence、weather probe、未成功執行的 P0 setup 及無用途的 lease fixture。T-01 `trip-editor-daycount-cas-isolation-*` 169 個 run 目錄（339 files，約 26.88 MiB）明確依使用者指示完整保留，未檢查、未篩選、未刪除。剩餘 `tmp/` 僅含 T-01 run 證據；未 commit／push、未操作資料庫或部署。
 
+## 3D 圖片轉模型測試更正（2026-12-31）
+
+- 使用者要求刪除錯誤的 TripoSR 隔離測試環境，該工作已移除 `TMP/TripoSR-CPU-Test` 整個資料夾（含 `.venv`、模型權重快取、輸入示意圖、GLB、BLEND 與 PNG 渲染）。重新檢查確認目標不存在，`TMP/PocketCity-Isolated-Test` 仍保留；該路徑由 `.gitignore` 的 `/tmp/` 規則忽略，沒有 Git tracked files。
+- TripoSR 已明確排除：不得再選用、安裝或作為本專案圖片轉 3D 測試基準。
+- 更正原因：前次執行擅自將測試名稱由原先使用者要求的 Hunyuan3D 改成 TripoSR CPU，且使用人工繪製示意圖代替使用者的行李箱照片，未遵循原始模型與素材要求；該次結果不得作為選型、品質或可行性結論。
+- 後續開源圖片轉 3D 模型驗證應回到 Hunyuan3D 路線；具體版本、硬體相容與依賴先行確認，未經使用者同意不得替換模型名稱或工具路線。此記錄是流程更正，不代表 Hunyuan3D 已在本機完成測試。
+- 變更僅限隔離測試資料夾及四國 Blender 工作稿中的更正紀錄；未修改正式專案程式、資料庫、設定或 Blender 既有正式樣品，未 commit／push／部署。
+
 ## 有效決策
 
 | ID | 決策／工作 | 狀態 | 目前階段／下一步 | 權威主檔 |
@@ -23,7 +31,7 @@
 | [UI-01](active/UI-01-itinerary-usability-improvements.md) | 行程交通入口、Transit 失敗提示、照片拖拉上傳及全站回頂端 | Accepted；V3.11.25 已發布 | Android／手機實機回歸尚待驗收；未驗收前不標示 PASS。 | [UI-01](active/UI-01-itinerary-usability-improvements.md) |
 | [UI-02](active/UI-02-trip-intro-cover-and-mobile-itinerary-improvements-plan.md) | 旅程首次進入封面介紹與行程介面改善（瀏覽器註解 1～5，含後續行程 UI 微調） | In Progress；V3.11.34 已正式部署；2026-12-17 使用者回報封面預覽、景點卡片圖片預覽框尺寸、自行上傳照片顯示及既定封面載入／權限 UI 驗收均 PASS | 不同真實登入角色的完整上傳／更換／移除／重新載入權限端到端及私人旅程未授權讀取仍依 UI-02 §9 追蹤。 | [UI-02](active/UI-02-trip-intro-cover-and-mobile-itinerary-improvements-plan.md) |
 | [ADR-001](active/ADR-001-trip-daily-card-edit-lock-scope.md) | 每日行程與編輯旅程共用 Trip Lease | Accepted；Implementation Completed | 已結案；決策仍有效，修訂須另行核准。 | [ADR-001](active/ADR-001-trip-daily-card-edit-lock-scope.md) |
-| [ADR-002](active/ADR-002-card-save-screen-flicker.md) | 卡片保存穩定性、登入身份生命週期與日期切換版面跳動 | Accepted；S1／S2 已結案；2026-12-30 桌面捲軸 reflow 根因已確認；2026-12-31 手機尺寸模擬完成但未重現使用者回報 | 桌面本機切換日期會因文件高度跨越垂直捲軸門檻，使 clientWidth 在 1665／1680 px 間變動 15 px；上方固定區 DOM／top 未變。另有 Redmi Note 17／Android V3.11.40 使用者回報 D1 正常、D2～D6 欄位變高、D7 恢復正常。Chrome 393×873 CSS px、DPR 2.75 模擬顯示七天兩列 Grid 總高 76px 固定，切換 D2／D6／D7 只交換 36px／34px 列高，未重現整個日期欄位變高；模擬 UA 仍是 Windows Chrome，不能視為實機根因證據。下一步仍需 Redmi Android Standalone PWA 實機 DOM／尺寸證據；兩項根因分開處理。 | [ADR-002](active/ADR-002-card-save-screen-flicker.md) |
+| [ADR-002](active/ADR-002-card-save-screen-flicker.md) | 卡片保存穩定性、登入身份生命週期與日期切換版面跳動 | Accepted；S1／S2 已結案；日期按鈕選取樣式最小修正已完成，V3.11.41 桌面瀏覽器由使用者回報驗收 PASS；Android 真機回歸安排於正式部署後 | 根因與實作證據、原始手機截圖及部署後真機待驗條件均保留於 [ADR-002](active/ADR-002-card-save-screen-flicker.md)。 |
 | [ADR-003](active/ADR-003-weather-interval-forecast.md) | 行程卡片時間區段天氣預報 | Accepted；V3.11.7 已發布 | 保留正式登入 Session 天氣刷新及 Android standalone 更新接管回歸；不重跑已 PASS 的 A／B／C。 | [ADR-003](active/ADR-003-weather-interval-forecast.md) |
 | [ADR-004](active/ADR-004-other-info-mirrored-view-order.md) | 交通資訊映射至自駕須知與雙頁獨立排序 | Accepted | 本機 CRUD 入口已驗證；仍需保存／編輯／刪除、reload、跨裝置讀回及實機驗收。 | [ADR-004](active/ADR-004-other-info-mirrored-view-order.md) |
 | [ADR-005](active/ADR-005-pwa-handoff-execution-trace-and-improvement-gate.md) | PWA 接管執行記錄、更新準備效率計時、診斷匯出及管理者入口 | Accepted；2026-12-10 增補計時診斷核准 | S5 尚未整體 Exit PASS；依 S5 文件完成 Android standalone 實機驗收；更新準備效率計時依 ADR-005 新增核准範圍實作與驗證。 | [ADR-005](active/ADR-005-pwa-handoff-execution-trace-and-improvement-gate.md) |
