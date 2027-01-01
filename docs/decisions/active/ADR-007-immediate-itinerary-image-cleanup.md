@@ -1,7 +1,7 @@
 # ADR-007：行程圖片更換、移除與旅程刪除後立即清理
 
 - **ID：** ADR-007
-- **狀態：** Accepted；2026-12-13 計劃審查通過並授權實作；2026-12-15 八筆 ADR-007 Migration 已正式部署，正式三個 system-developer wrapper 原有 `service_role EXECUTE` 權限依最終結論保留；SQL regression 18/18、旅程封面生命週期測試、lint/build 通過；2026-12-17 使用者回報三項手機實機功能驗收 PASS。不同真實登入角色的完整權限端到端驗收仍待補。
+- **狀態：** **Closed（2027-01-02；使用者核准結案）**。2026-12-13 計劃審查通過並授權實作；2026-12-15 八筆 ADR-007 Migration 已正式部署，正式三個 system-developer wrapper 原有 `service_role EXECUTE` 權限依最終結論保留；SQL regression 18/18、旅程封面生命週期測試、lint/build 通過；2026-12-17 使用者回報三項手機實機功能驗收 PASS。2027-01-01 使用者確認新 ADR-007 RPC 權限拒絕及旅程整體刪除流程驗收通過；單張照片保存／清理失敗、Storage API 錯誤／部分回傳、unknown 防盲目重試及舊圖保留之隔離自動化測試亦已通過（詳 §14）。結案判定：已完成並驗證的核准範圍足以結案；尚未發生實際事故前的預防性缺口不構成阻礙，待實際發生相關錯誤／事故時再另立追查或改善工作。不得以 V3.8.1 舊 `tc_delete_trip` 角色測試代替新 ADR-007 流程驗收。
 - **核准日期：** 2026-12-11（原決策）；2026-12-12、2026-12-13（修訂）
 - **範圍：** Supabase Storage private bucket `itinerary-covers`，包含每日行程卡片景點照片（`daysData.*.coverPhoto`）及旅程封面（`tripCoverPhoto`）。
 - **排除：** `expense-attachments` 支出憑證、僅存在瀏覽器本機的附件、外部網站圖片 URL，以及其他非 `itinerary-covers` 物件。
@@ -257,6 +257,88 @@
 - 未執行程式、測試、lint、Build 或本機／正式 Supabase 查詢；此次以靜態原始碼、Migration SQL、既有測試腳本及 ADR 文件審查。
 - 未修改任何程式、測試、Migration 或資料庫；未執行 Git commit／push、部署或 Storage 操作。
 - Git 工作樹原有變更均保留；本次僅更新 ADR-007 審查紀錄。
+
+## 13. 2027-01-01 ADR-007 驗收證據核對（唯讀程式／測試檢查）
+
+### 核對範圍與判讀原則
+
+2027-01-01 首輪核對既有 ADR-007 SQL regression、照片生命週期測試、刪除 RPC migration、舊版 Trip deletion verifier、正式部署及 Storage 複查紀錄。只讀取檔案與既有紀錄；未執行測試、未連線 Supabase、未修改程式／測試／Migration／資料庫，未操作正式環境。2027-01-01 後續依使用者確認，原補證項目 1（ADR-007 新 RPC 權限拒絕）及項目 2（Super Admin 整趟旅程刪除流程）視為使用者已驗收通過，不重測；項目 3 改列系統自動化驗證責任。
+
+角色驗收依實際授權分工，不要求每個角色執行相同功能：有該旅程寫入權限者負責單張照片更換／移除；Super Admin 負責整趟旅程刪除；一般使用者只驗證未授權存取遭拒絕。非 Super Admin 無法執行管理操作本身即為拒絕條件，不得要求其成功執行無權限操作。
+
+### 現有證據對照
+
+| 驗收目標 | 已核對的證據 | 本次判定 | 尚缺證據／限制 |
+|---|---|---|---|
+| 單張照片更換／移除只能在雲端資料保存成功後清理舊圖 | `scripts/test-trip-cover-lifecycle.mjs` 透過 source assertions 確認 `useTripWorkspace` 兩條 cloud-confirmed success path 才呼叫 cleanup；離線路徑先返回；以雲端確認後的 daysData 比較舊路徑。 | **SOURCE CONTRACT PASS** | 不是執行中的儲存失敗注入，也不是具真實 authenticated Session 的 UI E2E；「保存失敗舊圖保留」目前由程式路徑契約支持，未找到 ADR-007 專項動態失敗注入證據。 |
+| Storage API 刪除失敗／回應不明不得誤標成功，且可重試 | 同一 lifecycle script 檢查 Storage `remove()`、明確 removed path 判斷、成功 RPC、pending／unknown 回寫及錯誤分支；ADR-007 本機曾有實際 retry 清理成功與 18/18 SQL regression 紀錄。 | **SOURCE CONTRACT + HISTORICAL LOCAL EXECUTION EVIDENCE** | 未找到覆蓋 Storage API 失敗、回應遺失後重新登入／重試的專項動態測試紀錄；不能宣稱所有故障注入均已實測。 |
+| Super Admin 第一次確認只建立 manifest、不刪除 | Migration `20261214120000` 的 prepare RPC 建立 `prepared` task/items；沒有在此 RPC 執行 Storage remove；ADR §4／§11 記錄本機 Super Admin prepare＋confirm 測試。 | **IMPLEMENTATION + HISTORICAL TEST EVIDENCE** | 此次未重新執行。需從當時測試輸出／步驟確認 prepare 後 Storage object count 未變，不能只依函式靜態檢查擴大宣稱完整 E2E。 |
+| 第二次確認與 manifest revision | `tc_confirm_trip_itinerary_image_deletion` 比對目前 paths、manifest paths 與 expected revision；有差異時更新 items、revision 並回傳 `started=false`；SQL regression 檢查 RPC serialization。 | **IMPLEMENTATION / SQL CONTRACT EVIDENCE** | 未找到明確執行 revision 變更、舊 revision 重試不啟動刪除的專項測試輸出。 |
+| 部分圖片刪除後中斷及安全續行 | migration 支援 `deleting` 狀態、item `pending`／`unknown`、成功證據寫入及重試；`tc_delete_trip` 只接受 `db_pending` 且所有 item `succeeded`。本機曾有 TEST-1 完整刪除成功紀錄。 | **IMPLEMENTATION + SUCCESS-PATH EVIDENCE** | 沒找到部分刪除後中斷、重入 retry、已成功項目略過及未成功項目續行的專項執行紀錄。 |
+| 只有 Super Admin 可建立／確認／續行整趟刪除 | Migration 中 prepare、confirm、record success、mark pending、cancel／retry 相關 RPC 均檢查 `private.tc_is_super_admin()`；`tc_delete_trip` 也執行同樣檢查。 | **IMPLEMENTATION CONTRACT PASS** | SQL regression 18 項未直接驗證一般 authenticated user／trip_editor 呼叫 ADR-007 新 prepare／confirm／record-success／delete RPC 時遭拒絕。 |
+| 單張照片清理只允許旅程寫入者 | `20261214123000` 的 create intent、record success、unknown 狀態 RPC 檢查 `private.tc_can_write_shared_trip(target_trip_id)`；Storage policy 限定授權操作與精確 path。 | **IMPLEMENTATION CONTRACT PASS** | 未找到使用一般 authenticated user 與 trip_editor 真實 Session 對「有權旅程可清理／無權旅程遭拒絕」的新 RPC 實測紀錄。 |
+| 一般使用者不能讀私人旅程／封面 | §9 已記錄 anon 公開讀取與私人旅程拒絕的 SQL、REST、Signed URL 及未登入 UI 實際驗收；§10 記錄正式部署。 | **PASS（anon／未登入範圍）** | 不代表一般 authenticated user 對所有私人旅程讀取情境已完成 UI 驗收；無需因此要求其嘗試編輯／刪除。 |
+| 非管理者不能刪除整趟旅程 | `scripts/verify-v381-supabase-deletion.mjs` 確實建立 Guest／ordinary user／trip_editor／Super Admin 隔離帳號，驗證前 3 者無法呼叫舊版 `tc_delete_trip`，Super Admin 可刪除。 | **舊版刪除入口測試 PASS；不可作為 ADR-007 新流程 E2E** | 該 verifier 呼叫 V3.8.1 `tc_delete_trip`，沒有 ADR-007 manifest prepare／confirm 流程；不能代替新 RPC 的角色拒絕測試。 |
+| 本機 Super Admin 完整刪除成功 | §4／§11 已記錄 TEST-1 task、manifest item、Storage scope count 0、trip row 0、tombstone 存在及 task completed。 | **PASS（成功路徑歷史證據）** | 不包含部分失敗／中斷恢復與 manifest revision 變更測試。 |
+| 正式 Storage 歷史未引用物件處置 | §12 原列 8 + 2 個路徑，§12.1 於 2026-12-18 重新查核 10/10 不在 Storage API list；未刪除任何物件。 | **複查完成；非待清理工作** | 無需再將這 10 個物件列為 ADR-007 當前待辦；其他新發現物件不在本次範圍。 |
+
+### 舊測試不可混用的界線
+
+`scripts/verify-v381-supabase-deletion.mjs` 的真實身份測試針對 V3.8.1 直接 `tc_delete_trip` 入口，驗證 Guest／一般使用者／trip_editor 的拒絕及 Super Admin 的舊版刪除成功。ADR-007 已改為「Super Admin prepare manifest → confirm revision → Storage API 刪圖 → 記錄每張成功 → db_pending → tc_delete_trip → tombstone」；舊 verifier 不驗證此新流程，也不得用它宣稱 ADR-007 新 RPC 的角色驗收 PASS。
+
+### 2027-01-01 核對結論與唯一下一步
+
+1. 原索引及狀態行的「不同真實登入角色完整 UI E2E 仍待驗」過度籠統，已拆成具體缺口；不再要求完整角色矩陣或讓一般使用者執行沒有權限的編輯／刪除操作。
+2. 現有 18/18 SQL regression、照片生命週期 source contract、匿名公開／私人讀取驗證、TEST-1 Super Admin 成功刪除及正式 Migration 證據均予保留，不重跑已具充分證據的項目。
+3. **目前唯一剩餘工作為系統自動化驗證：** 單張照片雲端保存失敗時舊照片必須保留；Storage API 回傳錯誤、部分刪除或回應不明時不得誤標成功，清理 intent 必須保留正確的 `pending`／`unknown` 狀態，並依明確的 Storage 實際狀態證據安全恢復。測試須呼叫真實 `itineraryCoverPhotoService` 邏輯，對 Storage／RPC 邊界注入可控失敗，並核對呼叫順序、intent 狀態、舊圖保留及重試結果；不可只增加 source assertions 或只測 mock 自身。若 `unknown` 因缺少 Storage 結果證據而按設計不得自動重試，測試應驗證其拒絕盲目重試，並驗證取得明確物件狀態後的既有安全恢復路徑；不得為讓測試通過而放寬此安全條件。自動化測試不得連線正式 Supabase，使用隔離 fixture，結束後清理由本次建立的資料／物件並確認環境回到基線。
+4. 使用者已明確確認前述權限拒絕及旅程刪除流程通過；本次尚未完成單張照片失敗／unknown 狀態的自動化動態驗證，因此 ADR-007 維持 Accepted，待自動化測試與必要回歸完成後再判斷是否結案。
+5. 決策索引已更新為上述具體缺口，並更正 10 個正式 Storage 物件已於 2026-12-18 全數確認不存在的過時描述。
+
+**本次變更範圍：** 僅更新本 ADR 驗收核對紀錄與 `docs/decisions/README.md` 索引；未改程式、測試、Migration、資料庫、正式環境或 Git 狀態。
+
+## 14. 2027-01-01 單張照片失敗自動化補證
+
+### 執行範圍
+
+- 原補證項目 1（新 ADR-007 RPC 權限拒絕）及項目 2（Super Admin 整趟旅程刪除）依使用者明確確認為 PASS，不重跑。
+- 本節只處理項目 3。測試載入真實 `src/services/itineraryCoverPhotoService.ts` 服務程式，透過 Vite SSR 對 Supabase RPC／Storage 傳輸邊界注入可控回應；另以既有隔離瀏覽器 harness 執行真實 `useTripWorkspace` Hook。Fake Cloud 與 Fake Supabase 均為本機記憶體測試替身，未連線本機 DB／Storage，也未連線正式 Supabase。
+- 未修改產品服務程式、Migration 或資料庫；本次僅新增測試與測試入口、擴充既有隔離 Hook 測試及更新文件。
+
+### 自動化測試結果
+
+| 驗收情境 | 執行證據 | 結果 |
+|---|---|---|
+| Storage API 回傳 error | 呼叫真實 `scheduleItineraryCoverDeletion`；意圖標記 `unknown`、原錯誤向上傳遞、沒有 success RPC。 | **PASS** |
+| Storage 部分刪除／回傳項目不足 | 兩個路徑只收到一個明確成功項目；服務拒絕視為完成，兩個 intent 均改為 `unknown`，不寫 success。 | **PASS** |
+| 單筆 unknown 重試 | 明確 retry unknown intent，服務拒絕；Storage remove 呼叫數為 0。 | **PASS** |
+| 批次含 unknown | 批次同時有 pending 與 unknown，整批在 Storage remove 前停止；不會順便刪除 pending 鄰項。 | **PASS** |
+| 建立意圖時既有 unknown | `scheduleItineraryCoverDeletion` 不會把既有 unknown 重設為 pending，不呼叫 Storage remove。 | **PASS** |
+| 明確 Storage 成功證據 | Storage 回傳每個指定 object name 後，才呼叫 success RPC。 | **PASS** |
+| 成功證據寫回失敗／DB guard 拒絕 | success RPC error 向上傳遞；不會回報清理完成。 | **PASS** |
+| 其他旅程仍引用／blocked | 服務拒絕刪除，不呼叫 Storage remove。 | **PASS** |
+| 雲端旅程保存失敗 | 真實 `useTripWorkspace` Hook 注入 Save RPC before-commit failure；舊 cover path 維持原值、Storage remove 呼叫數為 0、Save RPC 僅呼叫一次。 | **PASS** |
+
+### 測試命令及 Build 接入
+
+- `npm run test:adr007-cover-cleanup-failure`：PASS。執行 `scripts/test-adr007-cover-cleanup-failure.mjs`。
+- `npm run test:adr007-cover-hook-save-failure`：PASS。執行既有 `scripts/test-trip-editor-daycount-cas-isolation.mjs` 全套隔離案例，並新增 ADR-007 Hook 保存失敗情境。
+- `npm run test:trip-cover-lifecycle`：PASS，既有 UI-02 trip cover lifecycle regression。
+- `tsc -p tsconfig.app.json --noEmit`、`tsc -p tsconfig.node.json --noEmit`：PASS。
+- `git diff --check`：PASS。
+- 上述兩個 ADR-007 專項測試命令已加入 `package.json`，並串接現有 `build` chain。本次沒有執行完整 production build；未改 SQL／Migration，因此未重跑 SQL regression。
+
+### 未完成的系統能力與安全限制
+
+Migration `20261214123000_adr007_sync_single_image_cleanup_rpcs.sql` 及現有服務沒有「先核對 Storage 實際物件狀態，再安全解除／解決 unknown intent」的 resolver RPC。現在測試證明系統會拒絕 unknown 盲目重試，這是必要的安全保護；**但尚未證明或實作取得物件狀態證據後的安全恢復流程**。不得將拒絕盲目重試等同恢復功能已完成，也不得為使測試通過而把 unknown 自動改回 pending。
+
+因此，原補證項目 3 的故障拒絕、狀態保留及保存失敗保護測試均已通過。尚未建立「有明確 Storage 狀態證據後，如何解除／完成 unknown intent」的 resolver RPC，屬於尚未發生實際事故前的預防性改善缺口；依使用者 2027-01-02 明確定案，此缺口不阻礙本 ADR 結案。若未來實際出現 unknown 需要人工核對／恢復、Storage 結果不明造成資料殘留，或相關錯誤／事故，再依當時具體證據另立追查／改善工作，不預先擴張本次結案範圍。
+
+### 隔離清理與操作紀錄
+
+- Hook 測試套件每個情境均驗證 Fake Cloud、瀏覽器 localStorage／sessionStorage 回到完全相同的情境前快照；測試結束移除臨時 Chrome profile。
+- Service failure-injection 測試只使用記憶體 Fake Supabase，沒有建立 DB／Storage fixture，故沒有 DB／Storage 資料清理步驟。
+- 執行過程中測試 harness 的故障注入／基線還原曾有失敗，修正後完整套件以 exit code 0 通過；失敗診斷輸出保留於 `tmp/`，未清理或覆蓋既有測試證據。
+- 未操作正式 Supabase、未部署、未執行 Git commit／push。
 
 ## 12.1 2026-12-18 發布後 Storage API 複查
 

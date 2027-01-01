@@ -112,7 +112,14 @@ const createFakeSupabase = (clientLabel) => {
       from() {
         return {
           async list() { return { data: [], error: null }; },
-          async remove() { return { data: [], error: null }; },
+          async remove(paths) {
+            const response = await jsonFetch("storage-remove", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ paths }),
+            });
+            return response.result;
+          },
         };
       },
     },
@@ -274,7 +281,19 @@ const api = {
     const record = makeRecord(scenario);
     if (scenario === "A") {
       record.detail.content.daysData = {
-        "1": [makeCard("existing-day-one-card", "D1 原始卡片", "base D1")],
+        "1": [makeCard("existing-day-one-card", "D1 原始卡片", "base D1", options.coverPhotoPath ? {
+          coverPhoto: {
+            storagePath: options.coverPhotoPath,
+            selectedAt: new Date().toISOString(),
+            modified: true,
+            width: 640,
+            height: 640,
+            mime: "image/webp",
+            size: 1024,
+            source: "user-upload",
+            transformation: "blurred-background-resized-and-webp-transcoded",
+          },
+        } : {})],
         "2": [],
         "3": [],
       };
@@ -312,6 +331,8 @@ const api = {
         failReadbackVersionAfterSaveFailure: options.failReadbackVersionAfterSaveFailure === true,
         failNextVersionRead: options.failNextVersionRead ?? null,
         failPostMetadataVersionReadAfterCas: options.failPostMetadataVersionReadAfterCas === true,
+        storageRemoveResult: options.storageRemoveResult ?? { data: [], error: null },
+        coverPhotoPath: options.coverPhotoPath ?? null,
       }),
     });
     localStorage.clear();
@@ -347,11 +368,19 @@ const api = {
       content: { ...workspace.currentTrip.content, daysData },
     };
     let saveResult;
-    await act(async () => { saveResult = await workspace.saveItineraryTripDetail(nextTrip); });
+    let saveError = null;
+    await act(async () => {
+      try {
+        saveResult = await workspace.saveItineraryTripDetail(nextTrip);
+      } catch (error) {
+        saveError = { name: error?.name || "Error", message: error?.message || String(error) };
+      }
+    });
     const cloudRecord = await getCloudTripRecord(supabase, TRIP_ID);
     const cloudVersion = await readItineraryCloudVersion(supabase, TRIP_ID);
     return {
       saveResult,
+      error: saveError,
       workspace: readWorkspaceSnapshot(),
       cloudVersion,
       cloudRecord,

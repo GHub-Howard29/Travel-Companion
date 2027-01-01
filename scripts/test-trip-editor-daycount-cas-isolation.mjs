@@ -39,6 +39,7 @@ const cloud = {
   failPostMetadataVersionReadAfterCas: false,
   activeMutations: 0,
   logs: [],
+  storageRemoveResult: { data: [], error: null },
 };
 
 const log = (event) => cloud.logs.push({ at: now(), ...event });
@@ -77,6 +78,21 @@ const fakeCloudPlugin = {
       try {
         if (url.pathname === "/__race/seed" && request.method === "POST") {
           const body = await readJsonBody(request);
+          if (body.coverPhotoPath) {
+            const card = body.record.detail.content.daysData?.["1"]?.find((item) => item.id === "existing-day-one-card");
+            if (!card) return sendJson(response, 400, { error: "Cover photo fixture card is missing" });
+            card.coverPhoto = {
+              storagePath: body.coverPhotoPath,
+              selectedAt: new Date().toISOString(),
+              modified: true,
+              width: 640,
+              height: 640,
+              mime: "image/webp",
+              size: 1024,
+              source: "user-upload",
+              transformation: "blurred-background-resized-and-webp-transcoded",
+            };
+          }
           cloud.record = clone(body.record);
           cloud.initialSnapshot = clone(body.record);
           cloud.initialSnapshotUpdatedAt = body.record.updatedAt;
@@ -95,9 +111,10 @@ const fakeCloudPlugin = {
           cloud.failReadbackVersionAfterSaveFailure = body.failReadbackVersionAfterSaveFailure === true;
           cloud.failNextVersionRead = body.failNextVersionRead ?? null;
           cloud.failPostMetadataVersionReadAfterCas = body.failPostMetadataVersionReadAfterCas === true;
+          cloud.storageRemoveResult = body.storageRemoveResult ?? { data: [], error: null };
           cloud.logs = [];
-          log({ kind: "seed", version: cloud.version, snapshot: clone(cloud.record), blockSaveRpc: cloud.blockSaveRpc, requestedBlockSaveRpc: body.blockSaveRpc, requestedBlockMetadataCas: body.blockMetadataCas });
-          return sendJson(response, 200, { ok: true, blockSaveRpc: cloud.blockSaveRpc, received: { blockSaveRpc: body.blockSaveRpc, blockMetadataCas: body.blockMetadataCas, failNextSaveRpc: body.failNextSaveRpc, failNextMetadataCas: body.failNextMetadataCas, failNextVersionRead: body.failNextVersionRead, failReadbackVersionAfterSaveFailure: body.failReadbackVersionAfterSaveFailure, failPostMetadataVersionReadAfterCas: body.failPostMetadataVersionReadAfterCas } });
+          log({ kind: "seed", storageRemoveResult: clone(cloud.storageRemoveResult), version: cloud.version, snapshot: clone(cloud.record), blockSaveRpc: cloud.blockSaveRpc, requestedBlockSaveRpc: body.blockSaveRpc, requestedBlockMetadataCas: body.blockMetadataCas });
+          return sendJson(response, 200, { ok: true, blockSaveRpc: cloud.blockSaveRpc, received: { blockSaveRpc: body.blockSaveRpc, blockMetadataCas: body.blockMetadataCas, failNextSaveRpc: body.failNextSaveRpc, failNextMetadataCas: body.failNextMetadataCas, failNextVersionRead: body.failNextVersionRead, failReadbackVersionAfterSaveFailure: body.failReadbackVersionAfterSaveFailure, failPostMetadataVersionReadAfterCas: body.failPostMetadataVersionReadAfterCas, storageRemoveResult: body.storageRemoveResult, seededCoverPhotoPath: body.coverPhotoPath } });
         }
         if (url.pathname === "/__race/fail-next-version-read" && request.method === "POST") {
           cloud.failNextVersionRead = "reconciliation_version_read_failure";
@@ -130,6 +147,11 @@ const fakeCloudPlugin = {
           cloud.record.cloudUpdatedAt = cloud.updatedAt;
           log({ kind: "remote_update", source: "another_device", dayKey, cardId: body.cardId, field, value: body.value, version: cloud.version, updatedAt: cloud.updatedAt });
           return sendJson(response, 200, { ok: true, record: clone(cloud.record), version: cloud.version, updatedAt: cloud.updatedAt });
+        }
+        if (url.pathname === "/__race/storage-remove" && request.method === "POST") {
+          const body = await readJsonBody(request);
+          log({ kind: "storage_remove", paths: clone(body.paths), result: clone(cloud.storageRemoveResult) });
+          return sendJson(response, 200, { result: clone(cloud.storageRemoveResult) });
         }
         if (url.pathname === "/__race/release-save" && request.method === "POST") {
           const release = cloud.releaseSaveRpc;
@@ -226,6 +248,8 @@ const fakeCloudPlugin = {
               failReadbackVersionAfterSaveFailure: cloud.failReadbackVersionAfterSaveFailure,
               failNextVersionRead: cloud.failNextVersionRead,
               failPostMetadataVersionReadAfterCas: cloud.failPostMetadataVersionReadAfterCas,
+              failNextSaveRpc: cloud.failNextSaveRpc,
+              storageRemoveResult: clone(cloud.storageRemoveResult),
               logs: clone(cloud.logs),
             },
           });
@@ -251,6 +275,7 @@ const fakeCloudPlugin = {
           cloud.failReadbackVersionAfterSaveFailure = state.failReadbackVersionAfterSaveFailure === true;
           cloud.failNextVersionRead = state.failNextVersionRead ?? null;
           cloud.failPostMetadataVersionReadAfterCas = state.failPostMetadataVersionReadAfterCas === true;
+          cloud.storageRemoveResult = clone(state.storageRemoveResult ?? { data: [], error: null });
           cloud.logs = clone(state.logs ?? []);
           return sendJson(response, 200, { ok: true });
         }
@@ -1015,6 +1040,40 @@ const runRemoteCloudConflictAndCrossSessionRecoveryScenario = async ({ pageA, ba
   };
 };
 
+const runAdr007SaveFailurePreservesOldCoverScenario = async ({ pageA, baseUrl }) => {
+  const oldCover = "s_74726970/s_63617264/00000000-0000-4000-8000-000000000021.webp";
+  const newCover = "s_74726970/s_63617264/00000000-0000-4000-8000-000000000022.webp";
+  const seed = await invoke(pageA, "seed", {
+    scenario: "A",
+    options: { failNextSaveRpc: "before_commit", coverPhotoPath: oldCover },
+  });
+  assert.equal(seed.seedResponse.received.failNextSaveRpc, "before_commit");
+  assert.equal(seed.seededRecord.detail.content.daysData["1"][0].coverPhoto.storagePath, oldCover);
+  const result = await invoke(pageA, "saveA", {
+    "1": [{ id: "existing-day-one-card", title: "edited", time: "09:00", coverPhoto: { storagePath: newCover } }],
+    "2": [],
+    "3": [],
+  });
+  assert.ok(result.error, "the injected cloud save failure must be surfaced by the real Hook");
+  const after = await readServerState(baseUrl);
+  assert.deepEqual(after.record.detail.content.daysData["1"][0].coverPhoto, { storagePath: oldCover },
+    "a failed cloud save must preserve the old cover reference in authoritative Fake Cloud");
+  assert.equal(after.logs.filter((item) => item.kind === "storage_remove").length, 0,
+    "cover cleanup must not run before the cloud save has been confirmed");
+  assert.equal(after.logs.filter((item) => item.name === "tc_save_itinerary_days").length, 1,
+    "only the injected failed save is allowed");
+  return {
+    label: "ADR-007 Hook cloud-save failure preserves previous cover",
+    evidence: {
+      saveError: result.error,
+      oldCoverPreserved: after.record.detail.content.daysData["1"][0].coverPhoto.storagePath === oldCover,
+      cleanupCalls: after.logs.filter((item) => item.kind === "storage_remove").length,
+      saveRpcCount: after.logs.filter((item) => item.name === "tc_save_itinerary_days").length,
+      cloudVersion: after.version,
+    },
+  };
+};
+
 const runSaveRpcReadbackScenario = async ({ pageA, baseUrl }) => {
   const afterCommitSeed = await invoke(pageA, "seed", { scenario: "A", options: { failNextSaveRpc: "after_commit" } });
   assert.equal(afterCommitSeed.seedResponse.received.failNextSaveRpc, "after_commit");
@@ -1626,6 +1685,11 @@ const main = async () => {
       await delay(250);
       const baselineCloud = await readFakeCloudSnapshot(baseUrl);
       const baselineBrowser = await readBrowserStorageSnapshot(pageA);
+      await fetch(`${baseUrl}/__race/restore`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ state: baselineCloud }),
+      });
       let result;
       let scenarioError = null;
       try {
