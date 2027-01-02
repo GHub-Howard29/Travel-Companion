@@ -40,3 +40,6 @@ supabase/.temp/
 
 # Temporary investigation and runtime output
 /tmp/
+
+# Sensitive Google Cloud consolidation audit records (local-only)
+/docs/decisions/active/GC-MERGE-01-google-cloud-project-consolidation-assessment.md
